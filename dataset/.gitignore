@@ -1,0 +1,8 @@
+# Содержимое ZIP-пакета при распаковке в dataset/
+/*.csv
+/manifest.json
+/validation_report.json
+
+# Временные файлы табличных редакторов
+.~lock.*#
+~$*
