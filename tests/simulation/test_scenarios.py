@@ -1,4 +1,4 @@
-"""Autonomous acceptance cases from TASK_SOL, using synthetic inputs."""
+"""Scenario acceptance tests using synthetic inputs."""
 
 from copy import deepcopy
 from unittest import TestCase

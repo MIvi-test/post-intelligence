@@ -13,3 +13,6 @@ htmlcov/
 
 # Local copy of the original task
 /primal_task.txt
+
+# Local agent tasks
+/.agents/
