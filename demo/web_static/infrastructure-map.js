@@ -3,7 +3,7 @@
 (() => {
   const byId = (id) => document.getElementById(id);
   const state = { data: null, region: null, office: null, layer: "novelty", overviewRequest: 0, officeRequest: 0 };
-  const colors = ["#23714e", "#8d5705", "#a53441", "#64616d"];
+  const colors = ["var(--map-good)", "var(--map-warn)", "var(--map-bad)", "var(--map-empty)"];
   const symbols = ["●", "▲", "!", "?"];
   const assetTypes = {
     lighting: "Освещение", pc: "Компьютер", pos: "Касса", scanner: "Сканер",
@@ -89,10 +89,14 @@
     byId("map-back").hidden = !withinRegion;
     byId("map-summary").textContent = `ОПС ${officeCount} · ${summarize(state.region ?? state.data.summary)}`;
     legend();
-    byId("map-rows").replaceChildren(...items.map((item) => row(item.name, [
-      percentage(item.novelty_pct), percentage(item.max_asset_probability, 100),
-      percentage(item.coverage, 100), number(item.critical_under_35, 0),
-    ], "Открыть", () => choose(item))));
+    byId("map-rows").replaceChildren(...items.map((item) => {
+      const tableRow = row(item.name, [
+        percentage(item.novelty_pct), percentage(item.max_asset_probability, 100),
+        percentage(item.coverage, 100), number(item.critical_under_35, 0),
+      ], "Открыть", () => choose(item));
+      if (state.office?.id === item.id) tableRow.classList.add("is-selected");
+      return tableRow;
+    }));
 
     const canvas = byId("map-canvas");
     const valid = items.filter((item) => Number.isFinite(item.lat) && Number.isFinite(item.lon));
@@ -109,11 +113,22 @@
     const maxLon = Math.max(...lons);
     canvas.replaceChildren(...valid.map((item) => {
       const tone = category(item);
-      const marker = element("button", symbols[tone], "map-marker");
+      const marker = document.createElement("button");
+      marker.className = "map-marker";
       marker.type = "button";
       marker.style.setProperty("--marker", colors[tone]);
       marker.style.left = `${10 + (maxLon === minLon ? 0.5 : (item.lon - minLon) / (maxLon - minLon)) * 80}%`;
       marker.style.top = `${10 + (maxLat === minLat ? 0.5 : (maxLat - item.lat) / (maxLat - minLat)) * 80}%`;
+      const symbolNode = element("span", symbols[tone]);
+      symbolNode.setAttribute("aria-hidden", "true");
+      marker.append(symbolNode);
+      if (!withinRegion) {
+        const shortTag = element("span", item.id || item.name, "map-marker-tag");
+        marker.append(shortTag);
+      } else if (valid.length <= 20) {
+        const shortTag = element("span", String(item.id || "").split("-").at(-1) || item.name, "map-marker-tag");
+        marker.append(shortTag);
+      }
       const indicator = state.layer === "novelty"
         ? `новизна ${percentage(item.novelty_pct)}`
         : `максимальный риск ${percentage(item.max_asset_probability, 100)}`;

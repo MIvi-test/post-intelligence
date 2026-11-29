@@ -2,9 +2,21 @@
 
 const form = document.getElementById("login-form");
 const errorMessage = document.getElementById("login-error");
+const roleButtons = document.querySelectorAll("[data-demo-user]");
+
+for (const button of roleButtons) {
+  button.addEventListener("click", () => {
+    form.elements.username.value = button.dataset.demoUser;
+    form.elements.password.value = "pei-demo-only";
+    for (const item of roleButtons) item.dataset.active = String(item === button);
+    errorMessage.hidden = true;
+    form.querySelector('button[type="submit"]').focus();
+  });
+}
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const button = form.querySelector("button");
+  const button = form.querySelector('button[type="submit"]');
   button.disabled = true;
   errorMessage.hidden = true;
   try {

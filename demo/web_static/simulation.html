@@ -78,6 +78,7 @@
         <h2 id="staffing-title">Результаты сравнения</h2>
         <p id="staffing-versions" class="lab-details"></p>
         <p id="staffing-overload" class="notice lab-overload" hidden>Очередь в сценарии неустойчива. Увеличьте число бригад до 3 или больше, чтобы получить оценки ожидания, SLA и полных затрат.</p>
+        <div id="staffing-kpis" class="lab-kpi-grid" aria-label="Ключевые показатели сценария"></div>
         <div class="table-wrap lab-table" tabindex="0" aria-label="Таблица сравнения бригад">
           <table>
             <thead><tr><th scope="col">Показатель</th><th scope="col">База</th><th scope="col">Сценарий</th><th scope="col">Изменение</th></tr></thead>
@@ -86,6 +87,7 @@
         </div>
         <h3 class="lab-subheading">Допустимые варианты (3–11 бригад)</h3>
         <p id="staffing-no-options" class="lab-details" hidden>Нет допустимых вариантов при заданных ограничениях.</p>
+        <div id="staffing-cost-chart" class="cost-chart" hidden></div>
         <div class="table-wrap lab-table" id="staffing-options-wrap" tabindex="0" aria-label="Допустимые варианты численности">
           <table>
             <thead><tr><th scope="col">Бригады</th><th scope="col">Стоимость бригад, ₽/раб. день</th><th scope="col">Потери от ожидания, ₽/раб. день</th><th scope="col">Полные затраты, ₽/раб. день</th><th scope="col">Вероятность нарушения SLA</th></tr></thead>

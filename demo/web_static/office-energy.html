@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Учёт ресурсов</title>
+  <meta name="theme-color" content="#23183b">
+  <title>Учёт ресурсов · Энергообзор</title>
   <script src="/theme.js"></script>
   <link rel="stylesheet" href="/app.css">
   <link rel="stylesheet" href="/registry.css">
@@ -11,80 +12,106 @@
   <script defer src="/office-energy.js"></script>
 </head>
 <body>
-<main class="office-energy-main content">
-  <header class="topbar">
-    <div>
-      <a id="registry-link" href="/registry">← Реестр ОПС</a>
-      <h1>Учёт ресурсов</h1>
-      <p id="office-name"></p>
+  <a class="skip-link" href="#main">К основному содержанию</a>
+  <aside class="rail">
+    <div class="identity">
+      <div class="identity-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div><strong>Энергообзор</strong><span>Почтовая сеть</span></div>
     </div>
-    <label class="theme-picker">Тема
-      <select data-theme-picker><option value="system">Системная</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select>
-    </label>
-  </header>
-  <p id="ledger-message" class="registry-message" role="status"></p>
-  <section id="ledger-setup" class="card registry-card" hidden>
-    <h2>Счётчик и тариф</h2>
-    <form id="configure" class="registry-edit-grid">
-      <label class="field">Ресурс<select name="resource" required></select></label>
-      <label class="field">Серийный номер<input name="serial" required maxlength="80"></label>
-      <label class="field">Дата установки<input name="installed_at" type="date" required></label>
-      <label class="field">Начало тарифа<input name="tariff_start" type="date" required></label>
-      <label class="field">Окончание тарифа (не включается)<input name="tariff_end" type="date" required></label>
-      <label class="field">Ставка, ₽ за единицу<input name="rate" type="number" min="0" max="100000" step="0.000001" required></label>
-      <label class="field">НДС<select name="vat_included"><option value="">Не указан</option><option value="true">Включён</option><option value="false">Без НДС</option></select></label>
-      <div><button class="button button-primary">Сохранить</button></div>
-    </form>
-  </section>
-  <section id="ledger-changes" class="card registry-card" hidden>
-    <h2>Смена прибора и тарифа</h2>
-    <form id="replace-meter" class="registry-edit-grid">
-      <label class="field">Действующий счётчик<select name="meter_id" required></select></label>
-      <label class="field">Серийный номер нового счётчика<input name="serial" required maxlength="80"></label>
-      <label class="field">Дата замены<input name="installed_at" type="date" required></label>
-      <div><button class="button button-subtle">Заменить счётчик</button></div>
-    </form>
-    <form id="change-tariff" class="registry-edit-grid">
-      <label class="field">Ресурс<select name="resource" required></select></label>
-      <label class="field">Начало нового тарифа<input name="tariff_start" type="date" required></label>
-      <label class="field">Окончание тарифа (не включается)<input name="tariff_end" type="date" required></label>
-      <label class="field">Ставка, ₽ за единицу<input name="rate" type="number" min="0" max="100000" step="0.000001" required></label>
-      <label class="field">НДС<select name="vat_included"><option value="">Не указан</option><option value="true">Включён</option><option value="false">Без НДС</option></select></label>
-      <div><button class="button button-subtle">Сохранить новый тариф</button></div>
-    </form>
-  </section>
-  <section id="ledger-readings" class="card registry-card" hidden>
-    <h2>Показания</h2>
-    <ul id="meter-list"></ul>
-    <details><summary>Периоды тарифов</summary><ul id="tariff-list"></ul></details>
-    <div id="import-forms" hidden>
-      <form id="manual" class="registry-edit-grid">
-        <label class="field">Счётчик<select name="meter_id" required></select></label>
-        <label class="field">Момент измерения<input name="measured_at" type="datetime-local" required></label>
-        <label class="field">Показание<input name="value" type="number" min="0" step="any" required></label>
-        <div><button class="button button-subtle">Проверить показание</button></div>
-      </form>
-      <form id="upload" class="registry-edit-grid">
-        <label class="field">CSV или XLSX<input name="file" type="file" accept=".csv,.xlsx" required></label>
-        <div><button class="button button-subtle">Проверить файл</button></div>
-      </form>
-      <p>Столбцы файла <code>meter_id,measured_at,value,unit</code>. При замене внесите последнее показание старого и начальное показание нового счётчика на границе замены.</p>
-      <section id="batch" hidden>
-        <h3>Проверка партии</h3>
-        <ul id="batch-items"></ul>
-        <button id="confirm" class="button button-primary" type="button" hidden>Подтвердить</button>
+    <nav class="rail-nav" aria-label="Разделы">
+      <a href="/"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Энергообзор</a>
+      <a href="/registry" class="rail-current" aria-current="page"><i class="nav-symbol nav-registry" aria-hidden="true"></i> Реестр ОПС</a>
+      <a href="/operations"><i class="nav-symbol nav-calendar" aria-hidden="true"></i> Календарь работ</a>
+      <a href="/simulation"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Симуляция</a>
+    </nav>
+  </aside>
+  <main id="main">
+    <header class="topbar">
+      <div class="topbar-location">
+        <a id="registry-link" href="/registry">Реестр ОПС</a>
+        <span aria-hidden="true">/</span>
+        <strong>Учёт ресурсов</strong>
+      </div>
+      <label class="theme-picker">Тема
+        <select data-theme-picker>
+          <option value="system">Системная</option>
+          <option value="light">Светлая</option>
+          <option value="dark">Тёмная</option>
+        </select>
+      </label>
+    </header>
+    <div class="content office-energy-content">
+      <section class="page-header">
+        <div>
+          <h1>Учёт ресурсов</h1>
+          <p id="office-name"></p>
+        </div>
+        <a class="button button-subtle" href="/registry">← К реестру ОПС</a>
+      </section>
+      <p id="ledger-message" class="registry-message" role="status"></p>
+      <section id="ledger-setup" class="card registry-card" hidden>
+        <h2>Счётчик и тариф</h2>
+        <form id="configure" class="registry-edit-grid">
+          <label class="field">Ресурс<select name="resource" required></select></label>
+          <label class="field">Серийный номер<input name="serial" required maxlength="80"></label>
+          <label class="field">Дата установки<input name="installed_at" type="date" required></label>
+          <label class="field">Начало тарифа<input name="tariff_start" type="date" required></label>
+          <label class="field">Окончание тарифа (не включается)<input name="tariff_end" type="date" required></label>
+          <label class="field">Ставка, ₽ за единицу<input name="rate" type="number" min="0" max="100000" step="0.000001" required></label>
+          <label class="field">НДС<select name="vat_included"><option value="">Не указан</option><option value="true">Включён</option><option value="false">Без НДС</option></select></label>
+          <div><button class="button button-primary">Сохранить</button></div>
+        </form>
+      </section>
+      <section id="ledger-changes" class="card registry-card" hidden>
+        <h2>Смена прибора и тарифа</h2>
+        <form id="replace-meter" class="registry-edit-grid">
+          <label class="field">Действующий счётчик<select name="meter_id" required></select></label>
+          <label class="field">Серийный номер нового счётчика<input name="serial" required maxlength="80"></label>
+          <label class="field">Дата замены<input name="installed_at" type="date" required></label>
+          <div><button class="button button-subtle">Заменить счётчик</button></div>
+        </form>
+        <form id="change-tariff" class="registry-edit-grid">
+          <label class="field">Ресурс<select name="resource" required></select></label>
+          <label class="field">Начало нового тарифа<input name="tariff_start" type="date" required></label>
+          <label class="field">Окончание тарифа (не включается)<input name="tariff_end" type="date" required></label>
+          <label class="field">Ставка, ₽ за единицу<input name="rate" type="number" min="0" max="100000" step="0.000001" required></label>
+          <label class="field">НДС<select name="vat_included"><option value="">Не указан</option><option value="true">Включён</option><option value="false">Без НДС</option></select></label>
+          <div><button class="button button-subtle">Сохранить новый тариф</button></div>
+        </form>
+      </section>
+      <section id="ledger-readings" class="card registry-card" hidden>
+        <h2>Показания</h2>
+        <ul id="meter-list"></ul>
+        <details><summary>Периоды тарифов</summary><ul id="tariff-list"></ul></details>
+        <div id="import-forms" hidden>
+          <form id="manual" class="registry-edit-grid">
+            <label class="field">Счётчик<select name="meter_id" required></select></label>
+            <label class="field">Момент измерения<input name="measured_at" type="datetime-local" required></label>
+            <label class="field">Показание<input name="value" type="number" min="0" step="any" required></label>
+            <div><button class="button button-subtle">Проверить показание</button></div>
+          </form>
+          <form id="upload" class="registry-edit-grid">
+            <label class="field">CSV или XLSX<input name="file" type="file" accept=".csv,.xlsx" required></label>
+            <div><button class="button button-subtle">Проверить файл</button></div>
+          </form>
+          <p>Столбцы файла <code>meter_id,measured_at,value,unit</code>. При замене внесите последнее показание старого и начальное показание нового счётчика на границе замены.</p>
+          <section id="batch" hidden>
+            <h3>Проверка партии</h3>
+            <ul id="batch-items"></ul>
+            <button id="confirm" class="button button-primary" type="button" hidden>Подтвердить</button>
+          </section>
+        </div>
+      </section>
+      <section id="ledger-calculation" class="card registry-card" hidden>
+        <h2>Начисление</h2>
+        <form id="calculate" class="registry-edit-grid">
+          <label class="field">Начало периода<input name="start" type="date" required></label>
+          <label class="field">Конец периода (не включается)<input name="end" type="date" required></label>
+          <div><button class="button button-primary">Рассчитать</button></div>
+        </form>
+        <ul id="calculation-result" role="status"></ul>
       </section>
     </div>
-  </section>
-  <section id="ledger-calculation" class="card registry-card" hidden>
-    <h2>Начисление</h2>
-    <form id="calculate" class="registry-edit-grid">
-      <label class="field">Начало периода<input name="start" type="date" required></label>
-      <label class="field">Конец периода (не включается)<input name="end" type="date" required></label>
-      <div><button class="button button-primary">Рассчитать</button></div>
-    </form>
-    <ul id="calculation-result" role="status"></ul>
-  </section>
-</main>
+  </main>
 </body>
 </html>
