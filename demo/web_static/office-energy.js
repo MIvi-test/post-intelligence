@@ -4,6 +4,8 @@ const byId = (id) => document.getElementById(id);
 const officeId = new URLSearchParams(location.search).get("office_id");
 const api = "/api/office-energy";
 const formatter = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 6 });
+const resources = { electricity: "Электричество", heat: "Тепло", water: "Вода", gas: "Газ" };
+const units = { kWh: "кВт·ч", Gcal: "Гкал", m3: "м³" };
 let ledger;
 let batchId;
 
@@ -21,16 +23,43 @@ function message(text = "") {
   byId("ledger-message").textContent = text;
 }
 
+function items(id, lines) {
+  byId(id).replaceChildren(...lines.map((line) => {
+    const item = document.createElement("li");
+    item.textContent = line;
+    return item;
+  }));
+}
+
+function meterName(meter) {
+  return resources[meter.resource] + " · " + meter.serial + " · " + units[meter.unit] +
+    (meter.removed_at ? " · снят" : "");
+}
+
+function localDate(value, timezone) {
+  return new Intl.DateTimeFormat("ru-RU", { timeZone: timezone }).format(new Date(value));
+}
+
 function render(data) {
   ledger = data;
   byId("office-name").textContent = data.name + " · " + data.timezone;
-  const meter = data.meters[0];
-  byId("ledger-setup").hidden = Boolean(meter) || !data.can_configure;
-  byId("ledger-readings").hidden = !meter;
-  byId("ledger-calculation").hidden = !meter;
+  const configured = new Set(data.meters.map((meter) => meter.resource));
+  const available = Object.keys(resources).filter((resource) => !configured.has(resource));
+  byId("configure").elements.resource.replaceChildren(...available.map((id) => new Option(resources[id], id)));
+  byId("replace-meter").elements.meter_id.replaceChildren(...data.meters.filter((meter) => !meter.removed_at)
+    .map((meter) => new Option(meterName(meter), meter.id)));
+  byId("change-tariff").elements.resource.replaceChildren(...Array.from(configured, (id) => new Option(resources[id], id)));
+  byId("manual").elements.meter_id.replaceChildren(...data.meters.map((meter) => new Option(meterName(meter), meter.id)));
+  byId("ledger-setup").hidden = !available.length || !data.can_configure;
+  byId("ledger-changes").hidden = !configured.size || !data.can_configure;
+  byId("ledger-readings").hidden = !configured.size;
+  byId("ledger-calculation").hidden = !configured.size;
   byId("import-forms").hidden = !data.can_import;
-  if (meter) byId("meter-id").textContent = meter.id;
-  else if (!data.can_configure) message("Для отделения ещё требуется настроить счётчик и тариф.");
+  items("meter-list", data.meters.map((meter) => meterName(meter) + " · " + meter.id));
+  items("tariff-list", data.tariffs.map((tariff) => resources[tariff.resource] + " · " +
+    localDate(tariff.start, data.timezone) + " — " + localDate(tariff.end, data.timezone) + " · " +
+    formatter.format(Number(tariff.rate)) + " ₽/" + units[tariff.unit] + " · версия " + tariff.version));
+  if (!configured.size && !data.can_configure) message("Для отделения ещё требуется настроить счётчик и тариф.");
 }
 
 function showBatch(result) {
@@ -43,16 +72,12 @@ function showBatch(result) {
   if (result.status === "preview" && result.candidates && !ledger.can_approve) {
     lines.push("Подтверждение доступно пользователю с правом подтверждения, загрузившему партию.");
   }
-  for (const row of result.rows) lines.push(row.measured_at + " · " + row.value + " кВт·ч");
+  for (const row of result.rows) lines.push(row.measured_at + " · " + row.value + " " + (units[row.unit] || row.unit));
   for (const issue of result.issues) {
     const reason = issue.message === "duplicate reading" ? "Показание уже учтено" : issue.message;
     lines.push("Строка " + issue.line + " · " + reason);
   }
-  byId("batch-items").replaceChildren(...lines.map((line) => {
-    const item = document.createElement("li");
-    item.textContent = line;
-    return item;
-  }));
+  items("batch-items", lines);
 }
 
 function onSubmit(id, handler) {
@@ -86,10 +111,20 @@ onSubmit("configure", async (data) => {
   render(await request(api + "/configure", data));
   message("Счётчик и тариф сохранены.");
 });
+onSubmit("replace-meter", async (data) => {
+  render(await request(api + "/replace", data));
+  message("Новый счётчик сохранён. Внесите граничные показания обоих приборов.");
+});
+onSubmit("change-tariff", async (data) => {
+  data.vat_included = data.vat_included === "" ? null : data.vat_included === "true";
+  render(await request(api + "/tariff", data));
+  message("Новый тариф сохранён.");
+});
 onSubmit("manual", async (data) => {
   byId("batch").hidden = true;
+  const meter = ledger.meters.find((entry) => entry.id === data.meter_id);
   showBatch(await request(api + "/preview", {
-    readings: [{ ...data, meter_id: ledger.meters[0].id, unit: "kWh" }],
+    readings: [{ ...data, unit: meter.unit }],
   }));
 });
 onSubmit("upload", async ({ file }) => {
@@ -114,12 +149,13 @@ byId("confirm").addEventListener("click", async (event) => {
 onSubmit("calculate", async (data) => {
   byId("calculation-result").textContent = "";
   const result = await request(api + "/calculate", data);
-  const row = result.resources[0];
-  const usage = row.quantity === null ? "Недостаточно показаний за выбранный период" :
-    formatter.format(Number(row.quantity)) + " кВт·ч";
-  const charge = row.variable_charge_rub === null ? "начисление недоступно" :
-    formatter.format(Number(row.variable_charge_rub)) + " ₽";
-  byId("calculation-result").textContent = usage + " · " + charge + (row.estimated ? " · оценка" : "");
+  items("calculation-result", result.resources.map((row) => {
+    const usage = row.quantity === null ? "недостаточно показаний" :
+      formatter.format(Number(row.quantity)) + " " + units[row.unit];
+    const charge = row.variable_charge_rub === null ? "начисление недоступно" :
+      formatter.format(Number(row.variable_charge_rub)) + " ₽";
+    return resources[row.resource] + " · " + usage + " · " + charge + (row.estimated ? " · оценка" : "");
+  }));
 });
 
 if (officeId) {
