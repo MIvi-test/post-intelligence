@@ -2,15 +2,15 @@
 
 import hashlib
 import json
-import sqlite3
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 from io import StringIO
-from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
+from backend.database import Database, install_schema, write_transaction
 from backend.resources.accounting import Meter, Reading, consumption, validate_reading
 from backend.resources.interval_import import preview_mixed_csv
 
@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS reading (
 CREATE UNIQUE INDEX IF NOT EXISTS reading_confirmed
     ON reading(meter_id, measured_at) WHERE status = 'confirmed';
 CREATE TABLE IF NOT EXISTS reading_event (
+    sequence_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     reading_id TEXT NOT NULL REFERENCES reading(id),
     status TEXT NOT NULL,
     actor TEXT NOT NULL,
@@ -106,14 +107,14 @@ def _now() -> str:
     return utc_text(datetime.now(timezone.utc))
 
 
-def _reading(row: sqlite3.Row) -> Reading:
+def _reading(row: dict[str, Any]) -> Reading:
     return Reading(
         row["meter_id"], datetime.fromisoformat(row["measured_at"]),
         Decimal(row["value"]), row["unit"], bool(row["rollover"]),
     )
 
 
-def _meter(row: sqlite3.Row) -> RegisteredMeter:
+def _meter(row: dict[str, Any]) -> RegisteredMeter:
     return RegisteredMeter(
         Meter(
             row["id"], row["office_id"], row["resource"], row["unit"],
@@ -128,34 +129,63 @@ def _meter(row: sqlite3.Row) -> RegisteredMeter:
 
 
 class ResourceStore:
-    def __init__(self, path: str | Path):
-        self.db = sqlite3.connect(path, timeout=10)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys = ON")
-        self.db.executescript(_SCHEMA)
+    def __init__(self, database: Database | None = None, *, dsn: str | None = None):
+        if database is not None and dsn is not None:
+            raise ValueError("choose a database or a DSN for a temporary resource store")
+        self._owns_database = database is None
+        self._database = Database(dsn).temporary() if database is None else database
+        self.db = self._database.connect()
+        try:
+            install_schema(self.db, _SCHEMA)
+        except BaseException:
+            self.close()
+            raise
+
+    @classmethod
+    @contextmanager
+    def temporary(cls, database: Database | None = None):
+        """Open an isolated resource store on the configured PostgreSQL server."""
+        with closing(cls(dsn=database.dsn if database is not None else None)) as store:
+            yield store
 
     def close(self) -> None:
         self.db.close()
+        if self._owns_database:
+            self._database.drop()
+            self._owns_database = False
 
-    @contextmanager
     def transaction(self):
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
-            yield
-            self.db.commit()
-        except BaseException:
-            self.db.rollback()
-            raise
+        return write_transaction(self.db)
+
+    def snapshot(self) -> dict[str, list[dict]]:
+        """Copy the complete resource ledger from one consistent database state."""
+        with self.transaction():
+            return {
+                "meter": self.db.execute('SELECT * FROM meter ORDER BY id COLLATE "C"').fetchall(),
+                "reading": self.db.execute('SELECT * FROM reading ORDER BY id COLLATE "C"').fetchall(),
+                "reading_event": self.db.execute(
+                    """SELECT reading_id, status, actor, recorded_at
+                       FROM reading_event ORDER BY sequence_id"""
+                ).fetchall(),
+                "reading_command": self.db.execute(
+                    'SELECT * FROM reading_command ORDER BY author COLLATE "C", command_key COLLATE "C"'
+                ).fetchall(),
+                "import_batch": self.db.execute('SELECT * FROM import_batch ORDER BY id').fetchall(),
+                "meter_tariff": self.tariff_versions(),
+                "charge_calculation": self.db.execute(
+                    'SELECT * FROM charge_calculation ORDER BY id'
+                ).fetchall(),
+            }
 
     def meters(self, office_id: str | None = None) -> list[RegisteredMeter]:
         if office_id is None:
-            rows = self.db.execute("SELECT * FROM meter ORDER BY id")
+            rows = self.db.execute('SELECT * FROM meter ORDER BY id COLLATE "C"')
         else:
-            rows = self.db.execute("SELECT * FROM meter WHERE office_id = ? ORDER BY id", (office_id,))
+            rows = self.db.execute('SELECT * FROM meter WHERE office_id = %s ORDER BY id COLLATE "C"', (office_id,))
         return [_meter(row) for row in rows]
 
     def get_meter(self, meter_id: str) -> RegisteredMeter:
-        row = self.db.execute("SELECT * FROM meter WHERE id = ?", (meter_id,)).fetchone()
+        row = self.db.execute("SELECT * FROM meter WHERE id = %s", (meter_id,)).fetchone()
         if row is None:
             raise ValueError(f"unknown meter: {meter_id}")
         return _meter(row)
@@ -191,7 +221,7 @@ class ResourceStore:
             if entry.include_in_total:
                 raise ValueError("submeter must be excluded from the primary total")
         self.db.execute(
-            """INSERT INTO meter VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            """INSERT INTO meter VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
             (meter.id, meter.office_id, meter.resource, meter.unit, start, end,
              str(meter.multiplier), str(meter.rollover_modulus) if meter.rollover_modulus else None,
              entry.serial, entry.kind, entry.parent_id, int(entry.include_in_total), entry.verification_due),
@@ -209,22 +239,23 @@ class ResourceStore:
             ):
                 raise ValueError("replacement must have the same office, resource and aggregation scope")
             if self.db.execute(
-                """SELECT 1 FROM reading WHERE meter_id = ? AND measured_at > ?
+                """SELECT 1 FROM reading WHERE meter_id = %s AND measured_at > %s
                    AND status IN ('draft', 'under_review', 'confirmed')""", (previous_id, boundary)
             ).fetchone():
                 raise ValueError("meter already has readings after the replacement date")
             self._register_meter(replacement)
-            self.db.execute("UPDATE meter SET removed_at = ? WHERE id = ?", (boundary, previous_id))
+            self.db.execute("UPDATE meter SET removed_at = %s WHERE id = %s", (boundary, previous_id))
 
     def readings(self, meter_id: str, *, confirmed_only: bool = False) -> list[dict]:
         where = " AND status = 'confirmed'" if confirmed_only else ""
         return [dict(row) for row in self.db.execute(
-            f"SELECT * FROM reading WHERE meter_id = ?{where} ORDER BY measured_at, revision", (meter_id,)
+            f"SELECT * FROM reading WHERE meter_id = %s{where} ORDER BY measured_at, revision", (meter_id,)
         )]
 
     def reading_history(self, reading_id: str) -> list[dict]:
         return [dict(row) for row in self.db.execute(
-            "SELECT * FROM reading_event WHERE reading_id = ? ORDER BY rowid", (reading_id,),
+            """SELECT reading_id, status, actor, recorded_at
+               FROM reading_event WHERE reading_id = %s ORDER BY sequence_id""", (reading_id,),
         )]
 
     def submit_reading(
@@ -246,7 +277,7 @@ class ResourceStore:
                 origin, status, evidence, replaces_id,
             ], separators=(",", ":")).encode()).hexdigest()
             command = self.db.execute(
-                "SELECT * FROM reading_command WHERE author = ? AND command_key = ?",
+                "SELECT * FROM reading_command WHERE author = %s AND command_key = %s",
                 (author, idempotency_key),
             ).fetchone()
             if command is not None:
@@ -255,7 +286,7 @@ class ResourceStore:
                 return command["reading_id"]
             reading_id = self._submit(reading, author, origin, interval_start, status, evidence, replaces_id)
             self.db.execute(
-                "INSERT INTO reading_command VALUES (?, ?, ?, ?)",
+                "INSERT INTO reading_command VALUES (%s, %s, %s, %s)",
                 (author, idempotency_key, fingerprint, reading_id),
             )
             return reading_id
@@ -280,7 +311,7 @@ class ResourceStore:
         if reading.rollover and entry.meter.rollover_modulus is None:
             raise ValueError("rollover requires a configured meter scale")
         existing = self.db.execute(
-            "SELECT * FROM reading WHERE meter_id = ? AND measured_at = ? ORDER BY revision DESC",
+            "SELECT * FROM reading WHERE meter_id = %s AND measured_at = %s ORDER BY revision DESC",
             (reading.meter_id, end),
         ).fetchall()
         for row in existing:
@@ -301,7 +332,7 @@ class ResourceStore:
         reading_id = uuid4().hex
         first_status = "under_review" if status == "confirmed" else status
         self.db.execute(
-            """INSERT INTO reading VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            """INSERT INTO reading VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
             (reading_id, reading.meter_id, end, start, str(reading.value), reading.unit,
              int(reading.rollover), first_status, revision, origin, author, _now(), evidence, replaces_id),
         )
@@ -313,15 +344,16 @@ class ResourceStore:
                 self._approve(self._get_reading(reading_id), author)
         return reading_id
 
-    def _get_reading(self, reading_id: str) -> sqlite3.Row:
-        row = self.db.execute("SELECT * FROM reading WHERE id = ?", (reading_id,)).fetchone()
+    def _get_reading(self, reading_id: str) -> dict[str, Any]:
+        row = self.db.execute("SELECT * FROM reading WHERE id = %s", (reading_id,)).fetchone()
         if row is None:
             raise ValueError("unknown reading")
         return row
 
     def _event(self, reading_id, status, actor):
         self.db.execute(
-            "INSERT INTO reading_event VALUES (?, ?, ?, ?)", (reading_id, status, actor, _now()),
+            """INSERT INTO reading_event (reading_id, status, actor, recorded_at)
+               VALUES (%s, %s, %s, %s)""", (reading_id, status, actor, _now()),
         )
 
     def transition_reading(self, reading_id: str, status: str, actor: str) -> None:
@@ -342,10 +374,10 @@ class ResourceStore:
                 raise ValueError(f"invalid reading transition: {current} to {status}")
 
     def _set_status(self, reading_id, status, actor):
-        self.db.execute("UPDATE reading SET status = ? WHERE id = ?", (status, reading_id))
+        self.db.execute("UPDATE reading SET status = %s WHERE id = %s", (status, reading_id))
         self._event(reading_id, status, actor)
 
-    def _approve(self, row: sqlite3.Row, actor: str) -> None:
+    def _approve(self, row: dict[str, Any], actor: str) -> None:
         entry = self.get_meter(row["meter_id"])
         reading = _reading(row)
         validate_reading(entry.meter, reading)
@@ -397,13 +429,13 @@ class ResourceStore:
             batch_id = hashlib.sha256(json.dumps(
                 [actor, content, options, origin], ensure_ascii=False, separators=(",", ":")
             ).encode()).hexdigest()
-            result = self.db.execute("SELECT result FROM import_batch WHERE id = ?", (batch_id,)).fetchone()
+            result = self.db.execute("SELECT result FROM import_batch WHERE id = %s", (batch_id,)).fetchone()
             if result is not None and result["result"] is not None:
                 return batch_id, json.loads(result["result"])
             candidates, issues = self._preview(content, options)
             self.db.execute(
                 """INSERT INTO import_batch (id, actor, content, options, origin)
-                   VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING""",
+                   VALUES (%s, %s, %s, %s, %s) ON CONFLICT(id) DO NOTHING""",
                 (batch_id, actor, content, encoded, origin),
             )
             return batch_id, self._import_result(candidates, issues, applied=0, status="preview")
@@ -422,7 +454,7 @@ class ResourceStore:
     def confirm_import(self, batch_id: str, *, actor: str, atomic: bool = True) -> dict:
         with self.transaction():
             batch = self.db.execute(
-                "SELECT * FROM import_batch WHERE id = ? AND actor = ?", (batch_id, actor),
+                "SELECT * FROM import_batch WHERE id = %s AND actor = %s", (batch_id, actor),
             ).fetchone()
             if batch is None:
                 raise ValueError("unknown import batch")
@@ -438,11 +470,11 @@ class ResourceStore:
                              f"import:{batch_id}", None, verified_import=True)
             status = "partial" if any(issue.severity == "error" for issue in issues) else "confirmed"
             result = self._import_result(candidates, issues, applied=len(candidates), status=status)
-            self.db.execute("UPDATE import_batch SET result = ? WHERE id = ?", (json.dumps(result), batch_id))
+            self.db.execute("UPDATE import_batch SET result = %s WHERE id = %s", (json.dumps(result), batch_id))
             return result
 
     def tariff_versions(self) -> list[dict]:
-        return [dict(row) for row in self.db.execute("SELECT * FROM meter_tariff ORDER BY id, version")]
+        return [dict(row) for row in self.db.execute('SELECT * FROM meter_tariff ORDER BY id COLLATE "C", version')]
 
     def save_tariff(self, tariff_id: str, payload: dict, *, validate) -> int:
         with self.transaction():
@@ -457,20 +489,20 @@ class ResourceStore:
                 [(item["id"], item["version"], json.loads(item["payload"])) for item in current.values()
                  if item["id"] != tariff_id] + [(tariff_id, version, payload)]
             )
-            self.db.execute("INSERT INTO meter_tariff VALUES (?, ?, ?)", (tariff_id, version, encoded))
+            self.db.execute("INSERT INTO meter_tariff VALUES (%s, %s, %s)", (tariff_id, version, encoded))
             return version
 
     def save_calculation(self, payload: dict) -> str:
         with self.transaction():
             calculation_id = uuid4().hex
             self.db.execute(
-                "INSERT INTO charge_calculation VALUES (?, ?, ?)",
+                "INSERT INTO charge_calculation VALUES (%s, %s, %s)",
                 (calculation_id, _now(), json.dumps(payload, ensure_ascii=False, allow_nan=False)),
             )
             return calculation_id
 
     def get_calculation(self, calculation_id: str) -> dict:
-        row = self.db.execute("SELECT * FROM charge_calculation WHERE id = ?", (calculation_id,)).fetchone()
+        row = self.db.execute("SELECT * FROM charge_calculation WHERE id = %s", (calculation_id,)).fetchone()
         if row is None:
             raise ValueError("unknown calculation")
         return {"id": row["id"], "recorded_at": row["recorded_at"], **json.loads(row["payload"])}

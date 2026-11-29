@@ -1,21 +1,19 @@
 import unittest
 from contextlib import closing
 from datetime import datetime, timezone
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
+from backend.database import Database
 from demo.operations import OperationsStore, WorkConflict
 
 
 class OperationsTest(unittest.TestCase):
     def setUp(self):
         self.now = datetime(2026, 11, 28, 8, tzinfo=timezone.utc)
-        self.workspace = TemporaryDirectory()
-        self.addCleanup(self.workspace.cleanup)
-        self.path = Path(self.workspace.name) / "demo.sqlite3"
+        self.database = Database().temporary()
+        self.addCleanup(self.database.drop)
 
     def open_store(self):
-        return closing(OperationsStore(self.path, clock=lambda: self.now))
+        return closing(OperationsStore(self.database, clock=lambda: self.now))
 
     def test_work_transitions_history_and_calendar_indicators(self):
         with self.open_store() as store:

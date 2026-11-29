@@ -1,14 +1,13 @@
-"""Serve the local PEI browser demo on loopback."""
+"""Serve the PEI browser demo directly or behind Caddy."""
 
 import argparse
 import base64
 import binascii
 import csv
-import hashlib
 import json
 import os
-import sqlite3
 from collections import OrderedDict
+from contextlib import ExitStack
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -24,6 +23,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from backend.analytics.archive import DemoArchive
+from backend.database import Database, DatabaseError, IntegrityError, write_transaction
 from backend.resources.file_import import normalize_readings_file
 from backend.resources.file_export import write_charge_xlsx
 from backend.resources.service import write_charge_csv
@@ -200,52 +200,49 @@ def _registry_payload(payload):
 
 
 class WebDemo:
-    def __init__(self, archive, data_dir=None, *, demo_users=False):
+    def __init__(self, archive, database=None, *, demo_users=False):
         self.archive = archive
         self.office_simulation = OfficeSimulation(archive)
         self.infrastructure_map = InfrastructureMap(archive)
         self.previews = OrderedDict()
         dataset_id = archive.manifest["dataset_id"]
-        root = None
-        if data_dir is not None:
-            manifest = json.dumps(archive.manifest, sort_keys=True).encode()
-            dataset_key = hashlib.sha256(manifest).hexdigest()[:24]
-            root = Path(data_dir) / dataset_key
-            root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.import_history = ImportHistory(root / "imports") if root is not None else None
-        access_path = root / "access.sqlite3" if root is not None else None
-        self.auth = AuthStore(access_path or ":memory:") if demo_users or (
-            access_path is not None and access_path.is_file()
-        ) else None
-        self.registry = OfficeRegistry(root / "registry.sqlite3" if root is not None else ":memory:")
-        self.simulation_history = None
-        try:
+        self.database = database if database is not None else Database().temporary()
+        with ExitStack() as lifetime:
+            if database is None:
+                lifetime.callback(self.database.drop)
+            with self.database.connect() as connection, write_transaction(connection):
+                connection.execute("CREATE TABLE IF NOT EXISTS demo_dataset (singleton BOOLEAN PRIMARY KEY CHECK (singleton), dataset_id TEXT NOT NULL)")
+                connection.execute("INSERT INTO demo_dataset VALUES (TRUE, %s) ON CONFLICT (singleton) DO NOTHING", (dataset_id,))
+                stored = connection.execute("SELECT dataset_id FROM demo_dataset WHERE singleton").fetchone()
+                if stored["dataset_id"] != dataset_id:
+                    raise ValueError("Эта схема занята другим набором данных. Укажите отдельную схему PostgreSQL.")
+                have_accounts = connection.execute("SELECT to_regclass('access_user') IS NOT NULL AS enabled").fetchone()["enabled"]
+            self.auth = AuthStore(self.database) if demo_users or have_accounts else None
+            if self.auth is not None:
+                lifetime.callback(self.auth.close)
+            self.registry = OfficeRegistry(self.database)
+            lifetime.callback(self.registry.close)
             self.registry.seed(archive_rows(archive, "offices"), dataset_id)
             if demo_users:
                 self.auth.seed_demo()
-            history_path = ":memory:"
-            if root is not None:
-                history_dir = root.parent / "simulation-history"
-                history_dir.mkdir(mode=0o700, exist_ok=True)
-                history_path = history_dir / "runs.sqlite3"
-            self.simulation_history = SimulationHistory(history_path, dataset_id)
-            self.operations = OperationsStore(root / "operations.sqlite3" if root is not None else ":memory:")
-        except Exception:
-            if self.simulation_history is not None:
-                self.simulation_history.close()
-            self.registry.close()
-            if self.auth is not None:
-                self.auth.close()
-            raise
+            self.import_history = ImportHistory(self.database)
+            lifetime.callback(self.import_history.close)
+            self.simulation_history = SimulationHistory(self.database, dataset_id)
+            lifetime.callback(self.simulation_history.close)
+            self.operations = OperationsStore(self.database)
+            lifetime.callback(self.operations.close)
+            self._lifetime = lifetime.pop_all()
 
     def close(self):
-        for preview in self.previews.values():
-            preview.store.close()
-        self.simulation_history.close()
-        self.operations.close()
-        self.registry.close()
-        if self.auth is not None:
-            self.auth.close()
+        try:
+            for preview in self.previews.values():
+                preview.store.close()
+        finally:
+            self._lifetime.close()
+
+    def check_ready(self):
+        # Use a live repository connection so a database restart cannot mask lost sessions.
+        self.operations.db.execute("SELECT 1")
 
     @staticmethod
     def _actor_name():
@@ -412,11 +409,9 @@ class WebDemo:
 
     def saved_imports(self, office_id):
         self._require("energy.read", self.registry.get(office_id))
-        return {"office_id": office_id, "imports": self.import_history.list(office_id) if self.import_history else []}
+        return {"office_id": office_id, "imports": self.import_history.list(office_id)}
 
     def saved_import(self, token):
-        if self.import_history is None:
-            raise LookupError("История импорта недоступна.")
         result = self.import_history.get(token)
         self._require("energy.read", self.registry.get(result["office_id"]))
         return result
@@ -613,7 +608,7 @@ class WebDemo:
     def demo(self, payload):
         mode, office, options = self._selection(payload)
         run = run_monthly if mode == "monthly" else run_hourly
-        return run(self.archive, office, **options)
+        return run(self.archive, office, database=self.database, **options)
 
     def reading_options(self, query):
         if any(len(values) != 1 for values in query.values()):
@@ -623,7 +618,7 @@ class WebDemo:
         mode, office, options = self._selection(payload, "energy.import")
         if mode != "monthly":
             raise ValueError("Ручной ввод доступен в месячном режиме.")
-        store = ResourceStore(":memory:")
+        store = ResourceStore(dsn=self.database.dsn)
         try:
             prepared = prepare_monthly(store, self.archive, office, **options)
         finally:
@@ -643,7 +638,7 @@ class WebDemo:
             raise ValueError("Ввод вручную доступен для месячных показаний отдельной партией.")
         source = "manual" if manual else "file" if file else "archive"
         uploaded = source != "archive"
-        store = ResourceStore(":memory:")
+        store = ResourceStore(dsn=self.database.dsn)
         try:
             if mode == "monthly":
                 prepared = prepare_monthly(store, self.archive, office, **options)
@@ -688,11 +683,9 @@ class WebDemo:
         if not isinstance(token, str):
             raise LookupError("Предпросмотр устарел. Загрузите данные ещё раз.")
         if token not in self.previews:
-            if self.import_history is not None:
-                saved = self.saved_import(token)
-                self._require("energy.approve", self.registry.get(saved["office_id"]))
-                return {"receipt": {**saved["receipt"], "replayed": True}, "report": saved["report"]}
-            raise LookupError("Предпросмотр устарел. Загрузите данные ещё раз.")
+            saved = self.saved_import(token)
+            self._require("energy.approve", self.registry.get(saved["office_id"]))
+            return {"receipt": {**saved["receipt"], "replayed": True}, "report": saved["report"]}
         preview = self.previews[token]
         self.previews.move_to_end(token)
         self._require("energy.approve", self.registry.get(preview.office.id))
@@ -719,18 +712,17 @@ class WebDemo:
         if preview.source == "manual":
             report["source"]["readings"] = "manual_cumulative_registers"
         summary = {key: receipt[key] for key in ("status", "applied", "issues")}
-        if self.import_history is not None:
-            self.import_history.save(
-                token, preview.office.id, preview.mode, preview.source,
-                preview.store, summary, report,
-            )
+        self.import_history.save(token, preview.office.id, preview.mode, preview.source,
+                                 preview.store, summary, report)
         preview.receipt, preview.report = summary, report
         return {"receipt": {**summary, "replayed": False}, "report": report}
 
 
 class DemoHTTPServer(HTTPServer):
-    def __init__(self, address, app):
+    def __init__(self, address, app, *, public_origin=None):
         self.app = app
+        self.public_origin = public_origin
+        self.secure_cookies = public_origin is not None and public_origin.startswith("https://")
         super().__init__(address, Handler)
 
 
@@ -756,11 +748,14 @@ class Handler(BaseHTTPRequestHandler):
         self._send(status, data, "application/json; charset=utf-8", cookie=cookie)
 
     def _local_request(self):
+        host, origin = self.headers.get("Host"), self.headers.get("Origin")
+        public_origin = self.server.public_origin
+        if public_origin is not None:
+            return host == urlsplit(public_origin).netloc and origin in (None, public_origin)
         port = self.server.server_port
         hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
         if port == 80:
             hosts.update(("127.0.0.1", "localhost"))
-        host, origin = self.headers.get("Host"), self.headers.get("Origin")
         return host in hosts and (origin is None or origin == f"http://{host}")
 
     def _cookie_token(self):
@@ -771,18 +766,30 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return cookies[SESSION_COOKIE].value if SESSION_COOKIE in cookies else None
 
-    @staticmethod
-    def _set_cookie(value, age):
-        return f"{SESSION_COOKIE}={value}; Path=/; Max-Age={age}; HttpOnly; SameSite=Strict"
+    def _set_cookie(self, value, age):
+        secure = "; Secure" if self.server.secure_cookies else ""
+        return f"{SESSION_COOKIE}={value}; Path=/; Max-Age={age}; HttpOnly; SameSite=Strict{secure}"
 
     def do_GET(self):
+        if self.path == "/healthz" and (self.client_address[0] == "127.0.0.1" or self._local_request()):
+            try:
+                self.server.app.check_ready()
+            except DatabaseError:
+                self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"status": "unavailable"})
+            else:
+                self._json(HTTPStatus.OK, {"status": "ok"})
+            return
         if not self._local_request():
-            self._json(HTTPStatus.FORBIDDEN, {"error": "Используйте локальный адрес сервера."})
+            self._json(HTTPStatus.FORBIDDEN, {"error": "Используйте настроенный адрес сервера."})
             return
         url = urlsplit(self.path)
         path = url.path
         auth = self.server.app.auth
-        actor = auth.lookup(self._cookie_token()) if auth is not None else None
+        try:
+            actor = auth.lookup(self._cookie_token()) if auth is not None else None
+        except DatabaseError:
+            self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Хранилище PostgreSQL недоступно."})
+            return
         if path == "/login" and (auth is None or actor is not None):
             self._send(HTTPStatus.SEE_OTHER, b"", "text/plain", location="/")
             return
@@ -867,14 +874,20 @@ class Handler(BaseHTTPRequestHandler):
                        {"error": str(error)})
         except ValueError as error:
             self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        except DatabaseError:
+            self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Хранилище PostgreSQL недоступно."})
 
     def do_POST(self):
         if not self._local_request():
-            self._json(HTTPStatus.FORBIDDEN, {"error": "Используйте локальный адрес сервера."})
+            self._json(HTTPStatus.FORBIDDEN, {"error": "Используйте настроенный адрес сервера."})
             return
         app = self.server.app
         auth = app.auth
-        actor = auth.lookup(self._cookie_token()) if auth is not None else None
+        try:
+            actor = auth.lookup(self._cookie_token()) if auth is not None else None
+        except DatabaseError:
+            self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Хранилище PostgreSQL недоступно."})
+            return
         path = self.path
         if auth is not None and actor is None and path not in {"/api/auth/login", "/api/auth/logout"}:
             self._json(HTTPStatus.UNAUTHORIZED, {"error": "Войдите в учётную запись."})
@@ -939,8 +952,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.GONE if path == "/api/confirm" else HTTPStatus.NOT_FOUND,
                        {"error": str(error)})
         except (TypeError, ValueError, OSError, csv.Error, DecimalException,
-                OverflowError, sqlite3.IntegrityError) as error:
+                OverflowError, IntegrityError) as error:
             self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        except DatabaseError:
+            self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Хранилище PostgreSQL недоступно."})
         else:
             self._json(HTTPStatus.OK, result, cookie=cookie)
 
@@ -951,25 +966,35 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--bind", default="127.0.0.1")
+    parser.add_argument("--public-origin", default=os.environ.get("PEI_PUBLIC_ORIGIN"))
     parser.add_argument("--archive", type=Path, default=Path("dataset/pei-demo-2026q3-v1.zip"))
-    data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
-    parser.add_argument("--data-dir", type=Path, default=data_home / "post-energy-intelligence")
+    parser.add_argument("--db-schema", help="PostgreSQL schema (default PEI_DB_SCHEMA or pei_demo)")
     parser.add_argument("--demo-users", action="store_true", help="seed five accounts and require local login")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("port must be in the range 0–65535")
     try:
+        if args.public_origin is not None:
+            origin = urlsplit(args.public_origin)
+            if (origin.scheme not in {"http", "https"} or not origin.hostname or origin.username is not None
+                    or args.public_origin != f"{origin.scheme}://{origin.netloc}"):
+                raise ValueError("--public-origin должен содержать схему, хост и необязательный порт.")
+            _ = origin.port
+        elif args.bind != "127.0.0.1":
+            raise ValueError("Для внешней привязки укажите --public-origin.")
+        database = Database(schema=args.db_schema)
         with DemoArchive(args.archive) as archive:
-            app = WebDemo(archive, args.data_dir, demo_users=args.demo_users)
+            app = WebDemo(archive, database, demo_users=args.demo_users)
             try:
-                with DemoHTTPServer(("127.0.0.1", args.port), app) as server:
-                    print(f"http://127.0.0.1:{server.server_port}", flush=True)
+                with DemoHTTPServer((args.bind, args.port), app, public_origin=args.public_origin) as server:
+                    print(args.public_origin or f"http://127.0.0.1:{server.server_port}", flush=True)
                     server.serve_forever()
             finally:
                 app.close()
     except KeyboardInterrupt:
         pass
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, DatabaseError) as error:
         parser.error(str(error))
 
 

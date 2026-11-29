@@ -1,0 +1,95 @@
+services:
+  postgres:
+    image: postgres:18.7-alpine3.24
+    user: "70:70"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    environment:
+      POSTGRES_DB: ${PEI_POSTGRES_DB:-pei}
+      POSTGRES_USER: ${PEI_POSTGRES_ADMIN_USER:-pei_admin}
+      POSTGRES_PASSWORD: ${PEI_POSTGRES_ADMIN_PASSWORD:-pei-admin-local-demo}
+      POSTGRES_INITDB_ARGS: --auth-local=scram-sha-256 --auth-host=scram-sha-256
+      PEI_POSTGRES_USER: ${PEI_POSTGRES_USER:-pei}
+      PEI_POSTGRES_PASSWORD: ${PEI_POSTGRES_PASSWORD:-pei-local-demo}
+    tmpfs:
+      - /run/postgresql:rw,nosuid,nodev,noexec,mode=3775,uid=70,gid=70
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - ./infra/postgres-init.sh:/docker-entrypoint-initdb.d/01-pei-role.sh:ro
+    networks: [database]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          test "$$(PGUSER="$$PEI_POSTGRES_USER" PGPASSWORD="$$PEI_POSTGRES_PASSWORD" PGDATABASE="$$POSTGRES_DB"
+          psql -X -w -h 127.0.0.1 -Atqc 'SELECT NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
+          FROM pg_roles WHERE rolname = current_user')" = t
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  web:
+    build: .
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,mode=1777
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: ${PEI_POSTGRES_DB:-pei}
+      PGUSER: ${PEI_POSTGRES_USER:-pei}
+      PGPASSWORD: ${PEI_POSTGRES_PASSWORD:-pei-local-demo}
+      PEI_DB_SCHEMA: ${PEI_DB_SCHEMA:-pei_demo}
+      PEI_PUBLIC_ORIGIN: ${PEI_PUBLIC_ORIGIN:-http://localhost:8080}
+    networks: [database, app]
+    depends_on:
+      postgres:
+        condition: service_healthy
+        restart: true
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8765/healthz', timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    restart: unless-stopped
+
+  caddy:
+    build:
+      context: .
+      dockerfile: infra/Caddy.Dockerfile
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "80"
+    environment:
+      PEI_CADDY_SITE: ${PEI_CADDY_SITE:-http://localhost}
+    ports:
+      - "${PEI_HOST_BIND:-127.0.0.1}:${PEI_HTTP_PORT:-8080}:80"
+      - "${PEI_HOST_BIND:-127.0.0.1}:${PEI_HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [edge, app]
+    depends_on:
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+
+networks:
+  edge:
+  app:
+    internal: true
+  database:
+    internal: true
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:

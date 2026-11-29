@@ -5,7 +5,7 @@
 Проект реализует замкнутый контур энергоменеджмента:
 **измерить → обнаружить → объяснить → назначить действие → выполнить → измерить эффект → скорректировать план**.
 
-Вся расчётная и демонстрационная база написана на **Python 3.11+ с использованием только стандартной библиотеки** — для запуска модулей, веб-интерфейса и тестов не требуются внешние пакеты и сборка фронтенда.
+Расчётное ядро написано на Python 3.11+. Приложение хранит данные в PostgreSQL через Psycopg, а зависимости фиксируются в `uv.lock`. Веб-интерфейс работает без отдельной сборки фронтенда.
 
 ---
 
@@ -70,7 +70,7 @@ flowchart LR
 ```text
 .
 ├── backend/
-│   ├── resources/          # Учёт ресурсов, SQLite-репозиторий, импорт CSV/XLSX, биллинг, экспорт
+│   ├── resources/          # Учёт ресурсов, PostgreSQL, импорт CSV/XLSX, биллинг, экспорт
 │   ├── analytics/          # Метрики, сравнения, peer-группы, детектор аномалий и ночной нагрузки
 │   ├── savings/            # Рекомендации, кейсы (LED, смена тарифа), финансовый расчёт и окупаемость
 │   └── simulation/         # ТМО (queueing), Вейбулл (reliability), analytical, runner, cascades, events, monte_carlo
@@ -105,29 +105,23 @@ flowchart LR
 
 ## Требования и быстрый старт
 
-- **Python 3.11+** (стандартная библиотека, сторонние пакеты не требуются).
-- Все команды запускаются **из корня репозитория**.
+- Для готового демо нужны Docker и Docker Compose. Для разработки нужны `uv`, Python 3.11+ и PostgreSQL.
+- Все команды запускаются из корня репозитория.
 
 ### Запуск веб-приложения (рекомендуемый способ знакомства)
 
-Открытый локальный режим (без входа, для ознакомления с синтетическими данными):
-
 ```sh
-python3 -B -m demo.energy_web
+docker compose up --build -d --wait
 ```
 
-Режим с включённой авторизацией и пятью ролями:
+Откройте **http://localhost:8080**. Compose запускает PostgreSQL, веб-демо с пятью ролями и Caddy. Только Caddy публикует порты на хосте. [Настройки Compose и запуск через HTTPS](docs/integration/COMPOSE.md)
 
-```sh
-python3 -B -m demo.energy_web --demo-users
-```
-
-После запуска откройте в браузере: **http://127.0.0.1:8765**
+Для прямого запуска укажите `PEI_DATABASE_URL` своего экземпляра PostgreSQL, выполните `uv sync --locked` и запустите `uv run --locked python -B -m demo.energy_web --demo-users`. Адрес по умолчанию — `http://127.0.0.1:8765`.
 
 Доступные параметры сервера:
 - `--port PORT` — порт HTTP-сервера на `127.0.0.1` (по умолчанию `8765`).
 - `--archive PATH` — путь к ZIP-архиву данных (по умолчанию `dataset/pei-demo-2026q3-v1.zip`).
-- `--data-dir PATH` — каталог хранения SQLite-состояния (по умолчанию `$XDG_DATA_HOME/post-energy-intelligence` или `~/.local/share/post-energy-intelligence`).
+- `--db-schema NAME` — схема PostgreSQL (по умолчанию `PEI_DB_SCHEMA` или `pei_demo`).
 - `--demo-users` — создать 5 демо-учётных записей и включить проверку прав на сервере.
 
 ---
@@ -173,25 +167,25 @@ python3 -B -m demo.energy_web --demo-users
 Расчёт расхода и переменного начисления напрямую из демо-архива (пример с заменой прибора на ОПС 0018 в августе 2026):
 
 ```sh
-python3 -m backend.resources dataset/pei-demo-2026q3-v1.zip DEMO-OPS-0018 2026-08
+uv run --locked python -m backend.resources dataset/pei-demo-2026q3-v1.zip DEMO-OPS-0018 2026-08
 ```
 
-Работа с постоянной локальной SQLite-базой (`workspace`):
+Работа с постоянной схемой PostgreSQL (`workspace`). Подключение задаётся через `PEI_DATABASE_URL`:
 
 ```sh
 # Регистрация прибора, ручной ввод показания, перевод статуса, публикация тарифа
-python3 -m backend.resources.workspace ledger.sqlite register-meter meter.json
-python3 -m backend.resources.workspace ledger.sqlite reading reading.json
-python3 -m backend.resources.workspace ledger.sqlite transition READING_ID confirmed --actor supervisor
-python3 -m backend.resources.workspace ledger.sqlite tariff tariff.json
+uv run --locked python -m backend.resources.workspace pei_ledger register-meter meter.json
+uv run --locked python -m backend.resources.workspace pei_ledger reading reading.json
+uv run --locked python -m backend.resources.workspace pei_ledger transition READING_ID confirmed --actor supervisor
+uv run --locked python -m backend.resources.workspace pei_ledger tariff tariff.json
 
 # Предпросмотр и подтверждение импорта CSV/XLSX
-python3 -m backend.resources.workspace ledger.sqlite import-preview OFFICE file.csv --actor operator
-python3 -m backend.resources.workspace ledger.sqlite import-confirm BATCH_ID --actor operator
+uv run --locked python -m backend.resources.workspace pei_ledger import-preview OFFICE file.csv --actor operator
+uv run --locked python -m backend.resources.workspace pei_ledger import-confirm BATCH_ID --actor operator
 
 # Расчёт за период и экспорт в XLSX/CSV
-python3 -m backend.resources.workspace ledger.sqlite calculate OFFICE 2026-08-01 2026-09-01 --timezone Europe/Moscow
-python3 -m backend.resources.workspace ledger.sqlite calculation CALCULATION_ID --output report.xlsx
+uv run --locked python -m backend.resources.workspace pei_ledger calculate OFFICE 2026-08-01 2026-09-01 --timezone Europe/Moscow
+uv run --locked python -m backend.resources.workspace pei_ledger calculation CALCULATION_ID --output report.xlsx
 ```
 
 Полный перечень команд и форматов JSON см. в [docs/resources/README.md](docs/resources/README.md).
@@ -204,19 +198,19 @@ python3 -m backend.resources.workspace ledger.sqlite calculation CALCULATION_ID 
 
 ```sh
 # Сводка по региону и ресурсу
-python3 -m backend.analytics dataset/pei-demo-2026q3-v1.zip summary 2026-08-01 2026-09-01 --region-id R01 --resource gas
+uv run --locked python -m backend.analytics dataset/pei-demo-2026q3-v1.zip summary 2026-08-01 2026-09-01 --region-id R01 --resource gas
 
 # Сравнение с аналогичным периодом прошлого года
-python3 -m backend.analytics dataset/pei-demo-2026q3-v1.zip compare 2026-08-01 2026-09-01 --office-id DEMO-OPS-0018 --reference year-ago
+uv run --locked python -m backend.analytics dataset/pei-demo-2026q3-v1.zip compare 2026-08-01 2026-09-01 --office-id DEMO-OPS-0018 --reference year-ago
 
 # Бенчмаркинг ОПС в сопоставимой группе (медиана и квартильный диапазон)
-python3 -m backend.analytics dataset/pei-demo-2026q3-v1.zip peer 2026-08-01 2026-09-01 --office-id DEMO-OPS-0018
+uv run --locked python -m backend.analytics dataset/pei-demo-2026q3-v1.zip peer 2026-08-01 2026-09-01 --office-id DEMO-OPS-0018
 
 # Обнаружение аномалии/утечки воды (ОПС 0015)
-python3 -m backend.analytics dataset/pei-demo-2026q3-v1.zip anomalies 2026-08-01 2026-08-16 --office-id DEMO-OPS-0015 --resource water
+uv run --locked python -m backend.analytics dataset/pei-demo-2026q3-v1.zip anomalies 2026-08-01 2026-08-16 --office-id DEMO-OPS-0015 --resource water
 
 # Диагностика ночной нагрузки по почасовым данным (ОПС 0012)
-python3 -m backend.analytics dataset/pei-demo-2026q3-v1.zip night 2026-07-06 2026-07-23 --office-id DEMO-OPS-0012
+uv run --locked python -m backend.analytics dataset/pei-demo-2026q3-v1.zip night 2026-07-06 2026-07-23 --office-id DEMO-OPS-0012
 ```
 
 Подробности см. в [docs/analytics/README.md](docs/analytics/README.md).
@@ -227,19 +221,19 @@ python3 -m backend.analytics dataset/pei-demo-2026q3-v1.zip night 2026-07-06 202
 
 ```sh
 # Карточка рекомендации по ночному перерасходу (ОПС 0012)
-python3 -m backend.savings recommend DEMO-OPS-0012 2026-07-06 2026-07-23 --method night
+uv run --locked python -m backend.savings recommend DEMO-OPS-0012 2026-07-06 2026-07-23 --method night
 
 # Карточка рекомендации по утечке воды (ОПС 0015)
-python3 -m backend.savings recommend DEMO-OPS-0015 2026-08-01 2026-08-16 --resource water
+uv run --locked python -m backend.savings recommend DEMO-OPS-0015 2026-08-01 2026-08-16 --resource water
 
 # Сверка парного и инженерного расчёта модернизации LED (ОПС 0021)
-python3 -m backend.savings led
+uv run --locked python -m backend.savings led
 
 # Разложение эффекта смены тарифа на физический и ценовой факторы (ОПС 0025)
-python3 -m backend.savings tariff-change
+uv run --locked python -m backend.savings tariff-change
 
 # Условный годовой расчёт экономии и простой окупаемости
-python3 -m backend.savings annual --area 200 --annual-intensity 180 --rate 8 --reduction 0.2 --capex 60000 --annual-opex-delta 0
+uv run --locked python -m backend.savings annual --area 200 --annual-intensity 180 --rate 8 --reduction 0.2 --capex 60000 --annual-opex-delta 0
 ```
 
 Подробности см. в [docs/savings/README.md](docs/savings/README.md) и [docs/savings/DATA_REQUIREMENTS.md](docs/savings/DATA_REQUIREMENTS.md).
@@ -248,17 +242,17 @@ python3 -m backend.savings annual --area 200 --annual-intensity 180 --rate 8 --r
 
 ### 4. Сквозной сценарий (`demo.energy_workflow`)
 
-Связывает импорт показаний, расчёт начислений, энергоаналитику и рекомендации в памяти SQLite (по умолчанию на `DEMO-OPS-0012`, можно указать `--office-id`):
+Связывает импорт показаний, расчёт начислений, энергоаналитику и рекомендации во временной схеме PostgreSQL (по умолчанию на `DEMO-OPS-0012`, можно указать `--office-id`):
 
 ```sh
 # Помесячное сравнение (август 2026 против августа 2025)
-python3 -m demo.energy_workflow monthly 2026-08-01 2026-09-01 2025-08-01 2025-09-01
+uv run --locked python -m demo.energy_workflow monthly 2026-08-01 2026-09-01 2025-08-01 2025-09-01
 
 # Почасовая диагностика с обнаружением ночной нагрузки (6–22 июля 2026)
-python3 -m demo.energy_workflow hourly 2026-07-06 2026-07-23
+uv run --locked python -m demo.energy_workflow hourly 2026-07-06 2026-07-23
 
 # Период без почасовых данных — честный возврат статуса недостаточности данных
-python3 -m demo.energy_workflow hourly 2026-06-15 2026-06-21
+uv run --locked python -m demo.energy_workflow hourly 2026-06-15 2026-06-21
 ```
 
 Подробности и контрольные цифры см. в [docs/integration/README.md](docs/integration/README.md).
@@ -351,14 +345,14 @@ unzip -p dataset/pei-demo-2026q3-v1.zip manifest.json
 
 ## Тестирование
 
-Все 5 тестовых наборов (65 тестов) запускаются стандартным `unittest` без дополнительных зависимостей:
+Все 5 тестовых наборов (65 тестов) запускаются через `uv` и стандартный `unittest`. Для тестов хранилищ используйте отдельную базу PostgreSQL, в которой тестовая роль может создавать временные схемы:
 
 ```sh
-python3 -m unittest discover -s tests/resources
-python3 -m unittest discover -s tests/analytics
-python3 -m unittest discover -s tests/savings
-python3 -m unittest discover -s tests/simulation
-python3 -m unittest discover -s tests/workflow
+uv run --locked python -m unittest discover -s tests/resources
+uv run --locked python -m unittest discover -s tests/analytics
+uv run --locked python -m unittest discover -s tests/savings
+uv run --locked python -m unittest discover -s tests/simulation
+uv run --locked python -m unittest discover -s tests/workflow
 ```
 
 | Набор тестов | Количество | Покрытие |
@@ -404,4 +398,4 @@ python3 -m unittest discover -s tests/workflow
 
 - **Честная маркировка данных:** фактические (или загруженные) показания, модельные оценки и синтетические допущения разделяются явно. При нехватке данных, пропусках или неустойчивой очереди система возвращает `null` и причину, а не подставляет фиктивные числа.
 - **Точность и календарь:** денежные суммы и физические объёмы в учёте, аналитике и экономии передаются десятичными строками (`Decimal`); временные окна полуоткрытые `[start, end)` в местном часовом поясе каждого ОПС.
-- **Границы локальной сборки:** веб-демо предназначено для локального запуска на `127.0.0.1` с синтетическим архивом и локальным хранением SQLite. Промышленное развёртывание (PostgreSQL, корпоративный IdP/SSO, брокер фоновых задач worker, публикация REST API `POST /api/v1/scenarios` и внешние каналы уведомлений) описано в целевой спецификации `docs/10_ARCHITECTURE.md` и контрактах `docs/contracts/`.
+- **Границы демо:** Compose использует синтетический архив, PostgreSQL и Caddy. Корпоративный IdP/SSO, фоновые задачи, публичный REST API сценариев и внешние уведомления описаны в `docs/10_ARCHITECTURE.md` и `docs/contracts/`.

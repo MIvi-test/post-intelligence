@@ -2,21 +2,19 @@ import hashlib
 import unittest
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
+from backend.database import Database
 from demo.access import AccountConflict, AuthStore, DEMO_PASSWORD, DEMO_ROLES, InvalidCredentials
 
 
 class AuthStoreTest(unittest.TestCase):
     def setUp(self):
         self.now = datetime(2026, 11, 29, tzinfo=timezone.utc)
-        directory = TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.path = Path(directory.name) / "auth.sqlite3"
+        self.database = Database().temporary()
+        self.addCleanup(self.database.drop)
 
     def open_store(self):
-        return closing(AuthStore(self.path, clock=lambda: self.now, session_seconds=60))
+        return closing(AuthStore(self.database, clock=lambda: self.now, session_seconds=60))
 
     def test_demo_seed_is_explicit_and_keeps_scopes(self):
         with self.open_store() as store:
@@ -49,7 +47,7 @@ class AuthStoreTest(unittest.TestCase):
             first = store.login("office-user", "private-demo-password")
             second = store.login("office-user", "private-demo-password")
             self.assertNotEqual(first, second)
-            stored = [row[0] for row in store.db.execute("SELECT token_digest FROM access_session")]
+            stored = [row["token_digest"] for row in store.db.execute("SELECT token_digest FROM access_session")]
             self.assertIn(hashlib.sha256(first.encode("ascii")).digest(), stored)
             self.assertNotIn(first, stored)
 
