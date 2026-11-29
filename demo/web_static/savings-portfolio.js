@@ -6,10 +6,12 @@ const portfolioResources = {
   heat: "Тепло",
   water: "Вода",
 };
+const portfolioForm = document.querySelector("#portfolio-form");
+const portfolioResults = document.querySelector("#portfolio-results");
 let portfolioDataset;
 
-function portfolioDecimal(value) {
-  return labMetric(value == null ? null : Number(value), "RUB");
+function portfolioNumber(value, unit) {
+  return labMetric(value == null ? null : Number(value), unit);
 }
 
 function portfolioCheckbox(name, candidate, checked) {
@@ -29,9 +31,8 @@ function portfolioCandidateRow(candidate) {
   const row = labRow(candidate.title, [
     candidate.office_id,
     portfolioResources[candidate.resource] || candidate.resource,
-    portfolioDecimal(candidate.capex_rub),
-    portfolioDecimal(candidate.annual_net_savings_rub),
-    candidate.overlap_key || "—",
+    portfolioNumber(candidate.capex_rub, "RUB"),
+    portfolioNumber(candidate.annual_net_savings_rub, "RUB"),
   ]);
   const included = portfolioCheckbox("candidate_ids", candidate, true);
   const required = portfolioCheckbox("required_ids", candidate, false);
@@ -72,19 +73,19 @@ function renderPortfolio(result) {
     outcome.textContent = manual ? "Ручной набор допустим." : "Оптимальный портфель рассчитан.";
   }
   const metrics = [
-    ["Бюджет, ₽", portfolioDecimal(result.budget_rub)],
+    ["Бюджет, ₽", portfolioNumber(result.budget_rub, "RUB")],
     ["Горизонт, мес.", labMetric(result.horizon_months)],
-    ["Вложения, ₽", portfolioDecimal(result.capex_rub)],
-    ["Остаток бюджета, ₽", portfolioDecimal(result.remaining_budget_rub)],
-    ["Чистая экономия, ₽/год", portfolioDecimal(result.annual_net_savings_rub)],
-    ["Чистый эффект за горизонт с учётом вложений, ₽", portfolioDecimal(result.horizon_net_effect_rub)],
-    ["Простая окупаемость, мес.", result.payback_months == null ? "—" : portfolioDecimal(result.payback_months)],
+    ["Вложения, ₽", portfolioNumber(result.capex_rub, "RUB")],
+    ["Остаток бюджета, ₽", portfolioNumber(result.remaining_budget_rub, "RUB")],
+    ["Чистая экономия, ₽/год", portfolioNumber(result.annual_net_savings_rub, "RUB")],
+    ["Чистый эффект за горизонт с учётом вложений, ₽", portfolioNumber(result.horizon_net_effect_rub, "RUB")],
+    ["Простая окупаемость, мес.", portfolioNumber(result.payback_months)],
   ];
   document.querySelector("#portfolio-metrics").replaceChildren(...metrics.map(([label, value]) => labRow(label, [value])));
   portfolioRows("#portfolio-selected", result.selected.map((candidate) => labRow(candidate.title, [
     candidate.office_id,
-    portfolioDecimal(candidate.capex_rub),
-    portfolioDecimal(candidate.annual_net_savings_rub),
+    portfolioNumber(candidate.capex_rub, "RUB"),
+    portfolioNumber(candidate.annual_net_savings_rub, "RUB"),
     candidate.required ? "Обязательное" : "Выбрано",
   ])), "Нет выбранных мероприятий.", 5);
   portfolioRows("#portfolio-excluded", result.excluded.map((candidate) => labRow(candidate.title, [
@@ -107,7 +108,7 @@ bindLabScenario({
   read: (form) => {
     const selections = new FormData(form);
     return {
-      budget_rub: form.elements.budget_rub.valueAsNumber,
+      budget_rub: form.elements.budget_rub.value,
       horizon_months: form.elements.horizon_months.valueAsNumber,
       mode: form.elements.mode.value,
       candidate_ids: selections.getAll("candidate_ids"),
@@ -115,7 +116,13 @@ bindLabScenario({
     };
   },
   render: renderPortfolio,
-  describe: (result) => `Данные ${portfolioDataset} · Модель ${result.model_version} · Проверено наборов ${labMetric(result.checked_combinations)}`,
+  describe: (result) => `Модель ${result.model_version} · Проверено наборов ${labMetric(result.checked_combinations)}`,
+});
+
+portfolioForm.addEventListener("change", () => {
+  if (portfolioResults.hidden) return;
+  portfolioResults.hidden = true;
+  document.querySelector("#portfolio-status").textContent = "Параметры изменились. Запустите новый расчёт.";
 });
 
 async function loadPortfolioOptions() {
@@ -131,19 +138,19 @@ async function loadPortfolioOptions() {
       return;
     }
     portfolioDataset = options.dataset_id;
-    portfolioRows("#portfolio-candidates", options.candidates.map(portfolioCandidateRow), "Нет доступных мероприятий.", 8);
+    portfolioRows("#portfolio-candidates", options.candidates.map(portfolioCandidateRow), "Нет доступных мероприятий.", 7);
     portfolioRows("#portfolio-evidence", options.evidence.map((item) => labRow(item.title, [
       item.office_id,
       `С ${item.period_start} до ${item.period_end} (не включительно)`,
-      portfolioDecimal(item.expected_kwh),
-      portfolioDecimal(item.paired_kwh),
-      portfolioDecimal(item.paired_rub),
+      portfolioNumber(item.expected_kwh),
+      portfolioNumber(item.paired_kwh),
+      portfolioNumber(item.paired_rub, "RUB"),
       `${labMetric(item.covered_days)} из ${labMetric(item.total_days)}`,
-      portfolioDecimal(item.capex_rub),
-      item.origin,
+      portfolioNumber(item.capex_rub, "RUB"),
+      item.origin === "paired_synthetic_model" ? "Синтетический архив" : item.origin,
     ])), "Нет оценок за прошлые периоды.", 9);
     status.textContent = `Каталог загружен · Набор данных ${portfolioDataset}`;
-    document.querySelector("#portfolio-form button[type=submit]").disabled = false;
+    portfolioForm.querySelector("button[type=submit]").disabled = !options.candidates.length;
   } catch {
     status.dataset.tone = "error";
     status.textContent = "Не удалось загрузить каталог мероприятий. Обновите страницу.";

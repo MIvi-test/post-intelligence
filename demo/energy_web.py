@@ -28,6 +28,7 @@ from backend.resources.file_import import normalize_readings_file
 from backend.resources.file_export import write_charge_xlsx
 from backend.resources.service import write_charge_csv
 from backend.resources.repository import ResourceStore, utc_text
+from backend.savings.portfolio import plan_portfolio
 from backend.simulation.navigation import compare_routes
 from demo.access import AccountConflict, AuthStore, InvalidCredentials
 from demo.energy_workflow import _encode
@@ -37,6 +38,7 @@ from demo.navigation import reference_case
 from demo.navigation_archive import ARCHIVE_OFFICES, build_archive_case
 from demo.office_registry import OfficeConflict, OfficeRegistry
 from demo.operations import TRANSITIONS, OperationsStore, WorkConflict
+from demo.savings_portfolio_data import portfolio_candidates, portfolio_evidence
 from demo.simulation_closure import compare_closure
 from demo.simulation_crisis import compare_crisis
 from demo.simulation_history import SimulationHistory
@@ -68,6 +70,8 @@ STATIC_FILES = {
     "/infrastructure-map": ("infrastructure-map.html", "text/html; charset=utf-8"),
     "/infrastructure-map.css": ("infrastructure-map.css", "text/css; charset=utf-8"),
     "/infrastructure-map.js": ("infrastructure-map.js", "text/javascript; charset=utf-8"),
+    "/savings-portfolio": ("savings-portfolio.html", "text/html; charset=utf-8"),
+    "/savings-portfolio.js": ("savings-portfolio.js", "text/javascript; charset=utf-8"),
     "/simulation": ("simulation.html", "text/html; charset=utf-8"),
     "/simulation/closure": ("simulation-closure.html", "text/html; charset=utf-8"),
     "/simulation/crisis": ("simulation-crisis.html", "text/html; charset=utf-8"),
@@ -357,6 +361,16 @@ class WebDemo:
         office_id = query.get("office_id", [""])[0]
         self._require_simulation_office(office_id)
         return self.infrastructure_map.office(office_id, query.get("as_of", [None])[0])
+
+    def savings_portfolio_options(self):
+        scope = {office["id"] for office in self.offices}
+        return {"dataset_id": self.archive.manifest["dataset_id"], "candidates": portfolio_candidates(scope),
+                "evidence": portfolio_evidence(self.archive, scope)}
+
+    def savings_portfolio(self, payload):
+        candidates = portfolio_candidates(office["id"] for office in self.offices)
+        return {**plan_portfolio(candidates, payload), "dataset_id": self.archive.manifest["dataset_id"],
+                "source": "illustrative-eco-03/1"}
 
     def registry_list(self, query):
         def first(field, default=""):
@@ -809,6 +823,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, self.server.app.infrastructure_overview(query))
             elif path == "/api/demo/infrastructure-map/office":
                 self._json(HTTPStatus.OK, self.server.app.infrastructure_office(query))
+            elif path == "/api/demo/savings-portfolio/options":
+                self._json(HTTPStatus.OK, self.server.app.savings_portfolio_options())
             elif path == "/api/operations/offices":
                 self._json(HTTPStatus.OK, self.server.app.operations_offices())
             elif path == "/api/operations":
@@ -877,6 +893,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/operations/template/update": app.update_template,
                     "/api/operations/generate": app.generate_work, "/api/access/users": app.create_user,
                     "/api/demo/navigation": app.navigation_compare,
+                    "/api/demo/savings-portfolio": app.savings_portfolio,
                     "/api/demo/simulation": compare_crews, "/api/demo/simulation/aging": compare_aging,
                     "/api/demo/simulation/closure": compare_closure,
                     "/api/demo/simulation/crisis": compare_crisis,
