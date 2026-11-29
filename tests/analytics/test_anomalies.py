@@ -1,0 +1,66 @@
+from dataclasses import replace
+from datetime import date, timedelta
+from decimal import Decimal as D
+from unittest import TestCase
+
+from backend.analytics.anomalies import AnomalyPolicy, analyze_anomalies
+from backend.analytics.model import Observation
+
+
+JANUARY = date(2026, 1, 1)
+DAY = timedelta(days=1)
+
+
+def sample(day, hdd, *, increase=0, quality="modeled", rate=D(3)):
+    return Observation(
+        "A", day, "heat", "Gcal", D(1 + hdd + increase), None, quality, "tariff",
+        D(8), 20, D(hdd), D(0), rate,
+    )
+
+
+class AnomalyTests(TestCase):
+    def test_cold_load_is_explained_by_weather_and_training_precedes_scoring(self):
+        training = [sample(JANUARY + index * DAY, index % 13) for index in range(60)]
+        start = JANUARY + 60 * DAY
+        current = [sample(start + index * DAY, 23) for index in range(3)]
+        result = analyze_anomalies(training + current, start, start + 3 * DAY)
+        self.assertEqual(result["episodes"], [])
+        self.assertLess(result["training"]["end"], start)
+        self.assertLessEqual(result["training"]["end"], result["validation"]["start"])
+        self.assertEqual(result["validation"]["end"], start)
+        self.assertAlmostEqual(result["days"][0]["expected"], D(24), places=4)
+        self.assertIsNotNone(result["validation"]["mae"])
+
+    def test_sustained_excess_is_one_episode_and_missing_data_splits_the_series(self):
+        training = [sample(JANUARY + index * DAY, 5) for index in range(35)]
+        start = JANUARY + 35 * DAY
+        current = [sample(start + index * DAY, 5, increase=4) for index in (0, 1, 2, 4, 5)]
+        current.append(sample(start + 6 * DAY, 5, increase=100, quality="invalid"))
+        end = start + 7 * DAY
+        result = analyze_anomalies(training + current, start, end)
+        episode, = result["episodes"]
+        self.assertEqual((episode["start"], episode["end"], episode["active"]), (start, start + 3 * DAY, False))
+        self.assertEqual(episode["observed"], D(30))
+        self.assertEqual(episode["expected"], D(18))
+        self.assertEqual(episode["estimated_cost_rub"], D(36))
+        self.assertEqual([issue["code"] for issue in result["warnings"]],
+                         ["missing_day", "invalid_or_untrusted_observation"])
+
+    def test_tariff_must_apply_and_low_confidence_median_is_only_informational(self):
+        start = JANUARY + 35 * DAY
+        history = [sample(JANUARY + index * DAY, 5) for index in range(35)]
+        current = [replace(sample(start + index * DAY, 5, increase=4), tariff_id=None)
+                   for index in range(3)]
+        result = analyze_anomalies(history + current, start, start + 3 * DAY)
+        self.assertIsNone(result["episodes"][0]["estimated_cost_rub"])
+        self.assertTrue(result["episodes"][0]["active"])
+
+        missing_tariff = AnomalyPolicy(absolute_threshold=None, cost_threshold=D(10))
+        self.assertEqual(analyze_anomalies(history + current, start, start + 3 * DAY,
+                                           policy=missing_tariff)["episodes"], [])
+
+        sparse_history = [replace(history[index], hdd=None) for index in range(0, 35, 7)]
+        result = analyze_anomalies(sparse_history + current, start, start + DAY)
+        self.assertEqual(result["days"][0]["confidence"], "low")
+        self.assertEqual(result["days"][0]["expected"], D(6))
+        self.assertEqual(result["episodes"], [])
