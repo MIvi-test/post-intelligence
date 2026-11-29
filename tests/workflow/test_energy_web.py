@@ -1,6 +1,7 @@
 import base64
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from backend.analytics.archive import DemoArchive
 from demo.energy_web import WebDemo
@@ -34,5 +35,28 @@ class WebImportTest(unittest.TestCase):
                 repeated = app.confirm({"token": token, "partial": True})
                 self.assertTrue(repeated["receipt"]["replayed"])
                 self.assertEqual(repeated["report"], complete["report"])
+            finally:
+                app.close()
+
+    def test_confirmed_import_and_report_survive_restart(self):
+        with TemporaryDirectory() as directory, DemoArchive(ARCHIVE) as archive:
+            app = WebDemo(archive, directory)
+            try:
+                preview = app.preview(MONTHLY)
+                token = preview["token"]
+                self.assertEqual(app.saved_imports(MONTHLY["office_id"])["imports"], [])
+                result = app.confirm({"token": token})
+                self.assertEqual(result["receipt"]["applied"], 4)
+            finally:
+                app.close()
+            app = WebDemo(archive, directory)
+            try:
+                summary, = app.saved_imports(MONTHLY["office_id"])["imports"]
+                self.assertEqual(summary["token"], token)
+                self.assertEqual(summary["applied"], 4)
+                restored = app.saved_import(token)
+                self.assertEqual(restored["report"]["current"]["quantity"], "520.126072")
+                self.assertTrue(app.confirm({"token": token})["receipt"]["replayed"])
+                self.assertEqual(app.confirm({"token": token})["report"], restored["report"])
             finally:
                 app.close()

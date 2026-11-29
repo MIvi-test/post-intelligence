@@ -13,6 +13,7 @@ let mode = "monthly";
 let reportRequest = 0;
 let importRequest = 0;
 let currentPreview;
+let historyRequest = 0;
 let offices = [];
 
 const hasValue = (value) => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value));
@@ -352,6 +353,7 @@ async function confirmImport() {
       byId("calculate").disabled = false;
       render(result.report);
       importStatus("Импорт подтверждён. Сохранено строк: " + result.receipt.applied + ".", "success");
+      loadHistory();
     } else {
       importStatus("Импорт не подтверждён. Проверьте ошибки или выберите частичную загрузку.", "error");
       updateConfirm();
@@ -400,6 +402,7 @@ byId("filters").addEventListener("change", () => {
   byId("calculate").disabled = false;
   resetImport();
   updateOffice();
+  loadHistory();
   clearReport("Нажмите «Рассчитать», чтобы обновить отчёт.");
 });
 byId("preview-sample").addEventListener("click", () => previewImport());
@@ -423,6 +426,65 @@ for (const item of document.querySelectorAll(".rail-nav a")) {
   });
 }
 
+async function openSavedImport(token, trigger) {
+  trigger.disabled = true;
+  try {
+    const saved = await request("/api/imports/" + encodeURIComponent(token));
+    const report = saved.report;
+    if (saved.office_id !== byId("office").value) return;
+    setMode(report.mode);
+    const period = report.mode === "monthly" ? report.current : report.period;
+    if (period) {
+      byId("start").value = period.start;
+      byId("end").value = period.end_exclusive;
+    }
+    if (report.mode === "monthly" && report.reference) {
+      byId("reference-start").value = report.reference.start;
+      byId("reference-end").value = report.reference.end_exclusive;
+      byId("normalize").checked = report.comparison?.daily_normalized === true;
+    }
+    ++reportRequest;
+    byId("calculate").disabled = false;
+    render(report);
+    notice("Открыт сохранённый расчёт из журнала импорта.");
+    byId("overview").scrollIntoView();
+  } catch (error) {
+    notice(error.message);
+  } finally {
+    trigger.disabled = false;
+  }
+}
+
+async function loadHistory() {
+  const stamp = ++historyRequest;
+  const container = byId("history-results");
+  container.replaceChildren(node("p", "empty-message", "Загружаем журнал…"));
+  try {
+    const data = await request("/api/imports?office_id=" + encodeURIComponent(byId("office").value));
+    if (stamp !== historyRequest) return;
+    if (!data.imports.length) {
+      container.replaceChildren(node("p", "empty-message", "Подтверждённых партий пока нет."));
+      return;
+    }
+    container.replaceChildren(...data.imports.map((entry) => {
+      const row = node("article", "history-item");
+      const description = node("div");
+      const label = entry.mode === "hourly" ? "Почасовые показания" : "Месячные показания";
+      const date = new Date(entry.saved_at).toLocaleString("ru-RU");
+      description.append(node("strong", "", label),
+        node("p", "", date + " · строк: " + quantity.format(entry.applied)
+          + (entry.source === "file" ? " · из файла" : " · из демо-архива")));
+      const open = node("button", "button button-subtle", "Открыть расчёт");
+      open.type = "button";
+      open.addEventListener("click", () => openSavedImport(entry.token, open));
+      row.append(description, open);
+      return row;
+    }));
+  } catch (error) {
+    if (stamp === historyRequest) container.replaceChildren(node("p", "empty-message", error.message));
+  }
+}
+
 async function initialize() {
   setMode("monthly");
   try {
@@ -437,6 +499,7 @@ async function initialize() {
     byId("office").disabled = false;
     text("dataset-id", catalogue.dataset_id);
     updateOffice();
+    loadHistory();
     await calculate();
   } catch (error) {
     clearReport("Не удалось загрузить отделения.");

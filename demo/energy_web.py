@@ -4,7 +4,9 @@ import argparse
 import base64
 import binascii
 import csv
+import hashlib
 import json
+import os
 import sqlite3
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -15,12 +17,15 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import uuid4
 
 from backend.analytics.archive import DemoArchive
 from backend.resources.file_import import normalize_readings_file
 from backend.resources.repository import ResourceStore, utc_text
 from demo.energy_workflow import _encode
+from demo.import_history import ImportHistory
+from demo.office_registry import OfficeConflict, OfficeRegistry
 from demo.workflow_bridge import archive_rows
 from demo.workflow_hourly import prepare_hourly, report_hourly, run_hourly
 from demo.workflow_monthly import prepare_monthly, report_monthly, run_monthly
@@ -34,6 +39,9 @@ STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/registry": ("registry.html", "text/html; charset=utf-8"),
+    "/registry.css": ("registry.css", "text/css; charset=utf-8"),
+    "/registry.js": ("registry.js", "text/javascript; charset=utf-8"),
 }
 ACTOR = "demo-operator"
 COLUMNS = ("meter_id", "measured_at", "value", "unit", "interval_start")
@@ -79,25 +87,98 @@ def _upload_csv(upload, timezone_name):
             return normalized.read(), suffix[1:]
 
 
+def _registry_card(row):
+    return {**row, "kind": row["type"]}
+
+
+def _registry_payload(payload):
+    data = dict(payload)
+    kind = data.pop("kind", None)
+    if kind is not None:
+        if "type" in data and data["type"] != kind:
+            raise ValueError("Укажите один тип отделения.")
+        data["type"] = kind
+    return data
+
+
 class WebDemo:
-    def __init__(self, archive):
+    def __init__(self, archive, data_dir=None):
         self.archive = archive
         self.previews = OrderedDict()
-        self.offices = [
-            {key: row[key] for key in ("id", "name", "region_id", "timezone")}
-            for row in archive_rows(archive, "offices")
-        ]
+        dataset_id = archive.manifest["dataset_id"]
+        root = None
+        if data_dir is not None:
+            manifest = json.dumps(archive.manifest, sort_keys=True).encode()
+            dataset_key = hashlib.sha256(manifest).hexdigest()[:24]
+            root = Path(data_dir) / dataset_key
+            root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.import_history = ImportHistory(root / "imports") if root is not None else None
+        self.registry = OfficeRegistry(root / "registry.sqlite3" if root is not None else ":memory:")
+        try:
+            self.registry.seed(archive_rows(archive, "offices"), dataset_id)
+        except Exception:
+            self.registry.close()
+            raise
 
     def close(self):
         for preview in self.previews.values():
             preview.store.close()
+        self.registry.close()
+
+    @property
+    def offices(self):
+        cards = []
+        for office in self.archive.offices.values():
+            row = self.registry.get(office.id)
+            if row["status"] != "archived":
+                cards.append({"id": office.id, "name": row["name"], "region_id": office.region_id,
+                              "timezone": office.timezone})
+        return cards
+
+    def registry_list(self, query):
+        def first(field, default=""):
+            return query.get(field, [default])[0]
+
+        filters = {
+            "query": first("query"), "region_id": first("region_id") or None,
+            "kind": first("kind") or None, "status": first("status") or None,
+            "include_archived": first("include_archived") == "1",
+        }
+        limit, offset = int(first("limit", "20")), int(first("offset", "0"))
+        list_rows = self.registry.list_offices(**filters, limit=limit, offset=offset)
+        return {"offices": [_registry_card(row) for row in list_rows],
+                "total": self.registry.count_offices(**filters)}
+
+    def office_card(self, office_id):
+        return {"office": _registry_card(self.registry.get(office_id)), "history": self.registry.history(office_id)}
+
+    def create_office(self, payload):
+        row = self.registry.create(_registry_payload(payload), ACTOR)
+        return self.office_card(row["id"])
+
+    def update_office(self, payload):
+        row = self.registry.update(
+            payload["id"], _registry_payload(payload["changes"]), payload["expected_version"], ACTOR,
+        )
+        return self.office_card(row["id"])
+
+    def saved_imports(self, office_id):
+        self.registry.get(office_id)
+        return {"office_id": office_id, "imports": self.import_history.list(office_id) if self.import_history else []}
+
+    def saved_import(self, token):
+        if self.import_history is None:
+            raise LookupError("История импорта недоступна.")
+        return self.import_history.get(token)
 
     def _selection(self, payload):
         mode = payload.get("mode")
         if mode not in ("monthly", "hourly"):
             raise ValueError("Выберите месячный или почасовой режим.")
         office_id = payload.get("office_id")
-        if office_id not in self.archive.offices:
+        if not isinstance(office_id, str) or office_id not in self.archive.offices or (
+            self.registry.get(office_id)["status"] == "archived"
+        ):
             raise ValueError("Выберите отделение из списка.")
         office = self.archive.offices[office_id]
         start, end = (date.fromisoformat(payload[key]) for key in ("start", "end"))
@@ -158,12 +239,19 @@ class WebDemo:
 
     def confirm(self, payload):
         token = payload.get("token")
-        if not isinstance(token, str) or token not in self.previews:
+        if not isinstance(token, str):
+            raise LookupError("Предпросмотр устарел. Загрузите данные ещё раз.")
+        if token not in self.previews:
+            if self.import_history is not None:
+                saved = self.import_history.get(token)
+                return {"receipt": {**saved["receipt"], "replayed": True}, "report": saved["report"]}
             raise LookupError("Предпросмотр устарел. Загрузите данные ещё раз.")
         preview = self.previews[token]
         self.previews.move_to_end(token)
         if preview.receipt is not None:
             return {"receipt": {**preview.receipt, "replayed": True}, "report": preview.report}
+        if self.registry.get(preview.office.id)["status"] == "archived":
+            raise ValueError("Нельзя подтвердить импорт для архивного отделения.")
 
         receipt = preview.store.confirm_import(
             preview.batch_id, actor=ACTOR, atomic=payload.get("partial") is not True,
@@ -174,12 +262,18 @@ class WebDemo:
 
         metadata = {"batch_id": preview.batch_id, "applied_rows": receipt["applied"], "status": receipt["status"]}
         render = report_monthly if preview.mode == "monthly" else report_hourly
-        preview.report = render(
+        report = render(
             preview.store, self.archive, preview.office, preview.prepared,
             imported=metadata, uploaded=preview.uploaded,
         )
-        preview.receipt = {key: receipt[key] for key in ("status", "applied", "issues")}
-        return {"receipt": {**preview.receipt, "replayed": False}, "report": preview.report}
+        summary = {key: receipt[key] for key in ("status", "applied", "issues")}
+        if self.import_history is not None:
+            self.import_history.save(
+                token, preview.office.id, preview.mode, "file" if preview.uploaded else "archive",
+                preview.store, summary, report,
+            )
+        preview.receipt, preview.report = summary, report
+        return {"receipt": {**summary, "replayed": False}, "report": report}
 
 
 class DemoHTTPServer(HTTPServer):
@@ -217,29 +311,44 @@ class Handler(BaseHTTPRequestHandler):
         if not self._local_request():
             self._json(HTTPStatus.FORBIDDEN, {"error": "Используйте локальный адрес сервера."})
             return
-        if self.path in STATIC_FILES:
-            filename, content_type = STATIC_FILES[self.path]
-            self._send(HTTPStatus.OK, (STATIC_ROOT / filename).read_bytes(), content_type)
-        elif self.path == "/api/offices":
-            self._json(HTTPStatus.OK, {"dataset_id": self.server.app.archive.manifest["dataset_id"],
-                                       "offices": self.server.app.offices})
-        elif self.path.startswith("/api/sample/"):
-            try:
-                csv_text = self.server.app.sample(self.path.removeprefix("/api/sample/"))
-            except LookupError as error:
-                self._json(HTTPStatus.GONE, {"error": str(error)})
-            else:
+        url = urlsplit(self.path)
+        path, query = url.path, parse_qs(url.query, keep_blank_values=True)
+        try:
+            if path in STATIC_FILES:
+                filename, content_type = STATIC_FILES[path]
+                self._send(HTTPStatus.OK, (STATIC_ROOT / filename).read_bytes(), content_type)
+            elif path == "/api/offices":
+                self._json(HTTPStatus.OK, {"dataset_id": self.server.app.archive.manifest["dataset_id"],
+                                           "offices": self.server.app.offices})
+            elif path == "/api/registry":
+                self._json(HTTPStatus.OK, self.server.app.registry_list(query))
+            elif path.startswith("/api/registry/"):
+                self._json(HTTPStatus.OK, self.server.app.office_card(unquote(path.removeprefix("/api/registry/"))))
+            elif path == "/api/imports":
+                office_id = query.get("office_id", [""])[0]
+                self._json(HTTPStatus.OK, self.server.app.saved_imports(office_id))
+            elif path.startswith("/api/imports/"):
+                self._json(HTTPStatus.OK, self.server.app.saved_import(path.removeprefix("/api/imports/")))
+            elif path.startswith("/api/sample/"):
+                csv_text = self.server.app.sample(path.removeprefix("/api/sample/"))
                 self._send(HTTPStatus.OK, csv_text.encode("utf-8"), "text/csv; charset=utf-8",
                            attachment="example-readings.csv")
-        else:
-            self._json(HTTPStatus.NOT_FOUND, {"error": "Страница не найдена."})
+            else:
+                self._json(HTTPStatus.NOT_FOUND, {"error": "Страница не найдена."})
+        except LookupError as error:
+            self._json(HTTPStatus.GONE if path.startswith("/api/sample/") else HTTPStatus.NOT_FOUND,
+                       {"error": str(error)})
+        except ValueError as error:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
 
     def do_POST(self):
         if not self._local_request():
             self._json(HTTPStatus.FORBIDDEN, {"error": "Используйте локальный адрес сервера."})
             return
         commands = {"/api/demo": self.server.app.demo, "/api/preview": self.server.app.preview,
-                    "/api/confirm": self.server.app.confirm}
+                    "/api/confirm": self.server.app.confirm,
+                    "/api/registry/create": self.server.app.create_office,
+                    "/api/registry/update": self.server.app.update_office}
         if self.path not in commands:
             self._json(HTTPStatus.NOT_FOUND, {"error": "Команда не найдена."})
             return
@@ -256,8 +365,10 @@ class Handler(BaseHTTPRequestHandler):
             result = commands[self.path](payload)
         except KeyError as error:
             self._json(HTTPStatus.BAD_REQUEST, {"error": f"Нет обязательного поля: {error.args[0]}."})
+        except OfficeConflict as error:
+            self._json(HTTPStatus.CONFLICT, {"error": str(error)})
         except LookupError as error:
-            self._json(HTTPStatus.GONE, {"error": str(error)})
+            self._json(HTTPStatus.GONE if self.path == "/api/confirm" else HTTPStatus.NOT_FOUND, {"error": str(error)})
         except (TypeError, ValueError, OSError, csv.Error, DecimalException,
                 OverflowError, sqlite3.IntegrityError) as error:
             self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
@@ -272,12 +383,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--archive", type=Path, default=Path("dataset/pei-demo-2026q3-v1.zip"))
+    data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    parser.add_argument("--data-dir", type=Path, default=data_home / "post-energy-intelligence")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("port must be in the range 0–65535")
     try:
         with DemoArchive(args.archive) as archive:
-            app = WebDemo(archive)
+            app = WebDemo(archive, args.data_dir)
             try:
                 with DemoHTTPServer(("127.0.0.1", args.port), app) as server:
                     print(f"http://127.0.0.1:{server.server_port}", flush=True)

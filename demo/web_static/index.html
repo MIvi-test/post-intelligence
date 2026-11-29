@@ -17,7 +17,9 @@
     </div>
     <nav class="rail-nav" aria-label="Разделы">
       <a href="#overview" class="rail-current"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Обзор</a>
+      <a href="/registry"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Реестр ОПС</a>
       <a href="#import"><i class="nav-symbol nav-import" aria-hidden="true"></i> Импорт показаний</a>
+      <a href="#saved-imports"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Журнал импорта</a>
       <a href="#recommendations"><i class="nav-symbol nav-diagnosis" aria-hidden="true"></i> Рекомендации</a>
     </nav>
     <div class="rail-foot">
@@ -135,6 +137,12 @@
           <p>Используйте столбцы <code>meter_id</code>, <code>measured_at</code>, <code>value</code> и <code>unit</code>. Для почасовых показаний добавьте <code>interval_start</code>. Время указывайте в ISO 8601 со смещением, а значение — с точкой в качестве десятичного разделителя.</p>
           <p id="meter-identifiers"></p>
         </details>
+      </section>
+      <section class="card import-card import-history" id="saved-imports" aria-labelledby="saved-title">
+        <div class="section-heading">
+          <div><h2 id="saved-title">Журнал импорта</h2><p>Подтверждённые партии выбранного ОПС.</p></div>
+        </div>
+        <div id="history-results" class="history-results" aria-live="polite"></div>
       </section>
     </div>
   </main>
