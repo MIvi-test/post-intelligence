@@ -5,15 +5,15 @@
 ## Проверка на демо-архиве
 
 ```sh
-python3 -m backend.resources dataset/pei-demo-2026q3-v1.zip DEMO-OPS-0018 2026-08
-python3 -m unittest discover -s tests/resources
+uv run --locked python -m backend.resources dataset/pei-demo-2026q3-v1.zip DEMO-OPS-0018 2026-08
+uv run --locked python -m unittest discover -s tests/resources
 ```
 
 Отчёт показывает расход и начисление по каждому применимому ресурсу за местный календарный месяц. Для электричества на ОПС 0018 ожидаются `593.289968` кВт·ч и `5707.45` ₽. В этот месяц прибор менялся, поэтому итог объединяет два прибора. Для водоотведения ожидаются `5.018490` м³ и `268.04` ₽. Отчёт рассчитывается из ZIP без записи в локальное хранилище.
 
 ## Работа с показаниями и тарифами
 
-Команда `python3 -m backend.resources.workspace ledger.sqlite COMMAND` открывает или создаёт локальную базу. Аргументы всех команд доступны через `--help`.
+Команда `uv run --locked python -m backend.resources.workspace pei_ledger COMMAND` открывает или создаёт схему PostgreSQL в базе, указанной в `PEI_DATABASE_URL`. Аргументы всех команд доступны через `--help`.
 
 | Команда | Назначение |
 |---|---|

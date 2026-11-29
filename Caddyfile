@@ -1,0 +1,8 @@
+{
+	admin off
+}
+
+{$PEI_CADDY_SITE:http://localhost} {
+	encode zstd gzip
+	reverse_proxy web:8765
+}

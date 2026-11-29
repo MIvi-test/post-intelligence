@@ -2,10 +2,10 @@ import base64
 import unittest
 from io import BytesIO
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from backend.analytics.archive import DemoArchive
+from backend.database import Database
 from demo.energy_web import WebDemo
 
 
@@ -41,8 +41,10 @@ class WebImportTest(unittest.TestCase):
                 app.close()
 
     def test_confirmed_import_and_report_survive_restart(self):
-        with TemporaryDirectory() as directory, DemoArchive(ARCHIVE) as archive:
-            app = WebDemo(archive, directory)
+        database = Database().temporary()
+        self.addCleanup(database.drop)
+        with DemoArchive(ARCHIVE) as archive:
+            app = WebDemo(archive, database)
             try:
                 preview = app.preview(MONTHLY)
                 token = preview["token"]
@@ -51,7 +53,7 @@ class WebImportTest(unittest.TestCase):
                 self.assertEqual(result["receipt"]["applied"], 4)
             finally:
                 app.close()
-            app = WebDemo(archive, directory)
+            app = WebDemo(archive, database)
             try:
                 summary, = app.saved_imports(MONTHLY["office_id"])["imports"]
                 self.assertEqual(summary["token"], token)
@@ -64,8 +66,8 @@ class WebImportTest(unittest.TestCase):
                 app.close()
 
     def test_manual_monthly_readings_and_scoped_report_export(self):
-        with TemporaryDirectory() as directory, DemoArchive(ARCHIVE) as archive:
-            app = WebDemo(archive, directory)
+        with DemoArchive(ARCHIVE) as archive:
+            app = WebDemo(archive)
             try:
                 data = {**MONTHLY, "resource": "gas", "office_id": "DEMO-OPS-0001"}
                 options = app.reading_options({key: [value] for key, value in data.items()})

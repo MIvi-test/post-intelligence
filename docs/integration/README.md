@@ -1,12 +1,12 @@
 # Сквозное демо энергопотребления
 
-Запуск из корня репозитория с Python 3.11+. Сценарий использует синтетический архив `dataset/pei-demo-2026q3-v1.zip` и временное хранилище SQLite в памяти.
+Запуск из корня репозитория с Python 3.11+. Сценарий использует синтетический архив `dataset/pei-demo-2026q3-v1.zip` и временную схему PostgreSQL. Подключение задаётся через `PEI_DATABASE_URL`.
 
 ```sh
-python3 -m demo.energy_workflow monthly 2026-08-01 2026-09-01 2025-08-01 2025-09-01
-python3 -m demo.energy_workflow hourly 2026-07-06 2026-07-23
-python3 -m demo.energy_workflow hourly 2026-06-15 2026-06-21
-python3 -m unittest discover -s tests/workflow
+uv run --locked python -m demo.energy_workflow monthly 2026-08-01 2026-09-01 2025-08-01 2025-09-01
+uv run --locked python -m demo.energy_workflow hourly 2026-07-06 2026-07-23
+uv run --locked python -m demo.energy_workflow hourly 2026-06-15 2026-06-21
+uv run --locked python -m unittest discover -s tests/workflow
 ```
 
 По умолчанию используется `DEMO-OPS-0012`. Укажите `--office-id` после подкоманды, чтобы выбрать другое отделение. Для альтернативного архива укажите `--archive PATH` перед подкомандой. Даты относятся к местному календарю ОПС, конечная дата исключается. Месячный режим принимает два полных месяца. Если в них различается число дней, для сопоставления средних за день используйте `--normalize-daily`.
