@@ -49,3 +49,9 @@
   .registry-listing, .registry-card { padding: .8rem; }
   .registry-count { flex: 1; text-align: end; }
 }
+
+.office-energy-main { margin-inline: auto; max-width: 76rem; }
+.office-energy-main .topbar { padding-inline: 0; flex-wrap: wrap; }
+.office-energy-main .card + .card { margin-top: 1rem; }
+.office-energy-main form + form { margin-top: 1rem; }
+.office-energy-main code { overflow-wrap: anywhere; }

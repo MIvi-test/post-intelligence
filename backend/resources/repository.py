@@ -451,16 +451,21 @@ class ResourceStore:
                 ],
                 "issues": [{"line": issue.line, "message": issue.message, "severity": issue.severity} for issue in issues]}
 
-    def confirm_import(self, batch_id: str, *, actor: str, atomic: bool = True) -> dict:
+    def confirm_import(self, batch_id: str, *, actor: str, atomic: bool = True, office_id: str | None = None) -> dict:
         with self.transaction():
             batch = self.db.execute(
                 "SELECT * FROM import_batch WHERE id = %s AND actor = %s", (batch_id, actor),
             ).fetchone()
             if batch is None:
                 raise ValueError("unknown import batch")
+            options = json.loads(batch["options"])
+            if office_id is not None and any(
+                self.get_meter(meter_id).meter.office_id != office_id for meter_id in options["meter_ids"]
+            ):
+                raise LookupError("Партия не найдена для этого отделения.")
             if batch["result"] is not None:
                 return json.loads(batch["result"])
-            candidates, issues = self._preview(batch["content"], json.loads(batch["options"]))
+            candidates, issues = self._preview(batch["content"], options)
             if atomic and any(issue.severity == "error" for issue in issues):
                 return self._import_result(candidates, issues, applied=0, status="blocked")
             for reading, start in candidates:

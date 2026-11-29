@@ -30,6 +30,7 @@ from backend.resources.service import write_charge_csv
 from backend.resources.repository import ResourceStore, utc_text
 from backend.savings.portfolio import plan_portfolio
 from backend.simulation.navigation import compare_routes
+from demo import office_energy
 from demo.access import AccountConflict, AuthStore, InvalidCredentials
 from demo.energy_workflow import _encode
 from demo.import_history import ImportHistory
@@ -61,6 +62,8 @@ STATIC_FILES = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/registry": ("registry.html", "text/html; charset=utf-8"),
     "/registry.css": ("registry.css", "text/css; charset=utf-8"),
+    "/office-energy": ("office-energy.html", "text/html; charset=utf-8"),
+    "/office-energy.js": ("office-energy.js", "text/javascript; charset=utf-8"),
     "/registry.js": ("registry.js", "text/javascript; charset=utf-8"),
     "/operations": ("operations.html", "text/html; charset=utf-8"),
     "/operations.css": ("operations.css", "text/css; charset=utf-8"),
@@ -229,6 +232,8 @@ class WebDemo:
             lifetime.callback(self.import_history.close)
             self.simulation_history = SimulationHistory(self.database, dataset_id)
             lifetime.callback(self.simulation_history.close)
+            self.ledger = ResourceStore(self.database)
+            lifetime.callback(self.ledger.close)
             self.operations = OperationsStore(self.database)
             lifetime.callback(self.operations.close)
             self._lifetime = lifetime.pop_all()
@@ -406,6 +411,54 @@ class WebDemo:
             self._require("registry.archive", office)
         row = self.registry.update(office["id"], changes, payload["expected_version"], self._actor_name())
         return self.office_card(row["id"])
+
+    def office_ledger(self, payload, command="status"):
+        office_id = payload["office_id"]
+        if not isinstance(office_id, str) or not office_id:
+            raise ValueError("Выберите отделение в реестре.")
+        office = self.registry.get(office_id)
+        self._require("energy.read", office)
+        if office_id in self.archive.offices or office["status"] == "archived":
+            raise ValueError("Постоянный учёт доступен для новых отделений вне архива.")
+
+        actor = REQUEST_ACTOR.get()
+        scope = {"office_id": office_id, "region_id": office["region_id"]}
+        manager = actor is None or actor.can("energy.ledger.write", **scope)
+        can_configure = actor is None or actor.can("registry.update", **scope)
+        if command == "configure":
+            self._require("registry.update", office)
+            office_energy.configure(self.ledger, office, payload)
+        elif command == "preview":
+            if ("readings" in payload) == ("file" in payload):
+                raise ValueError("Передайте показания вручную или загрузите один файл.")
+            if not manager:
+                self._require("energy.import", office)
+            if "readings" in payload:
+                content, origin = _manual_csv(payload["readings"], office["timezone"]), "manual"
+            else:
+                content, origin = _upload_csv(payload["file"], office["timezone"])
+            batch, preview = self.ledger.stage_import(content, office_id=office_id, actor=self._actor_name(), origin=origin)
+            can_confirm = preview["status"] == "preview" and preview["candidates"] > 0 and not any(
+                issue["severity"] == "error" for issue in preview["issues"]
+            )
+            return {**preview, "batch_id": batch, "can_confirm": can_confirm,
+                    "rows": preview["rows"][:30], "issues": preview["issues"][:100]}
+        elif command == "confirm":
+            if not manager:
+                self._require("energy.approve", office)
+            batch_id = payload["batch_id"]
+            if not isinstance(batch_id, str) or len(batch_id) != 64:
+                raise ValueError("Неверный идентификатор партии.")
+            receipt = self.ledger.confirm_import(batch_id, actor=self._actor_name(), office_id=office_id)
+            return {**receipt, "issues": receipt["issues"][:100], "rows": receipt["rows"][:30]}
+        elif command == "calculate":
+            return office_energy.calculate(self.ledger, office, payload)
+
+        return {"name": office["name"], "timezone": office["timezone"],
+                "meters": [{"id": entry.meter.id, "serial": entry.serial} for entry in self.ledger.meters(office_id)],
+                "can_configure": can_configure,
+                "can_import": manager or "energy.import" in actor.permissions,
+                "can_approve": manager or "energy.approve" in actor.permissions}
 
     def saved_imports(self, office_id):
         self._require("energy.read", self.registry.get(office_id))
@@ -844,6 +897,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, self.server.app.registry_list(query))
             elif path.startswith("/api/registry/"):
                 self._json(HTTPStatus.OK, self.server.app.office_card(unquote(path.removeprefix("/api/registry/"))))
+            elif path == "/api/office-energy":
+                self._json(HTTPStatus.OK, self.server.app.office_ledger({"office_id": query["office_id"][0]}))
             elif path == "/api/reading-options":
                 self._json(HTTPStatus.OK, self.server.app.reading_options(query))
             elif path == "/api/imports":
@@ -914,6 +969,8 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/demo/simulation/monte-carlo": compare_recovery,
                     "/api/demo/simulation/history/repeat": app.repeat_simulation,
                     "/api/demo/simulation/office": app.simulate_office}
+        for command in ("configure", "preview", "confirm", "calculate"):
+            commands[f"/api/office-energy/{command}"] = lambda payload, command=command: app.office_ledger(payload, command)
         auth_paths = {"/api/auth/login", "/api/auth/logout"} if app.auth is not None else set()
         if path not in commands.keys() | auth_paths:
             self._json(HTTPStatus.NOT_FOUND, {"error": "Команда не найдена."})

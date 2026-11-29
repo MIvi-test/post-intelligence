@@ -178,6 +178,9 @@ function renderDetail(focus = false) {
     text("card-placeholder", "Выберите отделение из списка.");
     return;
   }
+  const ledger = !office.dataset_id && office.status !== "archived";
+  display("office-energy-link", ledger);
+  if (ledger) el("office-energy-link").href = "/office-energy?" + new URLSearchParams({ office_id: office.id });
   text("card-title", office.name);
   text("card-subtitle", office.code + " · версия " + office.version);
   const details = Object.entries(fieldLabels).filter(([key]) => !["name", "code"].includes(key)).map(([key, label]) => {
