@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#241a3b">
   <title>Реестр отделений · Энергообзор</title>
+  <script src="/theme.js"></script>
   <link rel="stylesheet" href="/app.css">
   <link rel="stylesheet" href="/registry.css">
   <script defer src="/session.js"></script>
@@ -23,6 +24,7 @@
       <a href="/#import"><i class="nav-symbol nav-import" aria-hidden="true"></i> Импорт показаний</a>
       <a href="/#recommendations"><i class="nav-symbol nav-diagnosis" aria-hidden="true"></i> Рекомендации</a>
       <a href="/operations">Календарь работ</a>
+      <a href="/simulation"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Симуляция</a>
     </nav>
     <div class="rail-foot">
       <span class="rail-foot-mark" aria-hidden="true"></span>
@@ -32,6 +34,13 @@
   <main id="main">
     <header class="topbar">
       <div class="topbar-location"><span>Почтовая сеть</span><span aria-hidden="true">/</span><strong>Реестр ОПС</strong></div>
+      <label class="theme-picker">Тема
+        <select data-theme-picker>
+          <option value="system">Системная</option>
+          <option value="light">Светлая</option>
+          <option value="dark">Тёмная</option>
+        </select>
+      </label>
     </header>
     <div class="content">
       <section class="page-header" aria-labelledby="title">

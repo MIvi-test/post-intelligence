@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#241a3b">
+  <title>Лаборатория сценариев · Энергообзор</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/session.js"></script>
+  <script defer src="/simulation.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">К основному содержанию</a>
+  <aside class="rail">
+    <div class="identity">
+      <div class="identity-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div><strong>Энергообзор</strong><span>Почтовая сеть</span></div>
+    </div>
+    <nav class="rail-nav" aria-label="Разделы">
+      <a href="/"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Обзор</a>
+      <a href="/registry"><i class="nav-symbol nav-registry" aria-hidden="true"></i> Реестр ОПС</a>
+      <a href="/operations"><i class="nav-symbol nav-calendar" aria-hidden="true"></i> Календарь работ</a>
+      <a href="/simulation" class="rail-current" aria-current="page"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Симуляция</a>
+      <a href="/#import"><i class="nav-symbol nav-import" aria-hidden="true"></i> Импорт показаний</a>
+      <a href="/#recommendations"><i class="nav-symbol nav-diagnosis" aria-hidden="true"></i> Рекомендации</a>
+    </nav>
+  </aside>
+  <main id="main">
+    <header class="topbar">
+      <div class="topbar-location"><span>Почтовая сеть</span><span aria-hidden="true">/</span><strong>Симуляция</strong></div>
+      <label class="theme-picker">Тема
+        <select data-theme-picker>
+          <option value="system">Системная</option>
+          <option value="light">Светлая</option>
+          <option value="dark">Тёмная</option>
+        </select>
+      </label>
+    </header>
+    <div class="content">
+      <section class="page-header">
+        <div><h1>Лаборатория сценариев</h1><p>Сравните загрузку, ожидание и затраты ремонтных бригад.</p></div>
+        <span class="source-pill"><span aria-hidden="true"></span>Синтетические данные</span>
+      </section>
+      <section class="card lab-card" aria-labelledby="lab-input-title">
+        <h2 id="lab-input-title">Численность ремонтных бригад</h2>
+        <p class="lab-details">База — 4 бригады. В модели поступает 10 заявок за рабочий день, одна бригада обслуживает в среднем 4 заявки за рабочий день.</p>
+        <form class="lab-form" id="staffing-form">
+          <label class="field">Число бригад в сценарии (1–11)
+            <input name="crews" type="number" min="1" max="11" step="1" value="3" required>
+          </label>
+          <button class="button button-primary" type="submit">Сравнить</button>
+        </form>
+        <p id="staffing-status" class="import-status lab-status" role="status">Ещё не запускалось</p>
+      </section>
+      <section id="staffing-results" class="card lab-card" aria-labelledby="staffing-title" hidden>
+        <h2 id="staffing-title">Результаты сравнения</h2>
+        <p id="staffing-versions" class="lab-details"></p>
+        <p id="staffing-overload" class="notice lab-overload" hidden>Очередь в сценарии неустойчива. Увеличьте число бригад до 3 или больше, чтобы получить оценки ожидания, SLA и полных затрат.</p>
+        <div class="table-wrap lab-table" tabindex="0" aria-label="Таблица сравнения бригад">
+          <table>
+            <thead><tr><th scope="col">Показатель</th><th scope="col">База</th><th scope="col">Сценарий</th><th scope="col">Изменение</th></tr></thead>
+            <tbody id="staffing-metrics"></tbody>
+          </table>
+        </div>
+        <div class="lab-actions">
+          <button id="staffing-export" class="button button-subtle" type="button">Скачать входы и результаты (JSON)</button>
+          <p id="staffing-optimum"></p>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

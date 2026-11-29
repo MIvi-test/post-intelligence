@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Вход · Энергообзор</title>
+  <script src="/theme.js"></script>
   <link rel="stylesheet" href="/app.css">
   <script defer src="/login.js"></script>
 </head>
@@ -16,6 +17,13 @@
       </div>
       <h1>Вход</h1>
       <p>Выберите демонстрационную учётную запись для своей роли.</p>
+      <label class="theme-picker">Тема
+        <select data-theme-picker>
+          <option value="system">Системная</option>
+          <option value="light">Светлая</option>
+          <option value="dark">Тёмная</option>
+        </select>
+      </label>
       <form id="login-form">
         <label class="field">Учётная запись
           <input name="username" autocomplete="username" required list="demo-accounts">
