@@ -2,6 +2,7 @@
 
 (() => {
   const byId = (id) => document.getElementById(id);
+  const selectedRun = new URLSearchParams(location.search).get("run_id");
   const state = { data: null, region: null, office: null, layer: "novelty", overviewRequest: 0, officeRequest: 0 };
   const colors = ["var(--map-good)", "var(--map-warn)", "var(--map-bad)", "var(--map-empty)"];
   const symbols = ["●", "▲", "!", "?"];
@@ -36,10 +37,23 @@
       `Покрытие веса ${percentage(item.coverage, 100)}`,
       `Ожидаемые отказы ${number(item.expected_failures, 2)}`,
       `Критичных с новизной ниже 35 ${number(item.critical_under_35, 0)}`,
+      `Открытых инцидентов ${number(item.open_incidents, 0)}`,
     ].join(" · ");
   }
 
+  function scenarioMetric(item) {
+    const scenario = state.data.scenario;
+    if (!scenario) return null;
+    const office = state.data.offices.find((entry) => entry.id === scenario.office_id);
+    return item.id === office?.id || item.id === office?.region_id ? scenario.expected_failures : null;
+  }
+
   function category(item) {
+    if (state.layer === "incidents") return item.open_incidents === 0 ? 0 : item.open_incidents < 3 ? 1 : 2;
+    if (state.layer === "scenario") {
+      const delta = scenarioMetric(item)?.delta;
+      return delta == null ? 3 : delta < 0 ? 0 : delta === 0 ? 1 : 2;
+    }
     if (state.layer === "novelty") {
       const value = item.novelty_pct;
       return value == null ? 3 : value >= 65 ? 0 : value >= 35 ? 1 : 2;
@@ -49,9 +63,12 @@
   }
 
   function legend() {
-    const labels = state.layer === "novelty"
-      ? ["65–100", "35–<65", "<35", "Нет данных"]
-      : ["<10%", "10–<25%", "≥25%", "Нет данных"];
+    const labels = {
+      novelty: ["65–100", "35–<65", "<35", "Нет данных"],
+      risk: ["<10%", "10–<25%", "≥25%", "Нет данных"],
+      incidents: ["Нет открытых", "1–2", "3 и более", "Нет данных"],
+      scenario: ["Меньше ожидаемых отказов", "Без изменения", "Больше ожидаемых отказов", "Вне сценария"],
+    }[state.layer];
     byId("map-legend").replaceChildren(...labels.map((label, index) => {
       const key = element("span", label, "map-key");
       const symbol = element("span", symbols[index], "map-swatch");
@@ -92,7 +109,7 @@
     byId("map-rows").replaceChildren(...items.map((item) => {
       const tableRow = row(item.name, [
         percentage(item.novelty_pct), percentage(item.max_asset_probability, 100),
-        percentage(item.coverage, 100), number(item.critical_under_35, 0),
+        percentage(item.coverage, 100), number(item.critical_under_35, 0), number(item.open_incidents, 0),
       ], "Открыть", () => choose(item));
       if (state.office?.id === item.id) tableRow.classList.add("is-selected");
       return tableRow;
@@ -129,9 +146,12 @@
         const shortTag = element("span", String(item.id || "").split("-").at(-1) || item.name, "map-marker-tag");
         marker.append(shortTag);
       }
-      const indicator = state.layer === "novelty"
-        ? `новизна ${percentage(item.novelty_pct)}`
-        : `максимальный риск ${percentage(item.max_asset_probability, 100)}`;
+      const indicator = {
+        novelty: `новизна ${percentage(item.novelty_pct)}`,
+        risk: `максимальный риск ${percentage(item.max_asset_probability, 100)}`,
+        incidents: `открытых инцидентов ${number(item.open_incidents, 0)}`,
+        scenario: `изменение ожидаемых отказов ${number(scenarioMetric(item)?.delta, 3)}`,
+      }[state.layer];
       marker.title = `${item.name} · ${indicator}`;
       marker.setAttribute("aria-label", marker.title);
       marker.classList.toggle("is-selected", state.office?.id === item.id);
@@ -180,7 +200,8 @@
       const data = await requestJson(`/api/demo/infrastructure-map/office?${params}`);
       if (request !== state.officeRequest) return;
       byId("office-title").textContent = data.office.name;
-      byId("office-summary").textContent = summarize(data.office);
+      byId("office-summary").textContent = summarize({...data.office, open_incidents: item.open_incidents});
+      byId("office-incidents").href = `/incidents?${new URLSearchParams({ office_id: data.office.id })}`;
       byId("office-registry").href = `/registry?${new URLSearchParams({ id: data.office.id })}`;
       byId("office-simulation").href = `/simulation/office?${params}`;
       byId("asset-detail").hidden = true;
@@ -207,15 +228,27 @@
     byId("map-card").hidden = true;
     byId("map-status").textContent = "Загрузка карты…";
     const date = byId("map-date");
-    const params = date.value ? `?${new URLSearchParams({ as_of: date.value })}` : "";
+    const params = new URLSearchParams();
+    if (date.value) params.set("as_of", date.value);
+    if (selectedRun) params.set("run_id", selectedRun);
     try {
-      const data = await requestJson(`/api/demo/infrastructure-map${params}`);
+      const data = await requestJson(`/api/demo/infrastructure-map?${params}`);
       if (request !== state.overviewRequest) return;
       state.data = data;
       date.min = data.date_min;
       date.max = data.date_max;
       date.value = data.as_of;
       byId("map-snapshot").textContent = `${data.dataset_id} · горизонт риска ${data.horizon_days} дней`;
+      if (data.scenario) {
+        date.disabled = true;
+        byId("map-scenario-option").hidden = false;
+        byId("map-layer").value = state.layer = "scenario";
+        const metric = data.scenario.expected_failures;
+        byId("map-scenario-summary").textContent = data.scenario.office_id + " · ожидаемые первые отказы: база " +
+          number(metric?.baseline?.value, 3) + " · вариант " + number(metric?.variant?.value, 3) +
+          " · изменение " + number(metric?.delta, 3);
+        byId("map-scenario-back").hidden = false;
+      }
       byId("map-status").textContent = data.regions.length ? "Выберите регион." : "Нет доступных регионов.";
       byId("map-card").hidden = false;
       render();

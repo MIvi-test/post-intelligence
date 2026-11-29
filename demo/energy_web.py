@@ -372,8 +372,27 @@ class WebDemo:
         return {"run": summary, "result": result}
 
     def infrastructure_overview(self, query):
-        return self.infrastructure_map.overview([office["id"] for office in self.offices],
-                                                query.get("as_of", [None])[0])
+        ids = [office["id"] for office in self.offices]
+        as_of = query.get("as_of", [None])[0]
+        run_id = query.get("run_id", [""])[0]
+        scenario = None
+        if run_id:
+            saved = self.simulation_run(run_id)
+            office_id, as_of = saved["run"]["office_id"], saved["run"]["as_of"]
+            metrics = saved["result"]["office_comparison"].get(office_id, {})
+            scenario = {"id": run_id, "office_id": office_id, "as_of": as_of,
+                        "expected_failures": metrics.get("expected_failures")}
+        result = self.infrastructure_map.overview(ids, as_of)
+        counts = self.incidents.open_counts(ids)
+        regions = {row["id"]: row for row in result["regions"]}
+        for row in regions.values():
+            row["open_incidents"] = 0
+        for office in result["offices"]:
+            office["open_incidents"] = counts.get(office["id"], 0)
+            regions[office["region_id"]]["open_incidents"] += office["open_incidents"]
+        result["summary"]["open_incidents"] = sum(counts.values())
+        result["scenario"] = scenario
+        return result
 
     def infrastructure_office(self, query):
         office_id = query.get("office_id", [""])[0]

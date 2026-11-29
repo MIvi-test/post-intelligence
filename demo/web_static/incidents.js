@@ -5,6 +5,7 @@ const incidentList = document.querySelector("#incidents-list");
 const statusLine = document.querySelector("#incidents-status");
 const incidentTemplate = document.querySelector("#incident-template");
 const focusedIncident = new URLSearchParams(location.search).get("id");
+const focusedOffice = new URLSearchParams(location.search).get("office_id");
 const selectedIncidents = new Set();
 const workStates = {
   planned: "Запланирована", assigned: "Назначена", accepted: "Принята",
@@ -114,10 +115,12 @@ dispatchForm.addEventListener("submit", (event) => {
 
 window.peiSession.then(async () => {
   try {
-    const data = await incidentRequest("/api/incidents");
+    const scope = focusedOffice ? "?" + new URLSearchParams({ office_id: focusedOffice }) : "";
+    const data = await incidentRequest("/api/incidents" + scope);
     const offices = new Map(data.offices.map(office => [office.id, office]));
     const start = dispatchForm.elements.start_office_id;
     for (const office of data.offices) start.add(new Option(office.name, office.id));
+    if (focusedOffice) start.value = focusedOffice;
     incidentList.replaceChildren(...data.incidents.map(item => renderIncident(item, offices.get(item.office_id))));
     const focus = data.incidents.find(item => item.id === focusedIncident);
     if (focus) {

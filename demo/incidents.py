@@ -89,6 +89,15 @@ class IncidentService:
         )
         return {"incidents": [self._card(row) for row in rows.fetchall()], "offices": start_offices}
 
+    def open_counts(self, office_ids):
+        rows = self.db.execute(
+            """SELECT i.office_id, count(*) AS total
+               FROM energy_incident AS i LEFT JOIN operations_work AS w ON w.id = i.work_id
+               WHERE i.office_id = ANY(%s) AND (w.status IS NULL OR w.status NOT IN ('verified', 'cancelled'))
+               GROUP BY i.office_id""", (office_ids,),
+        )
+        return {row["office_id"]: row["total"] for row in rows}
+
     def register(self, payload):
         office = self.app._work_office(payload["office_id"], writing=True, action="operations.create")
         token = payload.get("import_token")
