@@ -1,9 +1,8 @@
-"""Run the resource-accounting workflow against a local workspace."""
+"""Run the resource-accounting workflow against a PostgreSQL schema."""
 
 import argparse
 import csv
 import json
-import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -11,6 +10,7 @@ from pathlib import Path
 from zipfile import BadZipFile
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from backend.database import Database, DatabaseError
 from backend.resources.accounting import Meter, Reading
 from backend.resources.billing import TariffVersion
 from backend.resources.file_export import write_charge_xlsx
@@ -135,7 +135,7 @@ def _show_command(store, args):
 
 def _parser():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("database", type=Path)
+    parser.add_argument("schema", help="PostgreSQL schema (connects using PEI_DATABASE_URL)")
     commands = parser.add_subparsers(dest="command", required=True)
     for action, handler in (("register-meter", _meter_command), ("replace-meter", _meter_command),
                             ("reading", _reading_command), ("tariff", _tariff_command)):
@@ -199,11 +199,11 @@ def main():
     parser = _parser()
     args = parser.parse_args()
     try:
-        with closing(ResourceStore(args.database)) as store:
+        with closing(ResourceStore(Database(schema=args.schema))) as store:
             result = args.handler(store, args)
         print(json.dumps(result, indent=2, ensure_ascii=False))
     except (BadZipFile, OSError, KeyError, ValueError, TypeError, InvalidOperation, csv.Error,
-            sqlite3.Error, ZoneInfoNotFoundError) as error:
+            DatabaseError, ZoneInfoNotFoundError) as error:
         parser.error(str(error))
 
 

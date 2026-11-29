@@ -1,7 +1,6 @@
 """Price and analyze the same stored hourly intervals for one demo office."""
 
 import re
-from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
@@ -10,6 +9,7 @@ from zoneinfo import ZoneInfo
 from backend.analytics.archive import DemoArchive
 from backend.analytics.model import HourlyObservation, Office
 from backend.analytics.night import detect_night_overuse
+from backend.database import Database
 from backend.resources.accounting import Meter
 from backend.resources.repository import RegisteredMeter, ResourceStore, utc_text
 from backend.resources.service import calculate_charges
@@ -193,8 +193,11 @@ def report_hourly(store, archive, office, prepared, *, imported, uploaded=False)
 
 
 
-def run_hourly(archive: DemoArchive, office: Office, *, start: date, end: date) -> dict:
-    with closing(ResourceStore(":memory:")) as store:
+def run_hourly(
+    archive: DemoArchive, office: Office, *, start: date, end: date,
+    database: Database | None = None,
+) -> dict:
+    with ResourceStore.temporary(database) as store:
         prepared = prepare_hourly(store, archive, office, start=start, end=end)
         receipt = import_rows(store, office.id, prepared.records)
         return report_hourly(store, archive, office, prepared, imported=receipt)

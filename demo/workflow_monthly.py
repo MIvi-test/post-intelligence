@@ -1,13 +1,13 @@
 """Compare exact local calendar months from imported cumulative readings."""
 
 from collections import defaultdict
-from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 
 from backend.analytics.archive import DemoArchive
 from backend.analytics.model import Office
+from backend.database import Database
 from backend.resources.accounting import Meter
 from backend.resources.repository import RegisteredMeter, ResourceStore
 from backend.resources.service import calculate_charges
@@ -263,9 +263,10 @@ def run_monthly(
     reference_start: date,
     reference_end: date,
     normalize_daily: bool = False,
+    database: Database | None = None,
 ) -> dict:
     """Import the bundled sample and compare complete calendar months."""
-    with closing(ResourceStore(":memory:")) as store:
+    with ResourceStore.temporary(database) as store:
         prepared = prepare_monthly(
             store, archive, office, resource=resource, start=start, end=end,
             reference_start=reference_start, reference_end=reference_end,

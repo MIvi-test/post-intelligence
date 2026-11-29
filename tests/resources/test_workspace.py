@@ -2,10 +2,9 @@ import unittest
 from contextlib import closing
 from datetime import datetime, timezone
 from decimal import Decimal
-from tempfile import TemporaryDirectory
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from backend.database import Database
 from backend.resources.accounting import Meter, Reading
 from backend.resources.billing import TariffVersion
 from backend.resources.repository import RegisteredMeter, ResourceStore
@@ -18,28 +17,28 @@ def utc(day):
 
 class WorkspaceTest(unittest.TestCase):
     def test_partial_or_atomic_import_and_repeat_after_reopen(self):
-        with TemporaryDirectory() as directory:
-            filename = Path(directory) / "workspace.db"
-            with closing(ResourceStore(filename)) as store:
-                meter = Meter("m", "A", "electricity", "kWh", utc(1))
-                store.register_meter(RegisteredMeter(meter, "SER-1"))
-                content = ("meter_id,measured_at,value,unit\n"
-                           "m,2026-08-01T00:00:00Z,100,kWh\n"
-                           "m,2026-08-02T00:00:00Z,150,m3\n")
-                batch, preview = store.stage_import(content, office_id="A", actor="demo", origin="csv")
-                self.assertEqual(preview["candidates"], 1)
-                blocked = store.confirm_import(batch, actor="demo")
-                self.assertEqual(blocked["status"], "blocked")
-                self.assertEqual(store.readings("m"), [])
-                result = store.confirm_import(batch, actor="demo", atomic=False)
-                self.assertEqual(result["status"], "partial")
-                self.assertEqual(result["applied"], 1)
-            with closing(ResourceStore(filename)) as store:
-                self.assertEqual(store.confirm_import(batch, actor="demo"), result)
-                self.assertEqual(len(store.readings("m", confirmed_only=True)), 1)
+        database = Database().temporary()
+        self.addCleanup(database.drop)
+        with closing(ResourceStore(database)) as store:
+            meter = Meter("m", "A", "electricity", "kWh", utc(1))
+            store.register_meter(RegisteredMeter(meter, "SER-1"))
+            content = ("meter_id,measured_at,value,unit\n"
+                       "m,2026-08-01T00:00:00Z,100,kWh\n"
+                       "m,2026-08-02T00:00:00Z,150,m3\n")
+            batch, preview = store.stage_import(content, office_id="A", actor="demo", origin="csv")
+            self.assertEqual(preview["candidates"], 1)
+            blocked = store.confirm_import(batch, actor="demo")
+            self.assertEqual(blocked["status"], "blocked")
+            self.assertEqual(store.readings("m"), [])
+            result = store.confirm_import(batch, actor="demo", atomic=False)
+            self.assertEqual(result["status"], "partial")
+            self.assertEqual(result["applied"], 1)
+        with closing(ResourceStore(database)) as store:
+            self.assertEqual(store.confirm_import(batch, actor="demo"), result)
+            self.assertEqual(len(store.readings("m", confirmed_only=True)), 1)
 
     def test_replace_correct_and_recalculate_preserves_revisions(self):
-        with closing(ResourceStore(":memory:")) as store:
+        with closing(ResourceStore()) as store:
             old = Meter("old", "A", "electricity", "kWh", utc(1))
             new = Meter("new", "A", "electricity", "kWh", utc(2))
             store.register_meter(RegisteredMeter(old, "SER-1"))
@@ -69,7 +68,7 @@ class WorkspaceTest(unittest.TestCase):
         zone = ZoneInfo("Europe/Berlin")
         start = datetime(2026, 10, 25, 2, 30, tzinfo=zone, fold=0)
         end = datetime(2026, 10, 25, 2, 30, tzinfo=zone, fold=1)
-        with closing(ResourceStore(":memory:")) as store:
+        with closing(ResourceStore()) as store:
             meter = Meter("m", "A", "electricity", "kWh", start)
             store.register_meter(RegisteredMeter(meter, "SER-1"))
             for instant, amount in [(start, 100), (end, 110)]:
