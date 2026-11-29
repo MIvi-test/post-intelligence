@@ -1,5 +1,7 @@
 """Synthetic staffing and reliability comparisons for the local browser demo."""
 
+import math
+
 from backend.simulation.analytical import analyze
 from backend.simulation.runner import run
 
@@ -36,8 +38,20 @@ def compare_crews(payload):
     if type(crews) is not int or not 1 <= crews <= 11:
         raise ValueError("Введите целое число бригад от 1 до 11.")
 
+    limits = {}
+    for field, upper, message in (
+        ("budget", None, "Бюджет должен быть неотрицательным конечным числом."),
+        ("max_wait_breach", 1, "Вероятность нарушения SLA должна быть от 0 до 1."),
+    ):
+        value = payload.get(field)
+        if value is not None:
+            if (type(value) not in (int, float) or (type(value) is float and not math.isfinite(value))
+                    or value < 0 or (upper is not None and value > upper)):
+                raise ValueError(message)
+            limits[field] = value
+
     return run(_snapshot("demo-staffing", "staffing-acceptance/1", []),
-               {"inputs": {"crews": crews}}, analyze)
+               {"inputs": {"crews": crews, **limits}}, analyze)
 
 
 def compare_aging(payload):

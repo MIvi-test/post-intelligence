@@ -65,7 +65,16 @@ function renderStaffing(result) {
   renderMetrics("#staffing-metrics", staffingLabels, result.comparison);
   document.querySelector("#staffing-overload").hidden = result.variant.analytical.queue.stable;
   const best = result.variant.analytical.best_crews;
-  document.querySelector("#staffing-optimum").textContent = `Число бригад с минимальными затратами среди 3–11 — ${best}.`;
+  document.querySelector("#staffing-optimum").textContent = best === null
+    ? "Оптимум не найден: допустимых вариантов нет."
+    : `Число бригад с минимальными затратами среди допустимых вариантов — ${best}.`;
+  const options = result.variant.analytical.options.filter((option) => option.feasible);
+  document.querySelector("#staffing-no-options").hidden = options.length > 0;
+  document.querySelector("#staffing-options-wrap").hidden = options.length === 0;
+  document.querySelector("#staffing-options").replaceChildren(...options.map((option) =>
+    comparisonRow(String(option.crews), [formatMetric(option.staffing_cost, "RUB/workday"),
+      formatMetric(option.delay_cost, "RUB/workday"), formatMetric(option.total_cost, "RUB/workday"),
+      formatMetric(option.queue.wait_breach, "probability")])));
 }
 
 function renderAging(result) {
@@ -96,6 +105,21 @@ function bindScenario(name, field, endpoint, render) {
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    const payload = { [field]: form.elements[field].valueAsNumber };
+    if (name === "staffing") {
+      for (const limit of ["budget", "max_wait_breach"]) {
+        const input = form.elements[limit];
+        if (input.value !== "") {
+          const value = input.valueAsNumber;
+          if (!Number.isFinite(value) || value < 0 || (limit === "max_wait_breach" && value > 100)) {
+            status.dataset.tone = "error";
+            status.textContent = "Проверьте ограничения бюджета и SLA.";
+            return;
+          }
+          payload[limit] = limit === "max_wait_breach" ? value / 100 : value;
+        }
+      }
+    }
     button.disabled = true;
     results.hidden = true;
     lastRun = null;
@@ -105,7 +129,7 @@ function bindScenario(name, field, endpoint, render) {
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ [field]: form.elements[field].valueAsNumber }),
+        body: JSON.stringify(payload),
       });
       const result = await response.json();
       if (!response.ok) {

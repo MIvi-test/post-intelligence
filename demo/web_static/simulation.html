@@ -53,8 +53,15 @@
           <label class="field">Число бригад в сценарии (1–11)
             <input name="crews" type="number" min="1" max="11" step="1" value="3" required>
           </label>
+          <label class="field">Бюджет на бригады, ₽/раб. день (необязательно)
+            <input name="budget" type="number" min="0" step="any">
+          </label>
+          <label class="field">Максимальная вероятность ожидания дольше 1 раб. дня, % (необязательно)
+            <input name="max_wait_breach" type="number" min="0" max="100" step="any">
+          </label>
           <button class="button button-primary" type="submit">Сравнить</button>
         </form>
+        <p class="lab-details">Ограничения применяются только к варианту и подбору бригад; бюджет учитывает стоимость бригад, а не полные затраты с потерями от ожидания.</p>
         <p id="staffing-status" class="import-status lab-status" role="status">Ещё не запускалось</p>
       </section>
       <section id="staffing-results" class="card lab-card" aria-labelledby="staffing-title" hidden>
@@ -65,6 +72,14 @@
           <table>
             <thead><tr><th scope="col">Показатель</th><th scope="col">База</th><th scope="col">Сценарий</th><th scope="col">Изменение</th></tr></thead>
             <tbody id="staffing-metrics"></tbody>
+          </table>
+        </div>
+        <h3>Допустимые варианты (3–11 бригад)</h3>
+        <p id="staffing-no-options" hidden>Нет допустимых вариантов при заданных ограничениях.</p>
+        <div class="table-wrap lab-table" id="staffing-options-wrap" tabindex="0" aria-label="Допустимые варианты численности">
+          <table>
+            <thead><tr><th scope="col">Бригады</th><th scope="col">Стоимость бригад, ₽/раб. день</th><th scope="col">Потери от ожидания, ₽/раб. день</th><th scope="col">Полные затраты, ₽/раб. день</th><th scope="col">Вероятность нарушения SLA</th></tr></thead>
+            <tbody id="staffing-options"></tbody>
           </table>
         </div>
         <div class="lab-actions">
