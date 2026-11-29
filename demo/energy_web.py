@@ -35,10 +35,11 @@ from demo.office_registry import OfficeConflict, OfficeRegistry
 from demo.operations import TRANSITIONS, OperationsStore, WorkConflict
 from demo.simulation_closure import compare_closure
 from demo.simulation_crisis import compare_crisis
+from demo.simulation_history import SimulationHistory
 from demo.simulation_lab import compare_aging, compare_crews
 from demo.simulation_modernization import compare_modernization
 from demo.simulation_monte_carlo import compare_recovery
-from demo.simulation_office import OfficeSimulation
+from demo.simulation_office import OfficeSimulation, ReplayUnavailable, replay_office_run
 from demo.workflow_bridge import archive_rows
 from demo.workflow_hourly import prepare_hourly, report_hourly, run_hourly
 from demo.workflow_monthly import prepare_monthly, report_monthly, run_monthly
@@ -61,12 +62,14 @@ STATIC_FILES = {
     "/simulation": ("simulation.html", "text/html; charset=utf-8"),
     "/simulation/closure": ("simulation-closure.html", "text/html; charset=utf-8"),
     "/simulation/crisis": ("simulation-crisis.html", "text/html; charset=utf-8"),
+    "/simulation/history": ("simulation-history.html", "text/html; charset=utf-8"),
     "/simulation/modernization": ("simulation-modernization.html", "text/html; charset=utf-8"),
     "/simulation/monte-carlo": ("simulation-monte-carlo.html", "text/html; charset=utf-8"),
     "/simulation/office": ("simulation-office.html", "text/html; charset=utf-8"),
     "/simulation.js": ("simulation.js", "text/javascript; charset=utf-8"),
     "/simulation-closure.js": ("simulation-closure.js", "text/javascript; charset=utf-8"),
     "/simulation-crisis.js": ("simulation-crisis.js", "text/javascript; charset=utf-8"),
+    "/simulation-history.js": ("simulation-history.js", "text/javascript; charset=utf-8"),
     "/simulation-modernization.js": ("simulation-modernization.js", "text/javascript; charset=utf-8"),
     "/simulation-monte-carlo.js": ("simulation-monte-carlo.js", "text/javascript; charset=utf-8"),
     "/simulation-office.js": ("simulation-office.js", "text/javascript; charset=utf-8"),
@@ -201,12 +204,21 @@ class WebDemo:
             access_path is not None and access_path.is_file()
         ) else None
         self.registry = OfficeRegistry(root / "registry.sqlite3" if root is not None else ":memory:")
+        self.simulation_history = None
         try:
             self.registry.seed(archive_rows(archive, "offices"), dataset_id)
             if demo_users:
                 self.auth.seed_demo()
+            history_path = ":memory:"
+            if root is not None:
+                history_dir = root.parent / "simulation-history"
+                history_dir.mkdir(mode=0o700, exist_ok=True)
+                history_path = history_dir / "runs.sqlite3"
+            self.simulation_history = SimulationHistory(history_path, dataset_id)
             self.operations = OperationsStore(root / "operations.sqlite3" if root is not None else ":memory:")
         except Exception:
+            if self.simulation_history is not None:
+                self.simulation_history.close()
             self.registry.close()
             if self.auth is not None:
                 self.auth.close()
@@ -215,6 +227,7 @@ class WebDemo:
     def close(self):
         for preview in self.previews.values():
             preview.store.close()
+        self.simulation_history.close()
         self.operations.close()
         self.registry.close()
         if self.auth is not None:
@@ -288,8 +301,43 @@ class WebDemo:
         return self.office_simulation.catalog(office_id, query.get("as_of", [""])[0])
 
     def simulate_office(self, payload):
-        self._require_simulation_office(payload.get("office_id"))
-        return self.office_simulation.compare(payload)
+        request = dict(payload)
+        save = request.pop("save", False)
+        if type(save) is not bool:
+            raise ValueError("Параметр сохранения должен быть логическим значением.")
+        self._require_simulation_office(request.get("office_id"))
+        result = self.office_simulation.compare(request)
+        if save:
+            summary = self.simulation_history.save(result, owner=self._simulation_owner())
+            return {**result, "history_run": summary}
+        return result
+
+    @staticmethod
+    def _simulation_owner():
+        actor = REQUEST_ACTOR.get()
+        return f"user:{actor.username}" if actor is not None else "local-demo"
+
+    def _simulation_history_scope(self):
+        return {office["id"] for office in self.offices}
+
+    def simulation_runs(self, query):
+        offset = int(query.get("offset", ["0"])[0])
+        if not 0 <= offset <= 2**31 - 1:
+            raise ValueError("Неверная позиция в истории запусков.")
+        page_size = 30
+        runs = self.simulation_history.list_runs(self._simulation_owner(), self._simulation_history_scope(),
+                                                 offset=offset, limit=page_size + 1)
+        return {"runs": runs[:page_size], "next_offset": offset + page_size if len(runs) > page_size else None}
+
+    def simulation_run(self, run_id):
+        return self.simulation_history.get(run_id, owner=self._simulation_owner(),
+                                           office_ids=self._simulation_history_scope())
+
+    def repeat_simulation(self, payload):
+        saved = self.simulation_run(payload["id"])
+        result = replay_office_run(saved["result"])
+        summary = self.simulation_history.save(result, owner=self._simulation_owner(), rerun_of=saved["run"]["id"])
+        return {"run": summary, "result": result}
 
     def registry_list(self, query):
         def first(field, default=""):
@@ -716,6 +764,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, self.server.app.simulation_office_options())
             elif path == "/api/demo/simulation/office/assets":
                 self._json(HTTPStatus.OK, self.server.app.simulation_office_assets(query))
+            elif path == "/api/demo/simulation/history":
+                self._json(HTTPStatus.OK, self.server.app.simulation_runs(query))
+            elif path.startswith("/api/demo/simulation/history/"):
+                run_id = path.removeprefix("/api/demo/simulation/history/")
+                self._json(HTTPStatus.OK, self.server.app.simulation_run(run_id))
             elif path == "/api/operations/offices":
                 self._json(HTTPStatus.OK, self.server.app.operations_offices())
             elif path == "/api/operations":
@@ -788,6 +841,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/demo/simulation/crisis": compare_crisis,
                     "/api/demo/simulation/modernization": compare_modernization,
                     "/api/demo/simulation/monte-carlo": compare_recovery,
+                    "/api/demo/simulation/history/repeat": app.repeat_simulation,
                     "/api/demo/simulation/office": app.simulate_office}
         auth_paths = {"/api/auth/login", "/api/auth/logout"} if app.auth is not None else set()
         if path not in commands.keys() | auth_paths:
@@ -821,7 +875,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.FORBIDDEN, {"error": str(error)})
         except KeyError as error:
             self._json(HTTPStatus.BAD_REQUEST, {"error": f"Нет обязательного поля: {error.args[0]}."})
-        except (OfficeConflict, WorkConflict, AccountConflict) as error:
+        except (OfficeConflict, WorkConflict, AccountConflict, ReplayUnavailable) as error:
             self._json(HTTPStatus.CONFLICT, {"error": str(error)})
         except LookupError as error:
             self._json(HTTPStatus.GONE if path == "/api/confirm" else HTTPStatus.NOT_FOUND,
