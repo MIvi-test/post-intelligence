@@ -101,6 +101,9 @@ class ScenarioAcceptance(TestCase):
         self.assertEqual(replay["baseline"]["metrics"]["resource_cost"]["value"], 1400)
         with self.assertRaisesRegex(ValueError, "versions.energy"):
             run(frozen, changes, analyze, expected_versions=first["versions"])
+        without_energy = run(frozen, changes, analyze)
+        with self.assertRaisesRegex(ValueError, "versions.energy.*not present"):
+            run(frozen, changes, analyze, adapters=adapters, expected_versions=without_energy["versions"])
 
     def test_undefined_wait_keeps_reason_and_tariff_is_independent(self):
         source = snapshot()
