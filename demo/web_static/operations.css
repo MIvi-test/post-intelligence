@@ -48,3 +48,8 @@
 @media (max-width: 77rem) { .operations-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 61rem) { .operations-layout { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 32rem) { .operations-filter-grid, .operations-form-grid { grid-template-columns: minmax(0, 1fr); } }
+
+.operations-inbox { margin-bottom: .85rem; }
+.operations-inbox .operations-actions { justify-content: flex-start; }
+.operations-inbox .operations-template-list:empty { margin: 0; }
+.operations-work:focus { outline: .15rem solid var(--focus); outline-offset: .15rem; }

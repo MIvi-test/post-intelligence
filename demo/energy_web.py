@@ -550,6 +550,26 @@ class WebDemo:
         )
         return {"works": [self._work_rights(row, office) for row in rows], "as_of": now, "timezone": office["timezone"]}
 
+    def work_notifications(self, office_id, *, read_id=None):
+        if not isinstance(office_id, str):
+            raise ValueError("Выберите отделение.")
+        office = self._work_office(office_id)
+        if office["status"] == "archived":
+            if read_id is not None:
+                raise WorkNotFound("Уведомление недоступно.")
+            return {"notifications": []}
+        actor = REQUEST_ACTOR.get()
+        can_assign = actor is None or actor.can("operations.assign", office_id=office_id, region_id=office["region_id"])
+        rows = self.operations.notifications(office_id, self._actor_name(), can_assign=can_assign,
+                                             demo=actor is None, read_id=read_id)
+        return {"notifications": rows} if read_id is None else {"read": True}
+
+    def read_work_notification(self, payload):
+        notice = payload["id"]
+        if not isinstance(notice, str) or len(notice) != 36:
+            raise ValueError("Неверный идентификатор уведомления.")
+        return self.work_notifications(payload["office_id"], read_id=notice)
+
     def work_card(self, work_id):
         row = self.operations.get_work(work_id)
         office = self._work_office(row["office_id"])
@@ -889,6 +909,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, self.server.app.operations_offices())
             elif path == "/api/operations":
                 self._json(HTTPStatus.OK, self.server.app.work_list(query))
+            elif path == "/api/operations/notifications":
+                self._json(HTTPStatus.OK, self.server.app.work_notifications(query["office_id"][0]))
             elif path == "/api/operations/templates":
                 self._json(HTTPStatus.OK, self.server.app.work_templates(query))
             elif path.startswith("/api/operations/"):
@@ -956,6 +978,7 @@ class Handler(BaseHTTPRequestHandler):
     def _post(self, path, app):
         commands = {"/api/demo": app.demo, "/api/preview": app.preview, "/api/confirm": app.confirm,
                     "/api/registry/create": app.create_office, "/api/registry/update": app.update_office,
+                    "/api/operations/notifications/read": app.read_work_notification,
                     "/api/operations/create": app.create_work, "/api/operations/transition": app.transition_work,
                     "/api/operations/template": app.create_template,
                     "/api/operations/template/update": app.update_template,

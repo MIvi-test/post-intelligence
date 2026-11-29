@@ -47,6 +47,14 @@
         <div><h1 id="title">Календарь работ</h1><p>Планируйте работы отделения и отмечайте выполнение.</p></div>
         <button class="button button-primary" id="new-work" type="button" disabled>Добавить работу</button>
       </section>
+      <section class="card operations-section operations-inbox" aria-labelledby="inbox-title" hidden id="work-inbox">
+        <header class="operations-heading">
+          <h2 id="inbox-title">Уведомления о сроках</h2>
+          <span id="work-inbox-count" class="operations-hint" role="status"></span>
+        </header>
+        <p id="work-inbox-message" class="operations-hint" role="status"></p>
+        <ul id="work-inbox-list" class="operations-template-list"></ul>
+      </section>
       <section class="card operations-filters" aria-label="Фильтры календаря">
         <form id="work-filters" class="operations-filter-grid">
           <label class="field">Отделение

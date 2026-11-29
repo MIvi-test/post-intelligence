@@ -31,6 +31,8 @@ const workForm = $("work-form");
 const templateForm = $("template-form");
 let offices = [];
 let nextRefresh = 0;
+let notificationRequest = 0;
+let notificationKey;
 let zone = "Europe/Moscow";
 
 function element(tag, name, text) {
@@ -205,6 +207,8 @@ function buildHistory(work) {
 
 function renderWork(work) {
   const row = element("article", "operations-work");
+  row.id = "work-" + work.id;
+  row.tabIndex = -1;
   const content = element("div", "operations-work-content");
   const assignee = work.assignee ? " · " + work.assignee : "";
   const start = localTime(work.planned_at);
@@ -266,6 +270,74 @@ function renderTemplates(templates) {
   }));
 }
 
+function renderNotifications(notifications) {
+  $("work-inbox").hidden = false;
+  $("work-inbox-message").textContent = notifications.length ? "" : "Нет непрочитанных уведомлений.";
+  const key = JSON.stringify([officeSelect.value, notifications.map((notice) => notice.id)]);
+  if (key === notificationKey) return;
+  notificationKey = key;
+  $("work-inbox-count").textContent = notifications.length === 50
+    ? "Первые 50 непрочитанных"
+    : (notifications.length ? "Непрочитанных: " + notifications.length : "");
+  $("work-inbox-list").replaceChildren(...notifications.map((notice) => {
+    const item = element("li");
+    const overdue = notice.kind === "escalation";
+    item.append(badge(overdue ? "Эскалация просрочки" : "Срок в течение суток", overdue ? "late" : "soon"));
+    item.append(element("p", "", notice.title));
+    item.append(element("p", "operations-hint", "Срок " + localTime(notice.due_at, {date: true})
+      + " · " + (notice.assignee || "Исполнитель не назначен")));
+    const actions = element("div", "operations-actions");
+    const open = element("button", "button button-subtle", "К работе");
+    open.type = "button";
+    open.addEventListener("click", async () => {
+      $("operations-start").value = notice.planned_day;
+      $("operations-end").value = addDays(notice.planned_day, 1);
+      $("operations-status").value = "";
+      try {
+        await refresh();
+        $("work-" + notice.work_id)?.focus();
+      } catch (error) {
+        report(error.message, true);
+      }
+    });
+    const read = element("button", "button button-subtle", "Отметить прочитанным");
+    read.type = "button";
+    read.addEventListener("click", async () => {
+      const office = officeSelect.value;
+      read.disabled = true;
+      try {
+        await request("/api/operations/notifications/read", {office_id: office, id: notice.id});
+        if (office === officeSelect.value) await refreshNotifications();
+      } catch (error) {
+        if (office === officeSelect.value) $("work-inbox-message").textContent = error.message;
+      } finally {
+        read.disabled = false;
+      }
+    });
+    actions.append(open, read);
+    item.append(actions);
+    return item;
+  }));
+}
+
+async function refreshNotifications() {
+  const office = selectedOffice();
+  if (!office) return;
+  const version = ++notificationRequest;
+  try {
+    const query = new URLSearchParams({office_id: office.id});
+    const data = await request("/api/operations/notifications?" + query);
+    if (version === notificationRequest && office.id === officeSelect.value) {
+      renderNotifications(data.notifications);
+    }
+  } catch (error) {
+    if (version === notificationRequest && office.id === officeSelect.value) {
+      $("work-inbox").hidden = false;
+      $("work-inbox-message").textContent = error.message;
+    }
+  }
+}
+
 async function refresh() {
   const range = selectedRange();
   if (!range) return;
@@ -285,6 +357,7 @@ async function refresh() {
     $("operations-zone").textContent = "Часовой пояс: " + zone + ".";
     renderList(work.works, status);
     renderTemplates(templates.templates);
+    await refreshNotifications();
   } finally {
     if (version === nextRefresh) $("work-days").removeAttribute("aria-busy");
   }
@@ -337,6 +410,11 @@ $("operations-status").addEventListener("change", () => {
 });
 
 officeSelect.addEventListener("change", () => {
+  notificationRequest++;
+  notificationKey = undefined;
+  $("work-inbox").hidden = true;
+  $("work-inbox-list").replaceChildren();
+  $("work-inbox-count").textContent = "";
   $("work-editor").hidden = true;
   $("work-days").replaceChildren();
   $("work-count").textContent = "";
@@ -414,6 +492,10 @@ async function initialize() {
   const recommendation = requested.get("recommendation");
   if (selectedId === officeSelect.value && recommendation && window.peiCan("operations.create")) openEditor(recommendation.slice(0, 350));
 }
+
+window.setInterval(() => {
+  if (!document.hidden) refreshNotifications();
+}, 30000);
 
 window.peiSession.then(initialize).catch((error) => {
   $("work-empty").textContent = "Не удалось загрузить календарь.";
