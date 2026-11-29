@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#241a3b">
   <title>Энергообзор ОПС</title>
+  <script src="/theme.js"></script>
   <link rel="stylesheet" href="/app.css">
   <script defer src="/session.js"></script>
   <script defer src="/app.js"></script>
@@ -23,6 +24,7 @@
       <a href="#import"><i class="nav-symbol nav-import" aria-hidden="true"></i> Импорт показаний</a>
       <a href="#saved-imports"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Журнал импорта</a>
       <a href="#recommendations"><i class="nav-symbol nav-diagnosis" aria-hidden="true"></i> Рекомендации</a>
+      <a href="/simulation"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Симуляция</a>
     </nav>
     <div class="rail-foot">
       <span class="rail-foot-mark" aria-hidden="true"></span>
@@ -33,6 +35,13 @@
     <header class="topbar">
       <div class="topbar-location"><span>Энергоаналитика</span><span aria-hidden="true">/</span><strong id="top-office">ОПС 0012</strong></div>
       <span class="source-pill"><span aria-hidden="true"></span><span id="report-source">Демо-данные</span></span>
+      <label class="theme-picker">Тема
+        <select data-theme-picker>
+          <option value="system">Системная</option>
+          <option value="light">Светлая</option>
+          <option value="dark">Тёмная</option>
+        </select>
+      </label>
     </header>
     <div class="content" id="overview">
       <section class="page-header" aria-labelledby="page-title">

@@ -1,0 +1,70 @@
+"""Synthetic staffing and reliability comparisons for the local browser demo."""
+
+import math
+
+from backend.simulation.analytical import analyze
+from backend.simulation.runner import run
+
+
+def _snapshot(snapshot_id, source_id, assets):
+    return {
+        "id": snapshot_id,
+        "version": "1",
+        "period": {"start": "2026-01-01", "end": "2027-01-01", "timezone": "Europe/Moscow"},
+        "calendar": {"working_days": 250, "hours_per_workday": 8},
+        "units": {"time": "workday", "currency": "RUB"},
+        "sources": [{"id": source_id, "origin": "synthetic"}],
+        "inputs": {
+            "planned": 10,
+            "other": 0,
+            "assets": assets,
+            "horizon_years": 1,
+            "working_days": 250,
+            "mu": 4,
+            "crews": 4,
+            "candidates": list(range(3, 12)),
+            "crew_cost": 8000,
+            "waiting_loss": 15000,
+            "wait_limit_days": 1,
+            "quantile": 0.95,
+            "budget": None,
+            "max_wait_breach": None,
+        },
+    }
+
+
+def compare_crews(payload):
+    crews = payload.get("crews")
+    if type(crews) is not int or not 1 <= crews <= 11:
+        raise ValueError("Введите целое число бригад от 1 до 11.")
+
+    limits = {}
+    for field, upper, message in (
+        ("budget", None, "Бюджет должен быть неотрицательным конечным числом."),
+        ("max_wait_breach", 1, "Вероятность нарушения SLA должна быть от 0 до 1."),
+    ):
+        value = payload.get(field)
+        if value is not None:
+            if (type(value) not in (int, float) or (type(value) is float and not math.isfinite(value))
+                    or value < 0 or (upper is not None and value > upper)):
+                raise ValueError(message)
+            limits[field] = value
+
+    return run(_snapshot("demo-staffing", "staffing-acceptance/1", []),
+               {"inputs": {"crews": crews, **limits}}, analyze)
+
+
+def compare_aging(payload):
+    extra_years = payload.get("extra_years")
+    if type(extra_years) is not int or not 0 <= extra_years <= 20:
+        raise ValueError("Введите целое число дополнительных лет от 0 до 20.")
+
+    assets = [
+        {"id": "ИБП", "office_id": "DEMO-A", "age_years": 4, "beta": 1, "eta_years": 10},
+        {"id": "Вентиляция", "office_id": "DEMO-A", "age_years": 6, "beta": 2, "eta_years": 12},
+        {"id": "Насос", "office_id": "DEMO-B", "age_years": 8, "beta": 3, "eta_years": 15},
+    ]
+    snapshot = _snapshot("demo-aging", "asset-reliability/1", assets)
+    snapshot["units"]["asset_age"] = "year"
+    older_assets = [dict(asset, age_years=asset["age_years"] + extra_years) for asset in assets]
+    return run(snapshot, {"inputs": {"assets": older_assets}}, analyze)

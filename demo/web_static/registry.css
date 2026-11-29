@@ -9,7 +9,7 @@
 .registry-card-meta:not(:empty) { margin-top: .3rem; }
 .registry-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: .65rem; margin-bottom: .8rem; }
 .registry-search { grid-column: 1 / -1; }
-.registry-filters input, .registry-edit-grid input { min-width: 0; width: 100%; min-height: 2.57rem; border: 1px solid #dcd6e7; border-radius: .55rem; background: #fff; color: var(--ink); padding: .4rem .52rem; font-size: .875rem; }
+.registry-filters input, .registry-edit-grid input { min-width: 0; width: 100%; min-height: 2.57rem; border: 1px solid var(--input-border); border-radius: .55rem; background: var(--paper); color: var(--ink); padding: .4rem .52rem; font-size: .875rem; }
 .registry-filters .button { justify-self: stretch; }
 .registry-table-wrap { overflow-x: auto; }
 .registry-table { min-width: 23rem; }
