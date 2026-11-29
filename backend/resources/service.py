@@ -54,6 +54,13 @@ def register_tariff(store: ResourceStore, tariff: TariffVersion) -> int:
     return store.save_tariff(tariff.id, fields, validate=_validate_tariffs)
 
 
+def office_tariffs(store: ResourceStore, office_id: str) -> list[TariffVersion]:
+    """Return current definitions of office-level rate periods."""
+    current = {row["id"]: row for row in store.tariff_versions()}
+    tariffs = [_tariff(row["id"], row["version"], json.loads(row["payload"])) for row in current.values()]
+    return sorted((tariff for tariff in tariffs if tariff.office_id == office_id), key=lambda item: item.start)
+
+
 def _meter_intervals(entry, readings, start, end):
     meter = entry.meter
     if entry.kind == "interval":

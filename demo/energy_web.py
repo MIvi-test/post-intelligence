@@ -438,9 +438,11 @@ class WebDemo:
         scope = {"office_id": office_id, "region_id": office["region_id"]}
         manager = actor is None or actor.can("energy.ledger.write", **scope)
         can_configure = actor is None or actor.can("registry.update", **scope)
-        if command == "configure":
+        if command in ("configure", "replace", "tariff"):
             self._require("registry.update", office)
-            office_energy.configure(self.ledger, office, payload)
+            handler = {"configure": office_energy.configure, "replace": office_energy.replace_meter,
+                       "tariff": office_energy.change_tariff}[command]
+            handler(self.ledger, office, payload)
         elif command == "preview":
             if ("readings" in payload) == ("file" in payload):
                 raise ValueError("Передайте показания вручную или загрузите один файл.")
@@ -468,7 +470,12 @@ class WebDemo:
             return office_energy.calculate(self.ledger, office, payload)
 
         return {"name": office["name"], "timezone": office["timezone"],
-                "meters": [{"id": entry.meter.id, "serial": entry.serial} for entry in self.ledger.meters(office_id)],
+                "meters": [{"id": entry.meter.id, "serial": entry.serial, "resource": entry.meter.resource,
+                            "unit": entry.meter.unit, "installed_at": entry.meter.installed_at,
+                            "removed_at": entry.meter.removed_at} for entry in self.ledger.meters(office_id)],
+                "tariffs": [{"resource": tariff.resource, "unit": tariff.unit, "start": tariff.start,
+                             "end": tariff.end, "rate": tariff.rate, "version": tariff.version}
+                            for tariff in office_energy.office_tariffs(self.ledger, office_id)],
                 "can_configure": can_configure,
                 "can_import": manager or "energy.import" in actor.permissions,
                 "can_approve": manager or "energy.approve" in actor.permissions}
@@ -1009,7 +1016,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/demo/simulation/monte-carlo": compare_recovery,
                     "/api/demo/simulation/history/repeat": app.repeat_simulation,
                     "/api/demo/simulation/office": app.simulate_office}
-        for command in ("configure", "preview", "confirm", "calculate"):
+        for command in ("configure", "replace", "tariff", "preview", "confirm", "calculate"):
             commands[f"/api/office-energy/{command}"] = lambda payload, command=command: app.office_ledger(payload, command)
         auth_paths = {"/api/auth/login", "/api/auth/logout"} if app.auth is not None else set()
         if path not in commands.keys() | auth_paths:

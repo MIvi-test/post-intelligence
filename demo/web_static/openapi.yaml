@@ -543,7 +543,7 @@ paths:
       tags:
         - Учёт
       operationId: configureOfficeLedger
-      summary: Настроить электросчётчик и тариф
+      summary: Настроить счётчик и тариф для выбранного ресурса
       requestBody:
         required: true
         content:
@@ -552,6 +552,7 @@ paths:
               type: object
               properties:
                 office_id: {type: string}
+                resource: {type: string, enum: [electricity, heat, water, gas], default: electricity}
                 serial: {type: string}
                 installed_at: {type: string, format: date}
                 tariff_start: {type: string, format: date}
@@ -576,6 +577,56 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/office-energy/replace:
+    post:
+      tags: [Учёт]
+      operationId: replaceOfficeMeter
+      summary: Заменить счётчик с сохранением истории
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                office_id: {type: string}
+                meter_id: {type: string}
+                serial: {type: string}
+                installed_at: {type: string, format: date}
+              required: [office_id, meter_id, serial, installed_at]
+      responses:
+        '200':
+          description: Состояние учёта после замены
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/LedgerStatus'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/office-energy/tariff:
+    post:
+      tags: [Учёт]
+      operationId: changeOfficeTariff
+      summary: Ввести новый тариф с даты вступления в силу
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                office_id: {type: string}
+                resource: {type: string, enum: [electricity, heat, water, gas]}
+                tariff_start: {type: string, format: date}
+                tariff_end: {type: string, format: date}
+                rate: {type: string}
+                vat_included: {type: [boolean, 'null']}
+              required: [office_id, resource, tariff_start, tariff_end, rate]
+      responses:
+        '200':
+          description: Состояние учёта после смены ставки
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/LedgerStatus'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /api/office-energy/preview:
     post:
       tags:
@@ -1768,7 +1819,28 @@ components:
       properties:
         name: {type: string}
         timezone: {type: string}
-        meters: {type: array, items: {type: object, properties: {id: {type: string}, serial: {type: string}}}}
+        meters:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string}
+              serial: {type: string}
+              resource: {type: string}
+              unit: {type: string}
+              installed_at: {type: string, format: date-time}
+              removed_at: {type: [string, 'null'], format: date-time}
+        tariffs:
+          type: array
+          items:
+            type: object
+            properties:
+              resource: {type: string}
+              unit: {type: string}
+              start: {type: string, format: date-time}
+              end: {type: string, format: date-time}
+              rate: {type: string}
+              version: {type: integer}
         can_configure: {type: boolean}
         can_import: {type: boolean}
         can_approve: {type: boolean}
