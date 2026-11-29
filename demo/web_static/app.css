@@ -367,6 +367,8 @@ td { font-variant-numeric: tabular-nums; }
   border-radius: .45rem; padding: .25rem .4rem; min-height: 2rem;
 }
 .login-card .theme-picker { margin-top: 1rem; }
+.lab-nav { display: flex; flex-wrap: wrap; gap: .6rem; margin-bottom: 1rem; }
+.lab-nav a { text-decoration: none; }
 .lab-card { padding: 1.15rem; margin-bottom: 1rem; }
 .lab-form { display: flex; flex-wrap: wrap; gap: .8rem; align-items: end; margin-top: .8rem; }
 .lab-form .field { max-width: 16rem; }

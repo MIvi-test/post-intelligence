@@ -1,11 +1,6 @@
 "use strict";
 
-const staffingForm = document.querySelector("#staffing-form");
-const staffingStatus = document.querySelector("#staffing-status");
-const staffingResults = document.querySelector("#staffing-results");
-const staffingRows = document.querySelector("#staffing-metrics");
-const submitStaffing = staffingForm.querySelector("button");
-const metricLabels = [
+const staffingLabels = [
   ["crews", "Бригады"],
   ["repair_rho", "Загрузка бригад"],
   ["repair_mean_wait", "Среднее ожидание, раб. дн."],
@@ -18,13 +13,20 @@ const metricLabels = [
   ["repair_delay_cost", "Потери от ожидания, ₽/раб. день"],
   ["repair_total_cost", "Полные затраты, ₽/раб. день"],
 ];
+const agingLabels = [
+  ["expected_failures", "Ожидаемые первые отказы за год"],
+  ["failure_rate", "Заявки из-за отказов, за раб. день"],
+  ["arrival_rate", "Всего заявок, за раб. день"],
+  ["repair_mean_wait", "Среднее ожидание ремонта, раб. дн."],
+];
 const formats = {
   workday: { maximumFractionDigits: 5 },
+  failures: { maximumFractionDigits: 4 },
+  "jobs/workday": { maximumFractionDigits: 5 },
   "RUB/workday": { maximumFractionDigits: 2 },
   probability: { style: "percent", maximumFractionDigits: 4 },
   ratio: { style: "percent", maximumFractionDigits: 2 },
 };
-let lastRun;
 
 function formatMetric(value, unit, delta = false) {
   if (value === null) return "н/д";
@@ -36,66 +38,104 @@ function formatMetric(value, unit, delta = false) {
   }).format(value);
 }
 
-function renderStaffing(result) {
-  const rows = metricLabels.map(([key, label]) => {
-    const { baseline, variant, delta, unit } = result.comparison[key];
-    const row = document.createElement("tr");
-    const heading = document.createElement("th");
-    heading.scope = "row";
-    heading.textContent = label;
-    row.append(heading);
-    for (const [index, value] of [baseline.value, variant.value, delta].entries()) {
-      const cell = document.createElement("td");
-      cell.textContent = formatMetric(value, unit, index === 2);
-      row.append(cell);
-    }
-    return row;
+function comparisonRow(label, values) {
+  const row = document.createElement("tr");
+  const heading = document.createElement("th");
+  heading.scope = "row";
+  heading.textContent = label;
+  row.append(heading);
+  for (const value of values) {
+    const cell = document.createElement("td");
+    cell.textContent = value;
+    row.append(cell);
+  }
+  return row;
+}
+
+function renderMetrics(target, labels, comparison) {
+  const rows = labels.map(([key, label]) => {
+    const { baseline, variant, delta, unit } = comparison[key];
+    return comparisonRow(label, [formatMetric(baseline.value, unit), formatMetric(variant.value, unit),
+      formatMetric(delta, unit, true)]);
   });
-  staffingRows.replaceChildren(...rows);
+  document.querySelector(target).replaceChildren(...rows);
+}
+
+function renderStaffing(result) {
+  renderMetrics("#staffing-metrics", staffingLabels, result.comparison);
   document.querySelector("#staffing-overload").hidden = result.variant.analytical.queue.stable;
   const best = result.variant.analytical.best_crews;
   document.querySelector("#staffing-optimum").textContent = `Число бригад с минимальными затратами среди 3–11 — ${best}.`;
-  document.querySelector("#staffing-versions").textContent =
-    `Снимок ${result.snapshot_id}/${result.snapshot_version} · ${result.horizon.working_days} рабочих дней · Модели ${result.versions.analytical}, ${result.versions.runner}`;
-  staffingResults.hidden = false;
 }
 
-staffingForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  submitStaffing.disabled = true;
-  staffingResults.hidden = true;
-  lastRun = null;
-  staffingStatus.dataset.tone = "";
-  staffingStatus.textContent = "Идёт расчёт…";
-  try {
-    const response = await fetch("/api/demo/simulation", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ crews: staffingForm.elements.crews.valueAsNumber }),
-    });
-    const result = await response.json();
-    if (!response.ok) {
-      staffingStatus.dataset.tone = "error";
-      staffingStatus.textContent = result.error || "Расчёт завершился ошибкой.";
-      return;
-    }
-    renderStaffing(result);
-    lastRun = result;
-    staffingStatus.textContent = "Расчёт завершён.";
-  } catch {
-    staffingStatus.dataset.tone = "error";
-    staffingStatus.textContent = "Не удалось получить результат. Повторите расчёт.";
-  } finally {
-    submitStaffing.disabled = false;
-  }
-});
+function renderAging(result) {
+  renderMetrics("#aging-metrics", agingLabels, result.comparison);
+  const before = new Map(result.baseline.analytical.risks.map(({ id, probability }) => [id, probability]));
+  const after = new Map(result.variant.analytical.risks.map(({ id, probability }) => [id, probability]));
+  const ages = new Map(result.variant.state.inputs.assets.map(({ id, age_years }) => [id, age_years]));
+  const rows = result.baseline.state.inputs.assets.map(({ id, office_id, age_years }) => {
+    const baseRisk = before.get(id);
+    const scenarioRisk = after.get(id);
+    return comparisonRow(`${id} · ${office_id}`, [
+      `${age_years} → ${ages.get(id)}`,
+      formatMetric(baseRisk, "probability"),
+      formatMetric(scenarioRisk, "probability"),
+      formatMetric(scenarioRisk - baseRisk, "probability", true),
+    ]);
+  });
+  document.querySelector("#aging-assets").replaceChildren(...rows);
+}
 
-document.querySelector("#staffing-export").addEventListener("click", () => {
-  if (!lastRun) return;
-  const file = new Blob([JSON.stringify(lastRun, null, 2)], { type: "application/json" });
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(file);
-  link.download = "pei-staffing-simulation.json";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-});
+function bindScenario(name, field, endpoint, render) {
+  const form = document.querySelector(`#${name}-form`);
+  const status = document.querySelector(`#${name}-status`);
+  const results = document.querySelector(`#${name}-results`);
+  const versions = document.querySelector(`#${name}-versions`);
+  const button = form.querySelector("button");
+  let lastRun;
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    button.disabled = true;
+    results.hidden = true;
+    lastRun = null;
+    status.dataset.tone = "";
+    status.textContent = "Идёт расчёт…";
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ [field]: form.elements[field].valueAsNumber }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        status.dataset.tone = "error";
+        status.textContent = result.error || "Расчёт завершился ошибкой.";
+        return;
+      }
+      render(result);
+      versions.textContent = `Снимок ${result.snapshot_id}/${result.snapshot_version} · ${result.horizon.working_days} рабочих дней · Модели ${result.versions.analytical}, ${result.versions.runner}`;
+      lastRun = result;
+      results.hidden = false;
+      status.textContent = "Расчёт завершён.";
+    } catch {
+      status.dataset.tone = "error";
+      status.textContent = "Не удалось получить результат. Повторите расчёт.";
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  document.querySelector(`#${name}-export`).addEventListener("click", () => {
+    if (!lastRun) return;
+    const file = new Blob([JSON.stringify(lastRun, null, 2)], { type: "application/json" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(file);
+    link.download = `pei-${name}-simulation.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  });
+}
+
+bindScenario("staffing", "crews", "/api/demo/simulation", renderStaffing);
+bindScenario("aging", "extra_years", "/api/demo/simulation/aging", renderAging);

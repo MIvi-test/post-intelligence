@@ -33,7 +33,7 @@ from demo.energy_workflow import _encode
 from demo.import_history import ImportHistory
 from demo.office_registry import OfficeConflict, OfficeRegistry
 from demo.operations import TRANSITIONS, OperationsStore, WorkConflict
-from demo.simulation_lab import compare_crews
+from demo.simulation_lab import compare_aging, compare_crews
 from demo.workflow_bridge import archive_rows
 from demo.workflow_hourly import prepare_hourly, report_hourly, run_hourly
 from demo.workflow_monthly import prepare_monthly, report_monthly, run_monthly
@@ -741,7 +741,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/operations/template": app.create_template,
                     "/api/operations/template/update": app.update_template,
                     "/api/operations/generate": app.generate_work, "/api/access/users": app.create_user,
-                    "/api/demo/simulation": compare_crews}
+                    "/api/demo/simulation": compare_crews, "/api/demo/simulation/aging": compare_aging}
         auth_paths = {"/api/auth/login", "/api/auth/logout"} if app.auth is not None else set()
         if path not in commands.keys() | auth_paths:
             self._json(HTTPStatus.NOT_FOUND, {"error": "Команда не найдена."})

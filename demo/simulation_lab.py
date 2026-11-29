@@ -1,25 +1,21 @@
-"""Synthetic staffing comparison for the local browser demo."""
+"""Synthetic staffing and reliability comparisons for the local browser demo."""
 
 from backend.simulation.analytical import analyze
 from backend.simulation.runner import run
 
 
-def compare_crews(payload):
-    crews = payload.get("crews")
-    if type(crews) is not int or not 1 <= crews <= 11:
-        raise ValueError("Введите целое число бригад от 1 до 11.")
-
-    snapshot = {
-        "id": "demo-staffing",
+def _snapshot(snapshot_id, source_id, assets):
+    return {
+        "id": snapshot_id,
         "version": "1",
         "period": {"start": "2026-01-01", "end": "2027-01-01", "timezone": "Europe/Moscow"},
         "calendar": {"working_days": 250, "hours_per_workday": 8},
         "units": {"time": "workday", "currency": "RUB"},
-        "sources": [{"id": "staffing-acceptance/1", "origin": "synthetic"}],
+        "sources": [{"id": source_id, "origin": "synthetic"}],
         "inputs": {
             "planned": 10,
             "other": 0,
-            "assets": [],
+            "assets": assets,
             "horizon_years": 1,
             "working_days": 250,
             "mu": 4,
@@ -33,4 +29,28 @@ def compare_crews(payload):
             "max_wait_breach": None,
         },
     }
-    return run(snapshot, {"inputs": {"crews": crews}}, analyze)
+
+
+def compare_crews(payload):
+    crews = payload.get("crews")
+    if type(crews) is not int or not 1 <= crews <= 11:
+        raise ValueError("Введите целое число бригад от 1 до 11.")
+
+    return run(_snapshot("demo-staffing", "staffing-acceptance/1", []),
+               {"inputs": {"crews": crews}}, analyze)
+
+
+def compare_aging(payload):
+    extra_years = payload.get("extra_years")
+    if type(extra_years) is not int or not 0 <= extra_years <= 20:
+        raise ValueError("Введите целое число дополнительных лет от 0 до 20.")
+
+    assets = [
+        {"id": "ИБП", "office_id": "DEMO-A", "age_years": 4, "beta": 1, "eta_years": 10},
+        {"id": "Вентиляция", "office_id": "DEMO-A", "age_years": 6, "beta": 2, "eta_years": 12},
+        {"id": "Насос", "office_id": "DEMO-B", "age_years": 8, "beta": 3, "eta_years": 15},
+    ]
+    snapshot = _snapshot("demo-aging", "asset-reliability/1", assets)
+    snapshot["units"]["asset_age"] = "year"
+    older_assets = [dict(asset, age_years=asset["age_years"] + extra_years) for asset in assets]
+    return run(snapshot, {"inputs": {"assets": older_assets}}, analyze)

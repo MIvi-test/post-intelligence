@@ -39,10 +39,14 @@
     </header>
     <div class="content">
       <section class="page-header">
-        <div><h1>Лаборатория сценариев</h1><p>Сравните загрузку, ожидание и затраты ремонтных бригад.</p></div>
+        <div><h1>Лаборатория сценариев</h1><p>Оцените ремонтную нагрузку и риск отказов оборудования.</p></div>
         <span class="source-pill"><span aria-hidden="true"></span>Синтетические данные</span>
       </section>
-      <section class="card lab-card" aria-labelledby="lab-input-title">
+      <nav class="lab-nav" aria-label="Сценарии">
+        <a class="button button-subtle" href="#staffing">Число бригад</a>
+        <a class="button button-subtle" href="#aging">Старение оборудования</a>
+      </nav>
+      <section id="staffing" class="card lab-card" aria-labelledby="lab-input-title">
         <h2 id="lab-input-title">Численность ремонтных бригад</h2>
         <p class="lab-details">База — 4 бригады. В модели поступает 10 заявок за рабочий день, одна бригада обслуживает в среднем 4 заявки за рабочий день.</p>
         <form class="lab-form" id="staffing-form">
@@ -66,6 +70,36 @@
         <div class="lab-actions">
           <button id="staffing-export" class="button button-subtle" type="button">Скачать входы и результаты (JSON)</button>
           <p id="staffing-optimum"></p>
+        </div>
+      </section>
+      <section id="aging" class="card lab-card" aria-labelledby="aging-input-title">
+        <h2 id="aging-input-title">Старение оборудования</h2>
+        <p class="lab-details">Модель Вейбулла оценивает вероятность первого отказа за один год при условии, что актив работает на начало периода. Дополнительные годы меняют стартовый возраст активов. Горизонт прогноза остаётся равным одному году.</p>
+        <form class="lab-form" id="aging-form">
+          <label class="field">Дополнительный возраст (0–20 лет)
+            <input name="extra_years" type="number" min="0" max="20" step="1" value="5" required>
+          </label>
+          <button class="button button-primary" type="submit">Сравнить риски</button>
+        </form>
+        <p id="aging-status" class="import-status lab-status" role="status">Ещё не запускалось</p>
+      </section>
+      <section id="aging-results" class="card lab-card" aria-labelledby="aging-title" hidden>
+        <h2 id="aging-title">Прогноз отказов на год</h2>
+        <p id="aging-versions" class="lab-details"></p>
+        <div class="table-wrap lab-table" tabindex="0" aria-label="Сводка ремонтной нагрузки">
+          <table>
+            <thead><tr><th scope="col">Показатель</th><th scope="col">База</th><th scope="col">Сценарий</th><th scope="col">Изменение</th></tr></thead>
+            <tbody id="aging-metrics"></tbody>
+          </table>
+        </div>
+        <div class="table-wrap lab-table" tabindex="0" aria-label="Риск отказа по активам">
+          <table>
+            <thead><tr><th scope="col">Актив и ОПС</th><th scope="col">Возраст, лет (база → сценарий)</th><th scope="col">Риск в базе</th><th scope="col">Риск в сценарии</th><th scope="col">Изменение</th></tr></thead>
+            <tbody id="aging-assets"></tbody>
+          </table>
+        </div>
+        <div class="lab-actions">
+          <button id="aging-export" class="button button-subtle" type="button">Скачать входы и результаты (JSON)</button>
         </div>
       </section>
     </div>
