@@ -55,3 +55,9 @@
 .office-energy-main .card + .card { margin-top: 1rem; }
 .office-energy-main form + form { margin-top: 1rem; }
 .office-energy-main code { overflow-wrap: anywhere; }
+
+.registry-configuration { padding: 1rem; margin-bottom: .85rem; }
+.registry-configuration summary { cursor: pointer; font-weight: 650; }
+.registry-configuration form { display: grid; align-content: start; gap: .6rem; margin-top: .75rem; }
+.registry-configuration textarea { width: 100%; font: inherit; color: var(--ink); background: var(--paper); }
+#office-custom-fields { border: 1px solid var(--border); margin-top: .85rem; padding: .7rem; }

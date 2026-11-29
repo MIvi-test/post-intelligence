@@ -389,6 +389,18 @@ class WebDemo:
         return {"offices": [_registry_card(row) for row in list_rows],
                 "total": self.registry.count_offices(**filters)}
 
+    def registry_configuration(self):
+        self._require("registry.read")
+        return self.registry.configuration()
+
+    def save_registry_field(self, payload):
+        self._require("registry.configure")
+        return self.registry.save_configuration(payload)
+
+    def save_registry_dictionary(self, payload):
+        self._require("registry.configure")
+        return self.registry.save_configuration(payload, dictionary=True)
+
     def office_card(self, office_id):
         office = self.registry.get(office_id)
         self._require("registry.read", office)
@@ -917,6 +929,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, self.server.app.work_card(unquote(path.removeprefix("/api/operations/"))))
             elif path == "/api/registry":
                 self._json(HTTPStatus.OK, self.server.app.registry_list(query))
+            elif path == "/api/registry-configuration":
+                self._json(HTTPStatus.OK, self.server.app.registry_configuration())
             elif path.startswith("/api/registry/"):
                 self._json(HTTPStatus.OK, self.server.app.office_card(unquote(path.removeprefix("/api/registry/"))))
             elif path == "/api/office-energy":
@@ -977,6 +991,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _post(self, path, app):
         commands = {"/api/demo": app.demo, "/api/preview": app.preview, "/api/confirm": app.confirm,
+                    "/api/registry-configuration/field": app.save_registry_field,
+                    "/api/registry-configuration/dictionary": app.save_registry_dictionary,
                     "/api/registry/create": app.create_office, "/api/registry/update": app.update_office,
                     "/api/operations/notifications/read": app.read_work_notification,
                     "/api/operations/create": app.create_work, "/api/operations/transition": app.transition_work,

@@ -48,6 +48,38 @@
         <button class="button button-primary" id="new-office" type="button">Добавить отделение</button>
       </section>
       <p id="registry-message" class="registry-message" role="status" hidden></p>
+      <details id="registry-configuration" class="card registry-configuration" hidden>
+        <summary>Настройка полей и справочников</summary>
+        <p class="registry-message" id="configuration-message" role="status" hidden></p>
+        <div class="registry-edit-grid">
+          <form id="dictionary-form">
+            <h2>Справочники</h2>
+            <label class="field">Настройка<select name="existing"></select></label>
+            <label class="field">Ключ<input name="key" required pattern="[a-z][a-z0-9_]{0,39}"></label>
+            <label class="field">Название<input name="label" maxlength="120" required></label>
+            <label class="field">Значения, по одному на строку
+              <textarea name="options" rows="4" required placeholder="standalone = Отдельное здание"></textarea>
+            </label>
+            <button class="button button-subtle">Сохранить справочник</button>
+          </form>
+          <form id="field-form">
+            <h2>Дополнительные поля</h2>
+            <label class="field">Настройка<select name="existing"></select></label>
+            <label class="field">Ключ<input name="key" required pattern="[a-z][a-z0-9_]{0,39}"></label>
+            <label class="field">Название<input name="label" maxlength="120" required></label>
+            <label class="field">Тип<select name="type">
+              <option value="text">Текст</option><option value="number">Число</option>
+              <option value="date">Дата</option><option value="boolean">Да / нет</option>
+              <option value="dictionary">Справочник</option>
+            </select></label>
+            <label class="field" id="field-dictionary" hidden>Справочник<select name="dictionary"></select></label>
+            <div id="field-default"></div>
+            <label><input name="required" type="checkbox"> Обязательное</label>
+            <label><input name="archived" type="checkbox"> В архиве</label>
+            <div><button class="button button-subtle">Сохранить поле</button></div>
+          </form>
+        </div>
+      </details>
       <div class="registry-layout">
         <section class="card registry-listing" aria-labelledby="list-title">
           <header class="registry-header">
@@ -122,6 +154,10 @@
               <label class="field">Роль ответственного<input name="responsible_role" maxlength="100"></label>
               <label class="field">Тип отопления<input name="heating_type" maxlength="80" list="known-heating"><datalist id="known-heating"></datalist></label>
             </div>
+            <fieldset id="office-custom-fields" hidden>
+              <legend>Дополнительные поля</legend>
+              <div id="office-custom-inputs" class="registry-edit-grid"></div>
+            </fieldset>
             <div class="registry-card-actions">
               <button type="button" class="button button-subtle" id="cancel-edit">Отмена</button>
               <button type="submit" class="button button-primary" id="save-office">Сохранить</button>
