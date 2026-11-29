@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#241a3b">
+  <title>Модернизация · Энергообзор</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/session.js"></script>
+  <script defer src="/scenario-form.js"></script>
+  <script defer src="/simulation-modernization.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">К основному содержанию</a>
+  <aside class="rail">
+    <div class="identity"><div class="identity-mark" aria-hidden="true"><span></span><span></span><span></span></div><div><strong>Энергообзор</strong><span>Почтовая сеть</span></div></div>
+    <nav class="rail-nav" aria-label="Разделы">
+      <a href="/"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Обзор</a>
+      <a href="/registry"><i class="nav-symbol nav-registry" aria-hidden="true"></i> Реестр ОПС</a>
+      <a href="/operations"><i class="nav-symbol nav-calendar" aria-hidden="true"></i> Календарь работ</a>
+      <a href="/simulation" class="rail-current" aria-current="page"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Симуляция</a>
+    </nav>
+  </aside>
+  <main id="main">
+    <header class="topbar"><div class="topbar-location"><span>Почтовая сеть</span><span aria-hidden="true">/</span><a href="/simulation">Симуляция</a><span aria-hidden="true">/</span><strong>Модернизация</strong></div><label class="theme-picker">Тема<select data-theme-picker><option value="system">Системная</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select></label></header>
+    <div class="content">
+      <section class="page-header"><div><h1>Модернизация оборудования</h1><p>Сравнение сохранения и замены оборудования за 2026 год.</p></div><span class="source-pill"><span aria-hidden="true"></span>Синтетические данные</span></section>
+      <nav class="lab-nav" aria-label="Сценарии"><a class="button button-subtle" href="/simulation">Все сценарии</a></nav>
+      <section class="card lab-card" aria-labelledby="input-title">
+        <h2 id="input-title">Замена вентиляции</h2>
+        <p class="lab-details">В условном ОПС DEMO-A работает установка возрастом 8 лет. Новая установка начинает работу с нулевого возраста; параметры надёжности Вейбулла одинаковы для обеих установок. Риск учитывает первый отказ до и после замены, повторные отказы не моделируются.</p>
+        <form class="lab-form" id="modernization-form">
+          <label class="field">Дата замены в 2026 году<input name="date" type="date" min="2026-01-01" max="2026-12-31" value="2026-07-02" required></label>
+          <label class="field">Стоимость замены, ₽<input name="capex" type="number" min="0" max="100000000" step="1" value="500000" required></label>
+          <button class="button button-primary" type="submit">Сравнить</button>
+        </form>
+        <p id="modernization-status" class="import-status lab-status" role="status">Ещё не запускалось</p>
+      </section>
+      <section id="modernization-results" class="card lab-card" aria-labelledby="result-title" hidden>
+        <h2 id="result-title">Результаты сравнения</h2>
+        <p id="modernization-versions" class="lab-details"></p>
+        <div class="table-wrap lab-table" tabindex="0" aria-label="Сравнение модернизации"><table><thead><tr><th scope="col">Показатель</th><th scope="col">Сохранение</th><th scope="col">Замена</th><th scope="col">Изменение</th></tr></thead><tbody id="modernization-metrics"></tbody></table></div>
+        <p class="notice">Энергетический эффект, экономия и окупаемость недоступны: адаптер потребления не подключён. Финансирование не задано; CAPEX показывает полную стоимость замены, а не потребность в финансировании. Это демонстрационная оценка, не инвестиционное заключение.</p>
+        <div class="lab-actions"><button id="modernization-export" class="button button-subtle" type="button">Скачать входы и результаты (JSON)</button></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
