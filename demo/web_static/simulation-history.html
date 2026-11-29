@@ -42,8 +42,13 @@
         <p id="history-meta" class="lab-details"></p>
         <p id="history-versions" class="lab-details"></p>
         <p id="history-origin" class="lab-details"></p>
+        <p id="history-replacement" class="lab-details" hidden></p>
         <div class="table-wrap lab-table" tabindex="0" aria-label="Сравнение результатов">
           <table><thead><tr><th scope="col">Показатель</th><th scope="col">Без замены</th><th scope="col">Вариант</th><th scope="col">Изменение</th></tr></thead><tbody id="history-comparison"></tbody></table>
+        </div>
+        <h3 class="lab-subheading">Оборудование сохранённого снимка</h3>
+        <div class="table-wrap lab-table" tabindex="0" aria-label="Прогноз по оборудованию">
+          <table><thead><tr><th scope="col">Позиция</th><th scope="col">Возраст, лет</th><th scope="col">Риск без замены</th><th scope="col">Риск в сценарии</th></tr></thead><tbody id="history-assets"></tbody></table>
         </div>
         <div class="lab-actions"><button id="history-repeat" class="button button-primary" type="button">Повторить расчёт</button><button id="history-export" class="button button-subtle" type="button">Скачать полный JSON</button></div>
       </section>

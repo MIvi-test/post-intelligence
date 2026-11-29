@@ -18,6 +18,26 @@ FORECAST_DAYS = 365
 DAYS_PER_YEAR = 365.25
 
 
+class ReplayUnavailable(ValueError):
+    """A saved calculation cannot be reproduced by this demo."""
+
+
+def replay_office_run(saved):
+    """Run the materialized snapshot with its original configuration and models."""
+    try:
+        result = run(saved["baseline"]["state"], saved["overrides"], analyze,
+                     expected_versions=saved["versions"], **saved["limits"])
+    except ValueError as error:
+        raise ReplayUnavailable(f"Повтор сохранённого расчёта недоступен: {error}.") from error
+    for key in ("office_id", "asset_catalog", "forecast_only", "assumptions", "limitations"):
+        result[key] = saved[key]
+    original = {key: value for key, value in saved.items() if key != "elapsed_seconds"}
+    replayed = {key: value for key, value in result.items() if key != "elapsed_seconds"}
+    if replayed != original:
+        raise ReplayUnavailable("Сохранённые и повторные результаты различаются. Новый запуск не записан.")
+    return result
+
+
 def _date(value, field):
     if not isinstance(value, str):
         raise ValueError(f"{field}: expected YYYY-MM-DD")

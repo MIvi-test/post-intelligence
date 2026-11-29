@@ -34,6 +34,7 @@ function historyLink(id, label) {
   const link = document.createElement("a");
   link.href = `/simulation/history?id=${encodeURIComponent(id)}`;
   link.textContent = label;
+  link.title = id;
   link.addEventListener("click", (event) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -45,8 +46,9 @@ function historyLink(id, label) {
 function appendHistoryRun(run) {
   const row = document.createElement("tr");
   const first = document.createElement("td");
-  first.append(historyLink(run.id, String(run.id)));
-  if (run.rerun_of != null) first.append(document.createTextNode(` (повтор ${run.rerun_of})`));
+  const link = historyLink(run.id, run.rerun_of === null ? "Открыть" : "Открыть повтор");
+  link.setAttribute("aria-label", `${link.textContent} · ${run.office_id} · ${historyDate(run.created_at)}`);
+  first.append(link);
   row.append(first);
   for (const value of [run.office_id, run.as_of, run.forecast_only ? "Прогноз" : "Замена", historyDate(run.created_at)]) {
     const cell = document.createElement("td");
@@ -60,6 +62,7 @@ async function loadHistory(reset = false) {
   const request = ++historyRequest;
   if (reset) { historyOffset = 0; historyList.replaceChildren(); }
   historyMore.disabled = true;
+  historyMore.textContent = "Показать ещё";
   historyListStatus.textContent = "Загрузка истории…";
   try {
     const payload = await historyFetch(`/api/demo/simulation/history?offset=${encodeURIComponent(historyOffset)}`);
@@ -87,13 +90,19 @@ function renderHistoryRun(payload) {
   const origin = document.querySelector("#history-origin");
   origin.replaceChildren();
   if (run.rerun_of != null) origin.append("Повтор запуска ", historyLink(run.rerun_of, String(run.rerun_of)));
-  const comparison = document.querySelector("#history-comparison");
-  comparison.replaceChildren();
-  for (const [key, label] of [["expected_failures", "Ожидаемые первые отказы"], ["capex", "Капитальные затраты, ₽"]]) {
-    const metric = result.comparison?.[key];
-    if (metric) comparison.append(labRow(label, [labMetric(metric.baseline?.value, metric.unit), labMetric(metric.variant?.value, metric.unit), labMetric(metric.delta, metric.unit, true)]));
-  }
-  if (!comparison.children.length) comparison.append(labRow("Показатели сравнения недоступны", ["н/д", "н/д", "н/д"]));
+  document.querySelector("#history-comparison").replaceChildren(...labComparisonRows([
+    ["expected_failures", "Ожидаемые первые отказы"], ["capex", "Капитальные затраты, ₽"],
+  ], result.comparison));
+  const replacement = result.overrides.data?.replacements[0];
+  const positions = document.querySelector("#history-replacement");
+  positions.hidden = !replacement;
+  if (replacement) positions.textContent = `Замена ${replacement.id} с ${replacement.date}.`;
+  const before = new Map(result.baseline.analytical.risks.map((risk) => [risk.id, risk.probability]));
+  const after = new Map(result.variant.analytical.risks.map((risk) => [risk.id, risk.probability]));
+  document.querySelector("#history-assets").replaceChildren(...result.asset_catalog.map((asset) => labRow(asset.id, [
+    labMetric(asset.age_years), labMetric(before.get(asset.id), "probability"),
+    run.forecast_only ? "—" : labMetric(after.get(asset.id), "probability"),
+  ])));
   historyDetail.hidden = false;
 }
 
@@ -114,7 +123,7 @@ async function openHistoryRun(id, updateUrl = false) {
   }
 }
 
-historyMore.addEventListener("click", () => { historyMore.textContent = "Показать ещё"; loadHistory(); });
+historyMore.addEventListener("click", () => loadHistory());
 historyRepeat.addEventListener("click", async () => {
   if (!selectedRun || historyRepeat.disabled) return;
   const id = selectedRun.run.id;

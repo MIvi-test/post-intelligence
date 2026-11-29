@@ -6,11 +6,15 @@ it does not provide the production run lifecycle or a shared database schema.
 """
 
 import json
+import re
 import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
+
+
+RUN_ID = re.compile(r"[a-f0-9]{32}")
 
 
 class SimulationHistory:
@@ -69,7 +73,7 @@ class SimulationHistory:
                     (rerun_of, self.dataset_id, owner, office_id),
                 ).fetchone()
                 if parent is None:
-                    raise LookupError("run not found")
+                    raise LookupError("Запуск не найден.")
             self._db.execute("""INSERT INTO simulation_history
                 (id, dataset_id, owner, office_id, as_of, created_at, rerun_of, forecast_only, result_json)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -86,16 +90,19 @@ class SimulationHistory:
         marks = ",".join("?" for _ in ids)
         with self._lock:
             rows = self._db.execute(
-                f"SELECT * FROM simulation_history WHERE dataset_id = ? AND owner = ? AND office_id IN ({marks}) "
+                "SELECT id, office_id, as_of, created_at, rerun_of, forecast_only FROM simulation_history "
+                f"WHERE dataset_id = ? AND owner = ? AND office_id IN ({marks}) "
                 "ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
                 (self.dataset_id, owner, *ids, limit, offset),
             ).fetchall()
         return [self._summary(row) for row in rows]
 
     def get(self, run_id, *, owner, office_ids):
+        if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
+            raise LookupError("Запуск не найден.")
         ids = self._scope(office_ids)
         if not ids:
-            raise LookupError("run not found")
+            raise LookupError("Запуск не найден.")
         marks = ",".join("?" for _ in ids)
         with self._lock:
             row = self._db.execute(
@@ -103,5 +110,5 @@ class SimulationHistory:
                 (run_id, self.dataset_id, owner, *ids),
             ).fetchone()
         if row is None:
-            raise LookupError("run not found")
+            raise LookupError("Запуск не найден.")
         return {"run": self._summary(row), "result": json.loads(row["result_json"])}

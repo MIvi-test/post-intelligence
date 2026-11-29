@@ -113,6 +113,9 @@ async function loadOfficeOptions() {
 }
 
 function renderOffice(result) {
+  const savedRun = document.querySelector("#office-saved-run");
+  savedRun.hidden = !result.history_run;
+  if (result.history_run) savedRun.href = `/simulation/history?id=${encodeURIComponent(result.history_run.id)}`;
   const before = new Map(result.baseline.analytical.risks.map((risk) => [risk.id, risk.probability]));
   const after = new Map(result.variant.analytical.risks.map((risk) => [risk.id, risk.probability]));
   const replacement = result.overrides.data?.replacements[0];
@@ -141,6 +144,7 @@ bindLabScenario({
   endpoint: "/api/demo/simulation/office",
   read: (form) => {
     const input = { office_id: form.elements.office_id.value, as_of: form.elements.as_of.value };
+    if (form.elements.save.checked) input.save = true;
     if (form.elements.asset_id.value) {
       input.asset_id = form.elements.asset_id.value;
       input.replacement_date = form.elements.replacement_date.value;
