@@ -7,6 +7,16 @@ const assetSelect = officeForm.elements.asset_id;
 const replacementDate = officeForm.elements.replacement_date;
 const catalogStatus = document.querySelector("#office-catalog-status");
 const officeSubmit = officeForm.querySelector("button[type=submit]");
+const officeResults = document.querySelector("#office-results");
+const officeStatus = document.querySelector("#office-status");
+const ageFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
+const assetTypes = {
+  lighting: "Освещение", pc: "Компьютер", pos: "Касса", scanner: "Сканер",
+  convector: "Конвектор", hvac: "Кондиционер", printer: "Принтер", scales: "Весы",
+  network: "Сетевое оборудование", ups: "ИБП", security: "Охранное оборудование",
+  kettle: "Чайник", gas_boiler: "Газовый котёл", heat_exchanger: "Теплообменник",
+  fan: "Вентилятор", water_heater: "Водонагреватель", pump: "Насос",
+};
 let catalogSequence = 0;
 
 function officeOption(value, label) {
@@ -26,13 +36,23 @@ function updateReplacementDate() {
   if (!selected) replacementDate.value = "";
 }
 
+function clearOfficeResult() {
+  if (officeResults.hidden) return;
+  officeResults.hidden = true;
+  officeStatus.textContent = "Параметры изменились. Запустите новый расчёт.";
+}
+
 async function loadOfficeAssets() {
   const sequence = ++catalogSequence;
+  clearOfficeResult();
   assetSelect.replaceChildren(officeOption("", "Без замены — только прогноз"));
   assetSelect.disabled = true;
   officeSubmit.disabled = true;
   updateReplacementDate();
-  if (!officeSelect.value || !officeDate.value || !officeDate.validity.valid) return;
+  if (!officeDate.value || !officeDate.validity.valid) {
+    catalogStatus.textContent = "Выберите дату среза в пределах архива.";
+    return;
+  }
   catalogStatus.textContent = "Загрузка активов…";
   try {
     const params = new URLSearchParams({ office_id: officeSelect.value, as_of: officeDate.value });
@@ -41,15 +61,18 @@ async function loadOfficeAssets() {
     if (sequence !== catalogSequence) return;
     if (!response.ok) throw new Error(data.error || "Не удалось загрузить активы.");
     for (const asset of data.assets) {
-      assetSelect.append(officeOption(asset.id, `${asset.type} · ${asset.id} · ${asset.quantity} шт.`));
+      assetSelect.append(officeOption(asset.id, `${assetTypes[asset.type] ?? asset.type} · ${asset.id}`));
     }
     const lastDay = new Date(`${data.end_exclusive}T00:00:00Z`);
     lastDay.setUTCDate(lastDay.getUTCDate() - 1);
     replacementDate.min = data.as_of;
     replacementDate.max = lastDay.toISOString().slice(0, 10);
-    assetSelect.disabled = data.assets.length === 0;
-    officeSubmit.disabled = false;
-    catalogStatus.textContent = data.assets.length ? `Активных позиций: ${data.assets.length}. Дата замены — до ${replacementDate.max} включительно.` : "На дату среза активных позиций нет; доступен прогноз без замены.";
+    const hasAssets = data.assets.length > 0;
+    assetSelect.disabled = !hasAssets;
+    officeSubmit.disabled = !hasAssets;
+    catalogStatus.textContent = hasAssets
+      ? `Активных позиций: ${data.assets.length}. Дата замены — до ${replacementDate.max} включительно.`
+      : "На дату среза в архиве нет активных позиций для этого ОПС.";
   } catch (error) {
     if (sequence !== catalogSequence) return;
     catalogStatus.textContent = error.message || "Не удалось загрузить активы.";
@@ -58,7 +81,11 @@ async function loadOfficeAssets() {
 
 officeSelect.addEventListener("change", loadOfficeAssets);
 officeDate.addEventListener("change", loadOfficeAssets);
-assetSelect.addEventListener("change", updateReplacementDate);
+assetSelect.addEventListener("change", () => {
+  clearOfficeResult();
+  updateReplacementDate();
+});
+replacementDate.addEventListener("change", clearOfficeResult);
 
 async function loadOfficeOptions() {
   try {
@@ -88,16 +115,20 @@ async function loadOfficeOptions() {
 function renderOffice(result) {
   const before = new Map(result.baseline.analytical.risks.map((risk) => [risk.id, risk.probability]));
   const after = new Map(result.variant.analytical.risks.map((risk) => [risk.id, risk.probability]));
-  const rows = result.asset_catalog.map((asset) => labRow(`${asset.type} · ${asset.id}`, [
-    labMetric(asset.quantity, "failures"), labMetric(asset.age_years, "failures"),
-    labMetric(before.get(asset.id), "probability"),
-    result.forecast_only ? "—" : labMetric(after.get(asset.id), "probability"),
-  ]));
+  const replacement = result.overrides.data?.replacements[0];
+  const rows = result.asset_catalog.map((asset) => {
+    const type = assetTypes[asset.type] ?? asset.type;
+    const values = [asset.quantity, ageFormat.format(asset.age_years), labMetric(before.get(asset.id), "probability")];
+    if (!result.forecast_only) values.push(labMetric(after.get(asset.id), "probability"));
+    return labRow(`${type} · ${asset.id}`, values);
+  });
+  document.querySelector("#office-variant-heading").hidden = result.forecast_only;
   document.querySelector("#office-assets").replaceChildren(...rows);
   const total = result.baseline.analytical.expected_failures;
   document.querySelector("#office-summary").textContent = `Позиций в прогнозе: ${result.asset_catalog.length}. Ожидаемые первые отказы без замены: ${labMetric(total, "failures")}.`;
   document.querySelector("#office-comparison-wrap").hidden = result.forecast_only;
   if (!result.forecast_only) {
+    document.querySelector("#office-replacement-summary").textContent = `Замена ${replacement.id} с ${replacement.date}.`;
     document.querySelector("#office-comparison").replaceChildren(...labComparisonRows([
       ["expected_failures", "Ожидаемые первые отказы"],
       ["capex", "Стоимость замены по архиву, ₽"],
@@ -117,6 +148,8 @@ bindLabScenario({
     return input;
   },
   render: renderOffice,
+  describe: (result) => `${result.office_id} · Срез ${result.period.start} · Прогноз на 365 дней · Модели ${Object.values(result.versions).join(", ")}`,
+  freezeForm: true,
 });
 
 loadOfficeOptions();

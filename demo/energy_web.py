@@ -38,6 +38,7 @@ from demo.simulation_crisis import compare_crisis
 from demo.simulation_lab import compare_aging, compare_crews
 from demo.simulation_modernization import compare_modernization
 from demo.simulation_monte_carlo import compare_recovery
+from demo.simulation_office import OfficeSimulation
 from demo.workflow_bridge import archive_rows
 from demo.workflow_hourly import prepare_hourly, report_hourly, run_hourly
 from demo.workflow_monthly import prepare_monthly, report_monthly, run_monthly
@@ -62,11 +63,13 @@ STATIC_FILES = {
     "/simulation/crisis": ("simulation-crisis.html", "text/html; charset=utf-8"),
     "/simulation/modernization": ("simulation-modernization.html", "text/html; charset=utf-8"),
     "/simulation/monte-carlo": ("simulation-monte-carlo.html", "text/html; charset=utf-8"),
+    "/simulation/office": ("simulation-office.html", "text/html; charset=utf-8"),
     "/simulation.js": ("simulation.js", "text/javascript; charset=utf-8"),
     "/simulation-closure.js": ("simulation-closure.js", "text/javascript; charset=utf-8"),
     "/simulation-crisis.js": ("simulation-crisis.js", "text/javascript; charset=utf-8"),
     "/simulation-modernization.js": ("simulation-modernization.js", "text/javascript; charset=utf-8"),
     "/simulation-monte-carlo.js": ("simulation-monte-carlo.js", "text/javascript; charset=utf-8"),
+    "/simulation-office.js": ("simulation-office.js", "text/javascript; charset=utf-8"),
     "/scenario-form.js": ("scenario-form.js", "text/javascript; charset=utf-8"),
     "/login": ("login.html", "text/html; charset=utf-8"),
     "/login.js": ("login.js", "text/javascript; charset=utf-8"),
@@ -183,6 +186,7 @@ def _registry_payload(payload):
 class WebDemo:
     def __init__(self, archive, data_dir=None, *, demo_users=False):
         self.archive = archive
+        self.office_simulation = OfficeSimulation(archive)
         self.previews = OrderedDict()
         dataset_id = archive.manifest["dataset_id"]
         root = None
@@ -265,6 +269,27 @@ class WebDemo:
         return [{"id": row["id"], "name": row["name"], "region_id": self.archive.offices[row["id"]].region_id,
                  "timezone": self.archive.offices[row["id"]].timezone}
                 for row in rows if row["id"] in self.archive.offices]
+
+    def simulation_office_options(self):
+        return {"offices": self.offices, "date_min": self.office_simulation.date_min,
+                "date_max": self.office_simulation.date_max}
+
+    def _require_simulation_office(self, office_id):
+        if not isinstance(office_id, str) or office_id not in self.archive.offices:
+            raise ValueError("Выберите отделение из списка.")
+        office = self.registry.get(office_id)
+        self._require("energy.read", office)
+        if office["status"] == "archived":
+            raise ValueError("Выберите отделение из списка.")
+
+    def simulation_office_assets(self, query):
+        office_id = query.get("office_id", [""])[0]
+        self._require_simulation_office(office_id)
+        return self.office_simulation.catalog(office_id, query.get("as_of", [""])[0])
+
+    def simulate_office(self, payload):
+        self._require_simulation_office(payload.get("office_id"))
+        return self.office_simulation.compare(payload)
 
     def registry_list(self, query):
         def first(field, default=""):
@@ -687,6 +712,10 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/offices":
                 self._json(HTTPStatus.OK, {"dataset_id": self.server.app.archive.manifest["dataset_id"],
                                            "offices": self.server.app.offices})
+            elif path == "/api/demo/simulation/office/options":
+                self._json(HTTPStatus.OK, self.server.app.simulation_office_options())
+            elif path == "/api/demo/simulation/office/assets":
+                self._json(HTTPStatus.OK, self.server.app.simulation_office_assets(query))
             elif path == "/api/operations/offices":
                 self._json(HTTPStatus.OK, self.server.app.operations_offices())
             elif path == "/api/operations":
@@ -758,7 +787,8 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/demo/simulation/closure": compare_closure,
                     "/api/demo/simulation/crisis": compare_crisis,
                     "/api/demo/simulation/modernization": compare_modernization,
-                    "/api/demo/simulation/monte-carlo": compare_recovery}
+                    "/api/demo/simulation/monte-carlo": compare_recovery,
+                    "/api/demo/simulation/office": app.simulate_office}
         auth_paths = {"/api/auth/login", "/api/auth/logout"} if app.auth is not None else set()
         if path not in commands.keys() | auth_paths:
             self._json(HTTPStatus.NOT_FOUND, {"error": "Команда не найдена."})

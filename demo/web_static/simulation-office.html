@@ -23,17 +23,34 @@
     </nav>
   </aside>
   <main id="main">
-    <header class="topbar"><div class="topbar-location"><a href="/simulation">Симуляция</a><span aria-hidden="true">/</span><strong>Сценарий ОПС</strong></div><label class="theme-picker">Тема<select data-theme-picker><option value="system">Системная</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select></label></header>
+    <header class="topbar">
+      <div class="topbar-location"><a href="/simulation">Симуляция</a><span aria-hidden="true">/</span><strong>Сценарий ОПС</strong></div>
+      <label class="theme-picker">Тема
+        <select data-theme-picker>
+          <option value="system">Системная</option>
+          <option value="light">Светлая</option>
+          <option value="dark">Тёмная</option>
+        </select>
+      </label>
+    </header>
     <div class="content">
       <section class="page-header"><div><h1>Сценарии на данных ОПС</h1><p>Прогноз первых отказов на 365 календарных дней и сравнение с заменой одной позиции.</p></div><span class="source-pill"><span aria-hidden="true"></span>Демонстрационные данные</span></section>
       <section class="card lab-card" aria-labelledby="office-input-title">
         <h2 id="office-input-title">Параметры прогноза</h2>
-        <p class="lab-details">Данные активов берутся из архива на дату среза. Для модели Вейбулла приняты синтетические параметры: β = 2, η равна нормативному сроку службы. Каждый идентификатор — одна логическая позиция; у групп освещения количество указано справочно. Повторные отказы не моделируются.</p>
+        <p class="lab-details">В прогноз входят позиции, которые числились действующими на дату среза. В модели Вейбулла β равна 2, а η равна расчётному сроку службы из архива. Каждый идентификатор считается одной позицией, даже если обозначает группу светильников. Модель оценивает первый отказ каждой позиции.</p>
         <form class="lab-form" id="office-form">
-          <label class="field">Отделение<select name="office_id" required disabled><option value="">Загрузка отделений…</option></select></label>
-          <label class="field">Дата среза<input name="as_of" type="date" required disabled></label>
-          <label class="field">Замена позиции<select name="asset_id" disabled><option value="">Без замены — только прогноз</option></select></label>
-          <label class="field">Дата замены<input name="replacement_date" type="date" disabled></label>
+          <label class="field">Отделение
+            <select name="office_id" required disabled><option value="">Загрузка отделений…</option></select>
+          </label>
+          <label class="field">Дата среза
+            <input name="as_of" type="date" required disabled>
+          </label>
+          <label class="field">Замена позиции
+            <select name="asset_id" disabled><option value="">Без замены — только прогноз</option></select>
+          </label>
+          <label class="field">Дата замены
+            <input name="replacement_date" type="date" disabled>
+          </label>
           <button class="button button-primary" type="submit" disabled>Рассчитать</button>
         </form>
         <p id="office-catalog-status" class="lab-details" role="status">Загрузка отделений…</p>
@@ -43,9 +60,23 @@
         <h2 id="office-result-title">Прогноз</h2>
         <p id="office-versions" class="lab-details"></p>
         <p id="office-summary" class="lab-details"></p>
-        <div class="table-wrap lab-table" tabindex="0" aria-label="Прогноз по позициям"><table><thead><tr><th scope="col">Позиция</th><th scope="col">Количество</th><th scope="col">Возраст на дату среза, лет</th><th scope="col">Риск первого отказа</th><th scope="col">Риск при замене</th></tr></thead><tbody id="office-assets"></tbody></table></div>
-        <div id="office-comparison-wrap" hidden><h3>Сравнение вариантов</h3><div class="table-wrap lab-table" tabindex="0" aria-label="Сравнение сценариев"><table><thead><tr><th scope="col">Показатель</th><th scope="col">Без замены</th><th scope="col">С заменой</th><th scope="col">Изменение</th></tr></thead><tbody id="office-comparison"></tbody></table></div></div>
-        <p class="lab-details">Оценка относится к первым отказам логических позиций. Экономия энергии и окупаемость здесь не рассчитываются.</p>
+        <div class="table-wrap lab-table" tabindex="0" aria-label="Прогноз по позициям">
+          <table>
+            <thead><tr><th scope="col">Позиция</th><th scope="col">Количество</th><th scope="col">Возраст на дату среза, лет</th><th scope="col">Риск без замены</th><th scope="col" id="office-variant-heading">Риск в сценарии</th></tr></thead>
+            <tbody id="office-assets"></tbody>
+          </table>
+        </div>
+        <div id="office-comparison-wrap" hidden>
+          <h3 class="lab-subheading">Сравнение вариантов</h3>
+          <p id="office-replacement-summary" class="lab-details"></p>
+          <div class="table-wrap lab-table" tabindex="0" aria-label="Сравнение сценариев">
+            <table>
+              <thead><tr><th scope="col">Показатель</th><th scope="col">Без замены</th><th scope="col">С заменой</th><th scope="col">Изменение</th></tr></thead>
+              <tbody id="office-comparison"></tbody>
+            </table>
+          </div>
+          <p class="lab-details">Стоимость замены берётся из архива. Оценка окупаемости требует модели энергопотребления.</p>
+        </div>
         <div class="lab-actions"><button id="office-export" class="button button-subtle" type="button">Скачать входы и результаты (JSON)</button></div>
       </section>
     </div>
