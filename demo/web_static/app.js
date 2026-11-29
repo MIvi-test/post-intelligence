@@ -175,7 +175,7 @@ function recommendation(card, tariffRows) {
   for (const item of card.action.checks || []) checks.append(node("li", "", item));
   details.append(checks);
   container.append(details);
-  if (potential) {
+  if (potential && window.peiCan("operations.create")) {
     const link = node("a", "button button-subtle recommendation-work", "Создать работу");
     link.href = "/operations?" + new URLSearchParams({ office_id: card.office_id, recommendation: card.id });
     container.append(link);
@@ -253,8 +253,9 @@ function resetImport() {
   show("import-details", false);
   byId("partial").checked = false;
   byId("confirm").disabled = true;
-  byId("preview-sample").disabled = false;
-  byId("upload").disabled = false;
+  const canImport = window.peiCan("energy.import");
+  byId("preview-sample").disabled = !canImport;
+  byId("upload").disabled = !canImport;
   text("meter-identifiers", "");
   importStatus();
 }
@@ -264,7 +265,7 @@ function errorsPresent(preview) {
 }
 
 function updateConfirm() {
-  byId("confirm").disabled = !currentPreview?.candidates ||
+  byId("confirm").disabled = !window.peiCan("energy.approve") || !currentPreview?.candidates ||
     (errorsPresent(currentPreview) && !byId("partial").checked);
 }
 
@@ -334,7 +335,9 @@ async function previewImport(file) {
     const result = await request("/api/preview", payload);
     if (stamp !== importRequest) return;
     renderPreview(result);
-    importStatus(result.candidates ? "Проверьте строки перед подтверждением." : "Строк для подтверждения нет.");
+    importStatus(!result.candidates ? "Строк для подтверждения нет."
+      : window.peiCan("energy.approve") ? "Проверьте строки перед подтверждением."
+      : "Подтверждение доступно руководителю отделения.");
   } catch (error) {
     if (stamp === importRequest) importStatus(error.message, "error");
   } finally {
@@ -511,4 +514,4 @@ async function initialize() {
     notice(error.message);
   }
 }
-initialize();
+window.peiSession.then(initialize);

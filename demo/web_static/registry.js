@@ -170,7 +170,7 @@ function renderDetail(focus = false) {
   editing = undefined;
   display("office-form", false);
   display("card-detail", Boolean(office));
-  display("edit-office", Boolean(office));
+  display("edit-office", Boolean(office) && window.peiCan("registry.update"));
   display("card-placeholder", !office);
   if (!office) {
     text("card-title", "Карточка отделения");
@@ -308,5 +308,8 @@ for (const [id, label] of Object.entries(heating)) {
 for (const zone of ["Europe/Moscow", "Europe/Samara", "Asia/Yekaterinburg", "Asia/Novosibirsk"]) {
   el("known-timezones").append(Object.assign(item("option"), { value: zone }));
 }
-loadList();
-if (initial) openOffice(initial, true);
+window.peiSession.then(() => {
+  display("new-office", window.peiCan("registry.create"));
+  loadList();
+  if (initial) openOffice(initial, true);
+});

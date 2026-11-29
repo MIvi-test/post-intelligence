@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Вход · Энергообзор</title>
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/login.js"></script>
+</head>
+<body class="login-page">
+  <main class="login-layout">
+    <section class="card login-card">
+      <div class="identity login-brand">
+        <div class="identity-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+        <div><strong>Энергообзор</strong><span>Почтовая сеть</span></div>
+      </div>
+      <h1>Вход</h1>
+      <p>Выберите демонстрационную учётную запись для своей роли.</p>
+      <form id="login-form">
+        <label class="field">Учётная запись
+          <input name="username" autocomplete="username" required list="demo-accounts">
+        </label>
+        <datalist id="demo-accounts">
+          <option value="employee">Сотрудник отделения</option>
+          <option value="office_manager">Руководитель отделения</option>
+          <option value="operations">Служба эксплуатации</option>
+          <option value="regional_manager">Региональный менеджер</option>
+          <option value="admin">Администратор</option>
+        </datalist>
+        <label class="field">Пароль
+          <input name="password" type="password" autocomplete="current-password" required>
+        </label>
+        <p id="login-error" class="login-error" role="alert" hidden></p>
+        <button class="button button-primary" type="submit">Войти</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

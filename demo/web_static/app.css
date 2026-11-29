@@ -282,3 +282,16 @@ td { font-variant-numeric: tabular-nums; }
 .history-item p { font-size: .875rem; color: var(--muted); }
 
 .recommendation-work { margin-top: .65rem; }
+
+.session-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; color: var(--muted); font-size: .825rem; }
+.session-controls .button { min-height: 2rem; padding: .25rem .55rem; }
+.login-layout { min-height: 100vh; display: grid; place-items: center; margin: 0; padding: 1rem; }
+.login-card { width: min(100%, 28rem); padding: 1.5rem; }
+.login-brand { color: var(--ink); margin-bottom: 1rem; }
+.login-brand span { color: var(--muted); }
+.login-card > p { margin-top: .4rem; color: var(--muted); }
+.login-card form { display: grid; gap: .9rem; margin-top: 1.2rem; }
+.login-error { color: var(--error); }
+@media (max-width: 33rem) {
+  .topbar:has(.session-controls) { flex-wrap: wrap; padding-top: .4rem; padding-bottom: .4rem; }
+}

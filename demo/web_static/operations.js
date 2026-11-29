@@ -254,7 +254,7 @@ function renderList(works, status) {
 function renderTemplates(templates) {
   $("templates-empty").textContent = "Нет шаблонов для этого отделения.";
   $("templates-empty").hidden = templates.length > 0;
-  $("generate-works").disabled = !templates.some((template) => template.active !== false);
+  $("generate-works").disabled = !window.peiCan("operations.template") || !templates.some((template) => template.active !== false);
   $("templates-list").replaceChildren(...templates.map((template) => {
     const entry = element("li");
     entry.append(element("strong", "", template.title));
@@ -406,15 +406,16 @@ async function initialize() {
   if (offices.some((office) => office.id === selectedId)) officeSelect.value = selectedId;
   else if (offices.some((office) => office.id === "DEMO-OPS-0012")) officeSelect.value = "DEMO-OPS-0012";
   officeSelect.disabled = false;
-  $("new-work").disabled = false;
+  $("new-work").disabled = !window.peiCan("operations.create");
+  templateForm.closest("details").hidden = !window.peiCan("operations.template");
   periods("7");
   templateForm.elements.starts_on.value = $("operations-start").value;
   await refresh();
   const recommendation = requested.get("recommendation");
-  if (selectedId === officeSelect.value && recommendation) openEditor(recommendation.slice(0, 350));
+  if (selectedId === officeSelect.value && recommendation && window.peiCan("operations.create")) openEditor(recommendation.slice(0, 350));
 }
 
-initialize().catch((error) => {
+window.peiSession.then(initialize).catch((error) => {
   $("work-empty").textContent = "Не удалось загрузить календарь.";
   $("templates-empty").textContent = "Шаблоны недоступны.";
   report(error.message, true);
