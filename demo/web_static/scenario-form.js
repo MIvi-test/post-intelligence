@@ -50,7 +50,7 @@ function describeLabSnapshot(result) {
   return `Снимок ${result.snapshot_id}/${result.snapshot_version} · ${result.horizon.working_days} рабочих дней · Модели ${models}`;
 }
 
-function bindLabScenario({ name, endpoint, read, render, describe = describeLabSnapshot }) {
+function bindLabScenario({ name, endpoint, read, render, describe = describeLabSnapshot, freezeForm = false }) {
   const form = document.querySelector(`#${name}-form`);
   const status = document.querySelector(`#${name}-status`);
   const results = document.querySelector(`#${name}-results`);
@@ -62,6 +62,7 @@ function bindLabScenario({ name, endpoint, read, render, describe = describeLabS
     event.preventDefault();
     if (button.disabled) return;
     button.disabled = true;
+    if (freezeForm) form.inert = true;
     results.hidden = true;
     lastRun = null;
     status.dataset.tone = "";
@@ -87,6 +88,7 @@ function bindLabScenario({ name, endpoint, read, render, describe = describeLabS
       status.dataset.tone = "error";
       status.textContent = "Не удалось получить результат. Повторите расчёт.";
     } finally {
+      if (freezeForm) form.inert = false;
       button.disabled = false;
     }
   });
