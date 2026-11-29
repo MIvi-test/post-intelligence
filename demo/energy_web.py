@@ -34,8 +34,10 @@ from demo.import_history import ImportHistory
 from demo.office_registry import OfficeConflict, OfficeRegistry
 from demo.operations import TRANSITIONS, OperationsStore, WorkConflict
 from demo.simulation_closure import compare_closure
+from demo.simulation_crisis import compare_crisis
 from demo.simulation_lab import compare_aging, compare_crews
 from demo.simulation_modernization import compare_modernization
+from demo.simulation_monte_carlo import compare_recovery
 from demo.workflow_bridge import archive_rows
 from demo.workflow_hourly import prepare_hourly, report_hourly, run_hourly
 from demo.workflow_monthly import prepare_monthly, report_monthly, run_monthly
@@ -57,10 +59,14 @@ STATIC_FILES = {
     "/operations.js": ("operations.js", "text/javascript; charset=utf-8"),
     "/simulation": ("simulation.html", "text/html; charset=utf-8"),
     "/simulation/closure": ("simulation-closure.html", "text/html; charset=utf-8"),
+    "/simulation/crisis": ("simulation-crisis.html", "text/html; charset=utf-8"),
     "/simulation/modernization": ("simulation-modernization.html", "text/html; charset=utf-8"),
+    "/simulation/monte-carlo": ("simulation-monte-carlo.html", "text/html; charset=utf-8"),
     "/simulation.js": ("simulation.js", "text/javascript; charset=utf-8"),
     "/simulation-closure.js": ("simulation-closure.js", "text/javascript; charset=utf-8"),
+    "/simulation-crisis.js": ("simulation-crisis.js", "text/javascript; charset=utf-8"),
     "/simulation-modernization.js": ("simulation-modernization.js", "text/javascript; charset=utf-8"),
+    "/simulation-monte-carlo.js": ("simulation-monte-carlo.js", "text/javascript; charset=utf-8"),
     "/scenario-form.js": ("scenario-form.js", "text/javascript; charset=utf-8"),
     "/login": ("login.html", "text/html; charset=utf-8"),
     "/login.js": ("login.js", "text/javascript; charset=utf-8"),
@@ -750,7 +756,9 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/operations/generate": app.generate_work, "/api/access/users": app.create_user,
                     "/api/demo/simulation": compare_crews, "/api/demo/simulation/aging": compare_aging,
                     "/api/demo/simulation/closure": compare_closure,
-                    "/api/demo/simulation/modernization": compare_modernization}
+                    "/api/demo/simulation/crisis": compare_crisis,
+                    "/api/demo/simulation/modernization": compare_modernization,
+                    "/api/demo/simulation/monte-carlo": compare_recovery}
         auth_paths = {"/api/auth/login", "/api/auth/logout"} if app.auth is not None else set()
         if path not in commands.keys() | auth_paths:
             self._json(HTTPStatus.NOT_FOUND, {"error": "Команда не найдена."})

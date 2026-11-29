@@ -1,7 +1,5 @@
 """Bounded synthetic paired recovery comparison for the browser lab."""
 
-import math
-
 from backend.simulation import monte_carlo
 
 
@@ -19,7 +17,7 @@ def compare_recovery(payload):
                          ("delay", 168), ("sla", 336), ("loss_rate", 1000000),
                          ("budget", 336000000)):
         value = payload.get(key)
-        if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= maximum:
+        if type(value) not in (int, float) or not 0 <= value <= maximum:
             raise ValueError(f"Параметр {key} должен быть конечным числом от 0 до {maximum}.")
         values[key] = value
     if values["repair_low"] > values["repair_high"]:
@@ -40,10 +38,9 @@ def compare_recovery(payload):
                  "loss": {"unit": "RUB", "threshold": values["budget"]}},
         seed=seed, n=n, evaluation_version="synthetic-recovery/1", max_runs=1000,
     )
-    # Runtime is intentionally omitted so identical inputs produce identical exports.
-    result.pop("elapsed_seconds")
     result.update({
         "snapshot_id": "demo-monte-carlo", "snapshot_version": "1",
+        "sources": [{"id": "synthetic-recovery/1", "origin": "synthetic"}],
         "versions": {"monte_carlo": result["model_version"],
                      "evaluation": result["evaluation_version"]},
         "assumptions": [

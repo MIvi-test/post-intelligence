@@ -5,7 +5,6 @@ same backlog, fixed travel times, shifts, stock and loss rates. Only the time
 of the spare-parts delivery changes. No live operational data is modified.
 """
 
-import math
 from copy import deepcopy
 
 from backend.simulation.analytical import analyze
@@ -16,8 +15,7 @@ from demo.simulation_lab import _snapshot
 def compare_crisis(payload):
     """Compare delivery at hour 24 with a user-selected hour from 0 to 48."""
     delivery = payload.get("delivery_hour", 4)
-    if (type(delivery) not in (int, float) or not math.isfinite(delivery)
-            or not 0 <= delivery <= 48):
+    if type(delivery) not in (int, float) or not 0 <= delivery <= 48:
         raise ValueError("Укажите время поставки от 0 до 48 часов.")
     events = {
         "mode": "crisis", "horizon_hours": 48, "sla_hours": 24,

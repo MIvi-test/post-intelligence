@@ -45,7 +45,12 @@ function labComparisonRows(labels, comparison) {
   });
 }
 
-function bindLabScenario({ name, endpoint, read, render }) {
+function describeLabSnapshot(result) {
+  const models = Object.values(result.versions).join(", ");
+  return `Снимок ${result.snapshot_id}/${result.snapshot_version} · ${result.horizon.working_days} рабочих дней · Модели ${models}`;
+}
+
+function bindLabScenario({ name, endpoint, read, render, describe = describeLabSnapshot }) {
   const form = document.querySelector(`#${name}-form`);
   const status = document.querySelector(`#${name}-status`);
   const results = document.querySelector(`#${name}-results`);
@@ -74,8 +79,7 @@ function bindLabScenario({ name, endpoint, read, render }) {
         return;
       }
       render(result);
-      const models = Object.values(result.versions).join(", ");
-      versions.textContent = `Снимок ${result.snapshot_id}/${result.snapshot_version} · ${result.horizon.working_days} рабочих дней · Модели ${models}`;
+      versions.textContent = describe(result);
       lastRun = result;
       results.hidden = false;
       status.textContent = "Расчёт завершён.";
