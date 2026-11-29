@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#241a3b"><title>Монте-Карло · Лаборатория сценариев</title>
+  <script src="/theme.js"></script><link rel="stylesheet" href="/app.css">
+  <script defer src="/session.js"></script><script defer src="/scenario-form.js"></script><script defer src="/simulation-monte-carlo.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">К основному содержанию</a>
+  <aside class="rail"><div class="identity"><div class="identity-mark" aria-hidden="true"><span></span><span></span><span></span></div><div><strong>Энергообзор</strong><span>Почтовая сеть</span></div></div>
+    <nav class="rail-nav" aria-label="Разделы"><a href="/"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Обзор</a><a href="/registry"><i class="nav-symbol nav-registry" aria-hidden="true"></i> Реестр ОПС</a><a href="/operations"><i class="nav-symbol nav-calendar" aria-hidden="true"></i> Календарь работ</a><a href="/simulation" class="rail-current"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Симуляция</a></nav>
+  </aside>
+  <main id="main"><header class="topbar"><div class="topbar-location"><a href="/simulation">Симуляция</a><span aria-hidden="true">/</span><strong>Монте-Карло</strong></div><label class="theme-picker">Тема<select data-theme-picker><option value="system">Системная</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select></label></header>
+    <div class="content"><section class="page-header"><div><h1>Монте-Карло: восстановление</h1><p>Парное сравнение времени восстановления и потерь.</p></div><span class="source-pill"><span aria-hidden="true"></span>Синтетические данные</span></section>
+      <section class="card lab-card"><h2>Параметры сценария</h2><p class="lab-details">Одна синтетическая заявка: время ремонта равномерно распределено между границами. Каждая пара использует одинаковое случайное время; вариант добавляет фиксированную задержку. Потери равны полному времени восстановления, умноженному на ставку. Очередь и поездка отдельно не моделируются.</p>
+        <form id="monte-carlo-form" class="lab-form">
+          <label class="field">Seed<input name="seed" type="number" min="0" max="2147483647" step="1" value="183" required></label>
+          <label class="field">Число пар N<input name="n" type="number" min="1" max="1000" step="1" value="1000" required></label>
+          <label class="field">Ремонт от, ч<input name="repair_low" type="number" min="0" max="168" step="any" value="1" required></label>
+          <label class="field">Ремонт до, ч<input name="repair_high" type="number" min="0" max="168" step="any" value="2" required></label>
+          <label class="field">Задержка варианта, ч<input name="delay" type="number" min="0" max="168" step="any" value="1" required></label>
+          <label class="field">SLA восстановления, ч<input name="sla" type="number" min="0" max="336" step="any" value="2" required></label>
+          <label class="field">Потери, ₽/ч<input name="loss_rate" type="number" min="0" max="1000000" step="any" value="100" required></label>
+          <label class="field">Бюджет потерь, ₽<input name="budget" type="number" min="0" max="336000000" step="any" value="250" required></label>
+          <button class="button button-primary" type="submit">Сравнить</button>
+        </form><p id="monte-carlo-status" class="import-status lab-status" role="status">Ещё не запускалось</p></section>
+      <section id="monte-carlo-results" class="card lab-card" hidden><h2>Результаты</h2><p id="monte-carlo-versions" class="lab-details"></p><p id="monte-carlo-summary"></p><p class="lab-details">Частота превышения относится к синтетической модели, а не к измеренной вероятности. Превышение строго больше порога. При N=1000 p99 зависит примерно от 10 крайних наблюдений; при меньшем N хвост ещё менее устойчив. Дельта рассчитана по парам: вариант минус база.</p>
+        <div class="table-wrap lab-table" tabindex="0"><table><thead><tr><th scope="col">Показатель</th><th scope="col">Число</th><th scope="col">Среднее</th><th scope="col">p50</th><th scope="col">p95</th><th scope="col">p99</th><th scope="col">Диапазон</th><th scope="col">Превышение порога</th></tr></thead><tbody id="monte-carlo-rows"></tbody></table></div>
+        <div class="lab-actions"><button id="monte-carlo-export" class="button button-subtle" type="button">Скачать входы и результаты (JSON)</button></div></section>
+    </div></main>
+</body></html>
