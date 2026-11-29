@@ -175,6 +175,11 @@ function recommendation(card, tariffRows) {
   for (const item of card.action.checks || []) checks.append(node("li", "", item));
   details.append(checks);
   container.append(details);
+  if (potential) {
+    const link = node("a", "button button-subtle recommendation-work", "Создать работу");
+    link.href = "/operations?" + new URLSearchParams({ office_id: card.office_id, recommendation: card.id });
+    container.append(link);
+  }
   return container;
 }
 

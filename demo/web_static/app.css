@@ -280,3 +280,5 @@ td { font-variant-numeric: tabular-nums; }
 .history-results { display: grid; gap: .5rem; margin-top: .7rem; }
 .history-item { display: flex; flex-wrap: wrap; gap: .65rem; align-items: center; justify-content: space-between; padding: .62rem .75rem; background: #f7f5fa; border-radius: .55rem; }
 .history-item p { font-size: .875rem; color: var(--muted); }
+
+.recommendation-work { margin-top: .65rem; }

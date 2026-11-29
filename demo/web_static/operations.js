@@ -1,0 +1,421 @@
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const statusNames = {
+  planned: "Запланировано", assigned: "Назначено", accepted: "Принято",
+  in_progress: "В работе", completed: "Выполнено", verified: "Проверено",
+  rejected: "Отклонено", cancelled: "Отменено",
+};
+const actionNames = {
+  assigned: "Назначить", accepted: "Принять", in_progress: "Начать",
+  completed: "Отметить выполнение", verified: "Подтвердить выполнение",
+  rejected: "Отклонить", cancelled: "Отменить",
+};
+const transitions = {
+  planned: ["assigned", "cancelled"],
+  assigned: ["accepted", "rejected", "cancelled"],
+  accepted: ["in_progress", "rejected", "cancelled"],
+  in_progress: ["completed", "rejected", "cancelled"],
+  completed: ["verified", "rejected"],
+  rejected: ["assigned", "cancelled"],
+};
+const types = {
+  cleaning: "Уборка", maintenance: "Техническое обслуживание", verification: "Поверка",
+  repair: "Ремонт", inspection: "Осмотр", diagnosis: "Диагностика", modernization: "Модернизация",
+};
+const frequencies = {weekly: "Каждую неделю", monthly: "Каждый месяц"};
+const requested = new URLSearchParams(location.search);
+const officeSelect = $("operations-office");
+const filters = $("work-filters");
+const workForm = $("work-form");
+const templateForm = $("template-form");
+let offices = [];
+let nextRefresh = 0;
+let zone = "Europe/Moscow";
+
+function element(tag, name, text) {
+  const result = document.createElement(tag);
+  if (name) result.className = name;
+  if (text !== undefined) result.textContent = text;
+  return result;
+}
+
+function options(select, values) {
+  select.replaceChildren(...Object.entries(values).map(([value, label]) => new Option(label, value)));
+}
+
+function report(text = "", error = false) {
+  const message = $("operations-message");
+  message.hidden = !text;
+  message.dataset.error = String(error);
+  message.textContent = text;
+}
+
+async function request(path, payload) {
+  const response = await fetch(path, payload === undefined ? {} : {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    const error = new Error(data.error || "Не удалось выполнить запрос.");
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function selectedOffice() {
+  return offices.find((office) => office.id === officeSelect.value);
+}
+
+function selectedRange() {
+  if (!filters.reportValidity()) return null;
+  const start = $("operations-start").value;
+  const end = $("operations-end").value;
+  if (start >= end) {
+    report("Конечная дата должна быть позже начальной.", true);
+    return null;
+  }
+  return {office_id: officeSelect.value, start, end};
+}
+
+function currentDay(timezone) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    year: "numeric", month: "2-digit", day: "2-digit", timeZone: timezone,
+  }).formatToParts();
+  const date = Object.fromEntries(parts.map(({type, value}) => [type, value]));
+  return [date.year, date.month, date.day].join("-");
+}
+
+function addDays(day, offset) {
+  const date = new Date(day + "T12:00:00Z");
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+}
+
+function periods(period) {
+  const today = currentDay(selectedOffice()?.timezone || zone);
+  if (period === "month") {
+    const start = today.slice(0, 7) + "-01";
+    const nextMonth = new Date(start + "T12:00:00Z");
+    nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
+    $("operations-start").value = start;
+    $("operations-end").value = nextMonth.toISOString().slice(0, 10);
+  } else {
+    $("operations-start").value = today;
+    $("operations-end").value = addDays(today, Number(period));
+  }
+}
+
+function dateHeading(day) {
+  return new Intl.DateTimeFormat("ru-RU", {
+    weekday: "long", day: "numeric", month: "long", timeZone: "UTC",
+  }).format(new Date(day + "T12:00:00Z"));
+}
+
+function localTime(iso, {date = false} = {}) {
+  if (!iso) return "";
+  return new Intl.DateTimeFormat("ru-RU", {
+    ...(date ? {day: "numeric", month: "short"} : {}),
+    hour: "2-digit", minute: "2-digit", timeZone: zone,
+  }).format(new Date(iso));
+}
+
+function badge(label, tone) {
+  const result = element("span", "operations-state", label);
+  if (tone) result.dataset.tone = tone;
+  return result;
+}
+
+function buildTransition(work) {
+  const allowed = work.allowed_transitions || transitions[work.status] || [];
+  if (!allowed.length) return null;
+  const panel = element("details", "operations-transition");
+  const toggle = element("summary", "", "Изменить статус");
+  const form = element("form");
+  const fields = element("div", "operations-form-grid");
+  const status = element("select");
+  status.name = "status";
+  options(status, Object.fromEntries(allowed.map((key) => [key, actionNames[key] || statusNames[key] || key])));
+  const selectLabel = element("label", "field", "Действие");
+  selectLabel.append(status);
+  const assignee = element("input");
+  assignee.name = "assignee";
+  assignee.maxLength = 120;
+  assignee.value = work.assignee || "";
+  const assigneeLabel = element("label", "field", "Исполнитель");
+  assigneeLabel.append(assignee);
+  const updateAssignee = () => {
+    const assigning = status.value === "assigned";
+    assigneeLabel.hidden = !assigning;
+    assignee.required = assigning;
+  };
+  status.addEventListener("change", updateAssignee);
+  updateAssignee();
+  fields.append(selectLabel, assigneeLabel);
+  const note = element("input");
+  note.name = "note";
+  note.maxLength = 400;
+  const noteLabel = element("label", "field", "Комментарий");
+  noteLabel.append(note);
+  const actions = element("div", "operations-actions");
+  const save = element("button", "button button-primary", "Сохранить статус");
+  save.type = "submit";
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const payload = {id: work.id, status: status.value, expected_version: work.version};
+    if (status.value === "assigned") payload.assignee = assignee.value.trim();
+    if (note.value.trim()) payload.note = note.value.trim();
+    await mutate(save, "/api/operations/transition", payload, () => "Статус работы обновлён.");
+  });
+  actions.append(save);
+  form.append(fields, noteLabel, actions);
+  panel.append(toggle, form);
+  return panel;
+}
+
+function buildHistory(work) {
+  const panel = element("details", "operations-transition");
+  const content = element("div", "operations-history");
+  let loaded = false;
+  panel.append(element("summary", "", "История работы"), content);
+  panel.addEventListener("toggle", async () => {
+    if (!panel.open || loaded) return;
+    loaded = true;
+    content.replaceChildren(element("p", "operations-hint", "Загружаем историю…"));
+    try {
+      const result = await request("/api/operations/" + encodeURIComponent(work.id));
+      const list = element("ol", "operations-events");
+      for (const event of result.history) {
+        const item = element("li", "", (statusNames[event.status] || event.status) + " · "
+          + localTime(event.recorded_at, {date: true}) + " · " + event.actor);
+        if (event.note) item.append(element("p", "operations-hint", event.note));
+        list.append(item);
+      }
+      content.replaceChildren(list);
+    } catch (error) {
+      content.textContent = error.message;
+      loaded = false;
+    }
+  });
+  return panel;
+}
+
+function renderWork(work) {
+  const row = element("article", "operations-work");
+  const content = element("div", "operations-work-content");
+  const assignee = work.assignee ? " · " + work.assignee : "";
+  const start = localTime(work.planned_at);
+  const due = localTime(work.due_at, {date: true});
+  content.append(element("h4", "operations-summary", work.title),
+    element("p", "operations-hint", (types[work.work_type] || work.work_type)
+      + (start ? " · " + start : "") + (due ? " · Срок: " + due : "") + assignee));
+  if (work.description) content.append(element("p", "operations-work-description", work.description));
+  const states = element("div", "operations-work-states");
+  states.append(badge(statusNames[work.status] || work.status, work.status === "verified" ? "done" : ""));
+  if (work.overdue) states.append(badge("Просрочено", "late"));
+  else if (work.due_soon) states.append(badge("Срок в течение суток", "soon"));
+  row.append(content, states);
+  const transition = buildTransition(work);
+  const lower = element("div", "operations-work-actions");
+  if (transition) lower.append(transition);
+  lower.append(buildHistory(work));
+  row.append(lower);
+  return row;
+}
+
+function renderList(works, status) {
+  const overdue = works.filter((work) => work.overdue).length;
+  const soon = works.filter((work) => work.due_soon).length;
+  const deadlines = $("work-deadlines");
+  deadlines.replaceChildren();
+  if (overdue) deadlines.append(badge("Просрочено: " + overdue, "late"));
+  if (soon) deadlines.append(badge("Срок в течение суток: " + soon, "soon"));
+  deadlines.hidden = !(overdue || soon);
+  const displayed = (status === "overdue" || status === "due_soon") ? works.filter((work) => work[status]) : works;
+  $("work-count").textContent = "Всего: " + displayed.length;
+  $("work-empty").hidden = displayed.length > 0;
+  $("work-empty").textContent = status ? "Нет работ, соответствующих фильтру." : "Нет запланированных работ за этот период.";
+  const byDay = new Map();
+  for (const work of displayed) {
+    const day = work.planned_day || work.planned_at.slice(0, 10);
+    if (!byDay.has(day)) byDay.set(day, []);
+    byDay.get(day).push(work);
+  }
+  $("work-days").replaceChildren(...Array.from(byDay.entries()).map(([day, items]) => {
+    const section = element("section", "operations-day");
+    section.append(element("h3", "", dateHeading(day)), ...items.map(renderWork));
+    return section;
+  }));
+}
+
+function renderTemplates(templates) {
+  $("templates-empty").textContent = "Нет шаблонов для этого отделения.";
+  $("templates-empty").hidden = templates.length > 0;
+  $("generate-works").disabled = !templates.some((template) => template.active !== false);
+  $("templates-list").replaceChildren(...templates.map((template) => {
+    const entry = element("li");
+    entry.append(element("strong", "", template.title));
+    const kind = types[template.work_type] || template.work_type;
+    const spec = frequencies[template.frequency] || template.frequency;
+    const time = template.time_of_day.slice(0, 5);
+    entry.append(element("p", "operations-hint", [kind, spec, time, template.duration_minutes + " мин"].join(" · ")));
+    return entry;
+  }));
+}
+
+async function refresh() {
+  const range = selectedRange();
+  if (!range) return;
+  const version = ++nextRefresh;
+  const status = $("operations-status").value;
+  const query = new URLSearchParams(range);
+  const templateQuery = new URLSearchParams({office_id: range.office_id});
+  if (status in statusNames) query.set("status", status);
+  $("work-days").setAttribute("aria-busy", "true");
+  try {
+    const [work, templates] = await Promise.all([
+      request("/api/operations?" + query),
+      request("/api/operations/templates?" + templateQuery),
+    ]);
+    if (version !== nextRefresh) return;
+    zone = work.timezone || selectedOffice()?.timezone || zone;
+    $("operations-zone").textContent = "Часовой пояс: " + zone + ".";
+    renderList(work.works, status);
+    renderTemplates(templates.templates);
+  } finally {
+    if (version === nextRefresh) $("work-days").removeAttribute("aria-busy");
+  }
+}
+
+async function mutate(button, url, payload, message, after) {
+  const office = selectedOffice()?.id;
+  button.disabled = true;
+  try {
+    const data = await request(url, payload);
+    if (office !== selectedOffice()?.id) return;
+    after?.();
+    report(message(data));
+    await refresh().catch(() => report("Изменение сохранено. Обновите календарь, чтобы увидеть результат.", true));
+  } catch (error) {
+    if (office === selectedOffice()?.id) {
+      report(error.status === 409 ? "Данные изменились. Календарь обновлён." : error.message, true);
+      if (error.status === 409) await refresh().catch((failure) => report(failure.message, true));
+    }
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function openEditor(recommendation) {
+  const start = $("operations-start").value;
+  workForm.reset();
+  workForm.elements.planned_at.value = start + "T09:00";
+  workForm.elements.due_at.value = start + "T10:00";
+  if (recommendation) {
+    workForm.elements.work_type.value = "diagnosis";
+    workForm.elements.title.value = "Проверить ночную нагрузку";
+    workForm.elements.description.value = "Рекомендация: " + recommendation;
+  }
+  $("work-editor").hidden = false;
+  $("editor-title").focus();
+}
+
+for (const form of [workForm, templateForm]) options(form.elements.work_type, types);
+
+filters.addEventListener("submit", (event) => {
+  event.preventDefault();
+  report();
+  refresh().catch((error) => report(error.message, true));
+});
+
+$("operations-status").addEventListener("change", () => {
+  report();
+  refresh().catch((error) => report(error.message, true));
+});
+
+officeSelect.addEventListener("change", () => {
+  $("work-editor").hidden = true;
+  $("work-days").replaceChildren();
+  $("work-count").textContent = "";
+  $("work-deadlines").hidden = true;
+  $("work-empty").hidden = false;
+  $("work-empty").textContent = "Загружаем работы…";
+  $("templates-list").replaceChildren();
+  $("templates-empty").hidden = false;
+  $("templates-empty").textContent = "Загружаем шаблоны…";
+  $("generate-works").disabled = true;
+  report();
+  refresh().catch((error) => report(error.message, true));
+});
+
+for (const button of document.querySelectorAll("[data-period]")) {
+  button.addEventListener("click", () => {
+    periods(button.dataset.period);
+    report();
+    refresh().catch((error) => report(error.message, true));
+  });
+}
+
+$("new-work").addEventListener("click", () => openEditor());
+$("cancel-work").addEventListener("click", () => {
+  $("work-editor").hidden = true;
+  $("new-work").focus();
+});
+
+workForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const payload = { ...Object.fromEntries(new FormData(workForm)), office_id: officeSelect.value };
+  mutate(event.submitter, "/api/operations/create", payload, () => "Работа создана.", () => {
+    $("work-editor").hidden = true;
+    $("new-work").focus();
+  });
+});
+
+templateForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const payload = { ...Object.fromEntries(new FormData(templateForm)), office_id: officeSelect.value };
+  payload.duration_minutes = Number(payload.duration_minutes);
+  mutate(event.submitter, "/api/operations/template", payload, () => "Шаблон сохранён.", () => {
+    templateForm.reset();
+    templateForm.closest("details").open = false;
+  });
+});
+
+$("generate-works").addEventListener("click", (event) => {
+  const range = selectedRange();
+  if (!range) return;
+  mutate(event.currentTarget, "/api/operations/generate", range, (data) => {
+    const count = data.count ?? data.created_count ?? data.created?.length ?? data.works?.length ?? 0;
+    return count ? "Создано работ: " + count + "." : "Новых работ за выбранный период нет.";
+  });
+});
+
+async function initialize() {
+  const result = await request("/api/operations/offices");
+  offices = result.offices;
+  options(officeSelect, Object.fromEntries(offices.map((office) => [office.id, office.name || office.id])));
+  if (!offices.length) {
+    $("work-empty").textContent = "Добавьте отделение в реестр, чтобы планировать работы.";
+    $("templates-empty").textContent = "Нет отделений.";
+    return;
+  }
+  const selectedId = requested.get("office_id");
+  if (offices.some((office) => office.id === selectedId)) officeSelect.value = selectedId;
+  else if (offices.some((office) => office.id === "DEMO-OPS-0012")) officeSelect.value = "DEMO-OPS-0012";
+  officeSelect.disabled = false;
+  $("new-work").disabled = false;
+  periods("7");
+  templateForm.elements.starts_on.value = $("operations-start").value;
+  await refresh();
+  const recommendation = requested.get("recommendation");
+  if (selectedId === officeSelect.value && recommendation) openEditor(recommendation.slice(0, 350));
+}
+
+initialize().catch((error) => {
+  $("work-empty").textContent = "Не удалось загрузить календарь.";
+  $("templates-empty").textContent = "Шаблоны недоступны.";
+  report(error.message, true);
+});

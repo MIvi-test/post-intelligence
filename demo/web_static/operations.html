@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#241a3b">
+  <title>Календарь работ · Энергообзор</title>
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/operations.css">
+  <script defer src="/operations.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">К основному содержанию</a>
+  <aside class="rail">
+    <div class="identity">
+      <div class="identity-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div><strong>Энергообзор</strong><span>Почтовая сеть</span></div>
+    </div>
+    <nav class="rail-nav" aria-label="Разделы">
+      <a href="/"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Обзор</a>
+      <a href="/registry"><i class="nav-symbol nav-registry" aria-hidden="true"></i> Реестр ОПС</a>
+      <a href="/operations" class="rail-current" aria-current="page"><i class="nav-symbol nav-calendar" aria-hidden="true"></i> Календарь работ</a>
+      <a href="/#import"><i class="nav-symbol nav-import" aria-hidden="true"></i> Импорт показаний</a>
+      <a href="/#recommendations"><i class="nav-symbol nav-diagnosis" aria-hidden="true"></i> Рекомендации</a>
+    </nav>
+    <div class="rail-foot">
+      <span class="rail-foot-mark" aria-hidden="true"></span>
+      <div><strong>Демонстрационная среда</strong><span>Эксплуатация</span></div>
+    </div>
+  </aside>
+  <main id="main">
+    <header class="topbar">
+      <div class="topbar-location"><span>Почтовая сеть</span><span aria-hidden="true">/</span><strong>Эксплуатация</strong></div>
+    </header>
+    <div class="content">
+      <section class="page-header" aria-labelledby="title">
+        <div><h1 id="title">Календарь работ</h1><p>Планируйте работы отделения и отмечайте выполнение.</p></div>
+        <button class="button button-primary" id="new-work" type="button" disabled>Добавить работу</button>
+      </section>
+      <section class="card operations-filters" aria-label="Фильтры календаря">
+        <form id="work-filters" class="operations-filter-grid">
+          <label class="field">Отделение
+            <select name="office_id" id="operations-office" required disabled></select>
+          </label>
+          <label class="field">С даты
+            <input name="start" id="operations-start" type="date" required>
+          </label>
+          <label class="field">До даты
+            <input name="end" id="operations-end" type="date" required>
+          </label>
+          <label class="field">Статус
+            <select name="status" id="operations-status">
+              <option value="">Все статусы</option>
+              <option value="overdue">Просрочено</option>
+              <option value="due_soon">Срок в течение суток</option>
+              <option value="planned">Запланировано</option>
+              <option value="assigned">Назначено</option>
+              <option value="accepted">Принято</option>
+              <option value="in_progress">В работе</option>
+              <option value="completed">Выполнено</option>
+              <option value="verified">Проверено</option>
+              <option value="rejected">Отклонено</option>
+              <option value="cancelled">Отменено</option>
+            </select>
+          </label>
+          <button class="button button-subtle" type="submit">Показать</button>
+        </form>
+        <div class="operations-filter-foot">
+          <p class="operations-hint">Конечная дата не включается. <span id="operations-zone"></span></p>
+          <div class="operations-periods" aria-label="Быстрый выбор периода">
+            <button class="button button-subtle" type="button" data-period="1">День</button>
+            <button class="button button-subtle" type="button" data-period="7">Неделя</button>
+            <button class="button button-subtle" type="button" data-period="month">Месяц</button>
+          </div>
+        </div>
+      </section>
+      <p class="operations-message" id="operations-message" role="status" hidden></p>
+      <section class="card operations-section" id="work-editor" aria-labelledby="editor-title" hidden>
+        <h2 id="editor-title" tabindex="-1">Новая работа</h2>
+        <form id="work-form">
+          <div class="operations-form-grid">
+            <label class="field">Вид работы<select name="work_type" required></select></label>
+            <label class="field">Название<input name="title" maxlength="160" required></label>
+            <label class="field">Начало<input name="planned_at" type="datetime-local" required></label>
+            <label class="field">Срок выполнения<input name="due_at" type="datetime-local" required></label>
+            <label class="field">Исполнитель<input name="assignee" maxlength="120"></label>
+            <label class="field">Описание<input name="description" maxlength="400"></label>
+          </div>
+          <div class="operations-actions">
+            <button class="button button-subtle" type="button" id="cancel-work">Отмена</button>
+            <button class="button button-primary" type="submit">Сохранить работу</button>
+          </div>
+        </form>
+      </section>
+      <div class="operations-layout">
+        <section class="card operations-section operations-listing" aria-labelledby="work-title">
+          <header class="operations-heading">
+            <h2 id="work-title">Работы за период</h2>
+            <span id="work-count" class="operations-hint"></span>
+          </header>
+          <div id="work-deadlines" class="operations-deadlines" hidden></div>
+          <p id="work-empty" class="operations-hint">Загружаем отделения…</p>
+          <div id="work-days"></div>
+        </section>
+        <section class="card operations-section operations-templates" aria-labelledby="templates-title">
+          <header class="operations-heading">
+            <h2 id="templates-title">Повторяющиеся работы</h2>
+          </header>
+          <p id="templates-empty" class="operations-hint">Загружаем шаблоны…</p>
+          <ul id="templates-list" class="operations-template-list"></ul>
+          <button class="button button-subtle operations-generate" type="button" id="generate-works" disabled>Создать работы за выбранный период</button>
+          <details class="operations-add-template">
+            <summary>Добавить шаблон</summary>
+            <form id="template-form">
+              <label class="field">Вид работы<select name="work_type" required></select></label>
+              <label class="field">Название<input name="title" maxlength="160" required></label>
+              <div class="operations-form-grid">
+                <label class="field">Первая дата<input name="starts_on" type="date" required></label>
+                <label class="field">Периодичность<select name="frequency">
+                  <option value="weekly">Каждую неделю</option><option value="monthly">Каждый месяц</option>
+                </select></label>
+                <label class="field">Время начала<input name="time_of_day" type="time" value="09:00" required></label>
+                <label class="field">Длительность, мин<input name="duration_minutes" type="number" value="60" min="1" max="10080" step="1" required></label>
+              </div>
+              <label class="field">Исполнитель<input name="assignee" maxlength="120"></label>
+              <button class="button button-primary" type="submit">Сохранить шаблон</button>
+            </form>
+          </details>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

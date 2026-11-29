@@ -10,7 +10,7 @@ import os
 import sqlite3
 from collections import OrderedDict
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import DecimalException
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -19,6 +19,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from backend.analytics.archive import DemoArchive
 from backend.resources.file_import import normalize_readings_file
@@ -26,6 +27,7 @@ from backend.resources.repository import ResourceStore, utc_text
 from demo.energy_workflow import _encode
 from demo.import_history import ImportHistory
 from demo.office_registry import OfficeConflict, OfficeRegistry
+from demo.operations import OperationsStore, WorkConflict
 from demo.workflow_bridge import archive_rows
 from demo.workflow_hourly import prepare_hourly, report_hourly, run_hourly
 from demo.workflow_monthly import prepare_monthly, report_monthly, run_monthly
@@ -42,6 +44,9 @@ STATIC_FILES = {
     "/registry": ("registry.html", "text/html; charset=utf-8"),
     "/registry.css": ("registry.css", "text/css; charset=utf-8"),
     "/registry.js": ("registry.js", "text/javascript; charset=utf-8"),
+    "/operations": ("operations.html", "text/html; charset=utf-8"),
+    "/operations.css": ("operations.css", "text/css; charset=utf-8"),
+    "/operations.js": ("operations.js", "text/javascript; charset=utf-8"),
 }
 ACTOR = "demo-operator"
 COLUMNS = ("meter_id", "measured_at", "value", "unit", "interval_start")
@@ -116,6 +121,7 @@ class WebDemo:
         self.registry = OfficeRegistry(root / "registry.sqlite3" if root is not None else ":memory:")
         try:
             self.registry.seed(archive_rows(archive, "offices"), dataset_id)
+            self.operations = OperationsStore(root / "operations.sqlite3" if root is not None else ":memory:")
         except Exception:
             self.registry.close()
             raise
@@ -123,6 +129,7 @@ class WebDemo:
     def close(self):
         for preview in self.previews.values():
             preview.store.close()
+        self.operations.close()
         self.registry.close()
 
     @property
@@ -170,6 +177,102 @@ class WebDemo:
         if self.import_history is None:
             raise LookupError("История импорта недоступна.")
         return self.import_history.get(token)
+
+    def operations_offices(self):
+        offices = []
+        offset = 0
+        while rows := self.registry.list_offices(limit=100, offset=offset):
+            offices.extend({key: row[key] for key in ("id", "name", "region_id", "timezone")} for row in rows)
+            offset += len(rows)
+        return {"dataset_id": self.archive.manifest["dataset_id"], "offices": offices}
+
+    def _work_office(self, office_id, *, writing=False):
+        office = self.registry.get(office_id)
+        if writing and office["status"] == "archived":
+            raise ValueError("Работы в архивном отделении доступны только для просмотра.")
+        return office
+
+    @staticmethod
+    def _work_range(values):
+        start, end = date.fromisoformat(values["start"]), date.fromisoformat(values["end"])
+        if not 0 < (end - start).days <= 366:
+            raise ValueError("Выберите календарный период до 366 дней.")
+        return start, end
+
+    def work_list(self, query):
+        values = {key: items[0] for key, items in query.items()}
+        office = self._work_office(values["office_id"])
+        start, end = self._work_range(values)
+        now = datetime.now(timezone.utc)
+        rows = self.operations.list_work(
+            office_id=office["id"], start=start, end=end, status=values.get("status") or None, as_of=now,
+        )
+        return {"works": rows, "as_of": now, "timezone": office["timezone"]}
+
+    def work_card(self, work_id):
+        row = self.operations.get_work(work_id)
+        self._work_office(row["office_id"])
+        return {"work": row, "history": self.operations.history(work_id)}
+
+    @staticmethod
+    def _work_time(value, zone):
+        timestamp = datetime.fromisoformat(value)
+        if timestamp.utcoffset() is not None:
+            return timestamp.astimezone(zone)
+        matches = set()
+        for fold in (0, 1):
+            candidate = timestamp.replace(tzinfo=zone, fold=fold).astimezone(timezone.utc)
+            if candidate.astimezone(zone).replace(tzinfo=None) == timestamp:
+                matches.add(candidate)
+        if len(matches) != 1:
+            raise ValueError("Местное время неоднозначно или отсутствует. Укажите смещение UTC.")
+        return matches.pop().astimezone(zone)
+
+    def create_work(self, payload):
+        office = self._work_office(payload["office_id"], writing=True)
+        zone = ZoneInfo(office["timezone"])
+        fields = {**payload, "planned_at": self._work_time(payload["planned_at"], zone),
+                  "due_at": self._work_time(payload["due_at"], zone)}
+        row = self.operations.create_work(fields, ACTOR)
+        return self.work_card(row["id"])
+
+    def transition_work(self, payload):
+        work_id = payload["id"]
+        row = self.operations.get_work(work_id)
+        self._work_office(row["office_id"], writing=True)
+        self.operations.transition(
+            work_id, payload["status"], payload["expected_version"], ACTOR,
+            assignee=payload.get("assignee"), note=payload.get("note"),
+        )
+        return self.work_card(work_id)
+
+    def work_templates(self, query):
+        office = self._work_office(query.get("office_id", [""])[0])
+        return {"templates": self.operations.list_templates(office_id=office["id"], include_inactive=True)}
+
+    def create_template(self, payload):
+        office = self._work_office(payload["office_id"], writing=True)
+        template = self.operations.create_template({**payload, "timezone": office["timezone"]}, ACTOR)
+        return {"template": template}
+
+    def update_template(self, payload):
+        office = self._work_office(payload["office_id"], writing=True)
+        allowed = {template["id"] for template in self.operations.list_templates(office_id=office["id"], include_inactive=True)}
+        if payload["id"] not in allowed:
+            raise LookupError("Шаблон не найден в этом отделении.")
+        changes = dict(payload["changes"])
+        if "timezone" in changes:
+            changes["timezone"] = office["timezone"]
+        template = self.operations.update_template(
+            payload["id"], changes, payload["expected_version"], ACTOR,
+        )
+        return {"template": template}
+
+    def generate_work(self, payload):
+        office = self._work_office(payload["office_id"], writing=True)
+        start, end = self._work_range(payload)
+        created = self.operations.generate(start, end, ACTOR, office_id=office["id"])
+        return {"created": created, "count": len(created)}
 
     def _selection(self, payload):
         mode = payload.get("mode")
@@ -320,6 +423,14 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/offices":
                 self._json(HTTPStatus.OK, {"dataset_id": self.server.app.archive.manifest["dataset_id"],
                                            "offices": self.server.app.offices})
+            elif path == "/api/operations/offices":
+                self._json(HTTPStatus.OK, self.server.app.operations_offices())
+            elif path == "/api/operations":
+                self._json(HTTPStatus.OK, self.server.app.work_list(query))
+            elif path == "/api/operations/templates":
+                self._json(HTTPStatus.OK, self.server.app.work_templates(query))
+            elif path.startswith("/api/operations/"):
+                self._json(HTTPStatus.OK, self.server.app.work_card(unquote(path.removeprefix("/api/operations/"))))
             elif path == "/api/registry":
                 self._json(HTTPStatus.OK, self.server.app.registry_list(query))
             elif path.startswith("/api/registry/"):
@@ -335,6 +446,8 @@ class Handler(BaseHTTPRequestHandler):
                            attachment="example-readings.csv")
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "Страница не найдена."})
+        except KeyError as error:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": f"Нет обязательного параметра: {error.args[0]}."})
         except LookupError as error:
             self._json(HTTPStatus.GONE if path.startswith("/api/sample/") else HTTPStatus.NOT_FOUND,
                        {"error": str(error)})
@@ -348,7 +461,12 @@ class Handler(BaseHTTPRequestHandler):
         commands = {"/api/demo": self.server.app.demo, "/api/preview": self.server.app.preview,
                     "/api/confirm": self.server.app.confirm,
                     "/api/registry/create": self.server.app.create_office,
-                    "/api/registry/update": self.server.app.update_office}
+                    "/api/registry/update": self.server.app.update_office,
+                    "/api/operations/create": self.server.app.create_work,
+                    "/api/operations/transition": self.server.app.transition_work,
+                    "/api/operations/template": self.server.app.create_template,
+                    "/api/operations/template/update": self.server.app.update_template,
+                    "/api/operations/generate": self.server.app.generate_work}
         if self.path not in commands:
             self._json(HTTPStatus.NOT_FOUND, {"error": "Команда не найдена."})
             return
@@ -365,7 +483,7 @@ class Handler(BaseHTTPRequestHandler):
             result = commands[self.path](payload)
         except KeyError as error:
             self._json(HTTPStatus.BAD_REQUEST, {"error": f"Нет обязательного поля: {error.args[0]}."})
-        except OfficeConflict as error:
+        except (OfficeConflict, WorkConflict) as error:
             self._json(HTTPStatus.CONFLICT, {"error": str(error)})
         except LookupError as error:
             self._json(HTTPStatus.GONE if self.path == "/api/confirm" else HTTPStatus.NOT_FOUND, {"error": str(error)})
