@@ -1,0 +1,219 @@
+"use strict";
+
+(() => {
+  const byId = (id) => document.getElementById(id);
+  const state = { data: null, region: null, office: null, layer: "novelty", overviewRequest: 0, officeRequest: 0 };
+  const colors = ["#23714e", "#8d5705", "#a53441", "#64616d"];
+  const symbols = ["●", "▲", "!", "?"];
+  const assetTypes = {
+    lighting: "Освещение", pc: "Компьютер", pos: "Касса", scanner: "Сканер",
+    convector: "Конвектор", hvac: "Кондиционер", printer: "Принтер", scales: "Весы",
+    network: "Сетевое оборудование", ups: "ИБП", security: "Охранное оборудование",
+    kettle: "Чайник", gas_boiler: "Газовый котёл", heat_exchanger: "Теплообменник",
+    fan: "Вентилятор", water_heater: "Водонагреватель", pump: "Насос",
+  };
+  const criticalityLabels = { high: "Высокая", medium: "Средняя", low: "Низкая" };
+
+  function number(value, digits = 1) {
+    return value == null ? "Нет данных" : value.toLocaleString("ru-RU", { maximumFractionDigits: digits });
+  }
+
+  function percentage(value, scale = 1) {
+    return value == null ? "Нет данных" : `${number(value * scale)}%`;
+  }
+
+  function element(tag, value, className) {
+    const node = document.createElement(tag);
+    node.textContent = value;
+    if (className) node.className = className;
+    return node;
+  }
+
+  function summarize(item) {
+    return [
+      `Позиций ${number(item.asset_count, 0)}`,
+      `С оценкой ${number(item.modeled_count, 0)}`,
+      `Покрытие веса ${percentage(item.coverage, 100)}`,
+      `Ожидаемые отказы ${number(item.expected_failures, 2)}`,
+      `Критичных с новизной ниже 35 ${number(item.critical_under_35, 0)}`,
+    ].join(" · ");
+  }
+
+  function category(item) {
+    if (state.layer === "novelty") {
+      const value = item.novelty_pct;
+      return value == null ? 3 : value >= 65 ? 0 : value >= 35 ? 1 : 2;
+    }
+    const value = item.max_asset_probability;
+    return value == null ? 3 : value < 0.10 ? 0 : value < 0.25 ? 1 : 2;
+  }
+
+  function legend() {
+    const labels = state.layer === "novelty"
+      ? ["65–100", "35–<65", "<35", "Нет данных"]
+      : ["<10%", "10–<25%", "≥25%", "Нет данных"];
+    byId("map-legend").replaceChildren(...labels.map((label, index) => {
+      const key = element("span", label, "map-key");
+      const symbol = element("span", symbols[index], "map-swatch");
+      symbol.setAttribute("aria-hidden", "true");
+      symbol.style.setProperty("--marker", colors[index]);
+      key.prepend(symbol);
+      return key;
+    }));
+  }
+
+  function row(label, values, actionName, choose) {
+    const tableRow = document.createElement("tr");
+    const heading = element("th", label);
+    heading.scope = "row";
+    tableRow.append(heading, ...values.map((value) => element("td", value)));
+    const action = document.createElement("td");
+    const button = element("button", actionName);
+    button.type = "button";
+    button.setAttribute("aria-label", `${actionName}: ${label}`);
+    button.addEventListener("click", choose);
+    action.append(button);
+    tableRow.append(action);
+    return tableRow;
+  }
+
+  function render() {
+    if (!state.data) return;
+    const withinRegion = state.region !== null;
+    const items = withinRegion
+      ? state.data.offices.filter((item) => item.region_id === state.region.id)
+      : state.data.regions;
+    const choose = withinRegion ? selectOffice : selectRegion;
+    const officeCount = withinRegion ? items.length : state.data.offices.length;
+    byId("map-title").textContent = withinRegion ? state.region.name : "Регионы";
+    byId("map-back").hidden = !withinRegion;
+    byId("map-summary").textContent = `ОПС ${officeCount} · ${summarize(state.region ?? state.data.summary)}`;
+    legend();
+    byId("map-rows").replaceChildren(...items.map((item) => row(item.name, [
+      percentage(item.novelty_pct), percentage(item.max_asset_probability, 100),
+      percentage(item.coverage, 100), number(item.critical_under_35, 0),
+    ], "Открыть", () => choose(item))));
+
+    const canvas = byId("map-canvas");
+    const valid = items.filter((item) => Number.isFinite(item.lat) && Number.isFinite(item.lon));
+    if (!valid.length) {
+      const message = items.length ? "Координаты отсутствуют. Объекты доступны в таблице." : "Нет доступных объектов.";
+      canvas.replaceChildren(element("p", message, "map-note"));
+      return;
+    }
+    const lats = valid.map((item) => item.lat);
+    const lons = valid.map((item) => item.lon);
+    const minLat = Math.min(...lats);
+    const maxLat = Math.max(...lats);
+    const minLon = Math.min(...lons);
+    const maxLon = Math.max(...lons);
+    canvas.replaceChildren(...valid.map((item) => {
+      const tone = category(item);
+      const marker = element("button", symbols[tone], "map-marker");
+      marker.type = "button";
+      marker.style.setProperty("--marker", colors[tone]);
+      marker.style.left = `${10 + (maxLon === minLon ? 0.5 : (item.lon - minLon) / (maxLon - minLon)) * 80}%`;
+      marker.style.top = `${10 + (maxLat === minLat ? 0.5 : (maxLat - item.lat) / (maxLat - minLat)) * 80}%`;
+      const indicator = state.layer === "novelty"
+        ? `новизна ${percentage(item.novelty_pct)}`
+        : `максимальный риск ${percentage(item.max_asset_probability, 100)}`;
+      marker.title = `${item.name} · ${indicator}`;
+      marker.setAttribute("aria-label", marker.title);
+      marker.classList.toggle("is-selected", state.office?.id === item.id);
+      marker.addEventListener("click", () => choose(item));
+      return marker;
+    }));
+  }
+
+  function selectRegion(region) {
+    state.region = region;
+    state.office = null;
+    state.officeRequest += 1;
+    byId("office-panel").hidden = true;
+    byId("map-status").textContent = region ? "Выберите отделение." : "Выберите регион.";
+    render();
+    byId("map-title").focus();
+  }
+
+  async function requestJson(url) {
+    const response = await fetch(url);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    return data;
+  }
+
+  function showAsset(asset) {
+    const detail = byId("asset-detail");
+    const criticality = criticalityLabels[asset.criticality] ?? "Нет данных";
+    detail.replaceChildren(
+      element("h3", `${assetTypes[asset.type] ?? asset.type} · ${asset.id}`),
+      element("p", `Ввод ${asset.installed_at ?? "нет данных"} · Возраст ${number(asset.age_years)} лет · Срок службы ${number(asset.life_years)} лет`),
+      element("p", `Новизна ${percentage(asset.novelty_pct)} · Риск за ${state.data.horizon_days} дней ${percentage(asset.failure_probability, 100)} · Критичность ${criticality.toLowerCase()}`),
+    );
+    detail.hidden = false;
+    detail.focus();
+  }
+
+  async function selectOffice(item) {
+    state.office = item;
+    const request = ++state.officeRequest;
+    byId("office-panel").hidden = true;
+    render();
+    byId("map-status").textContent = "Загрузка оборудования…";
+    try {
+      const params = new URLSearchParams({ office_id: item.id, as_of: state.data.as_of });
+      const data = await requestJson(`/api/demo/infrastructure-map/office?${params}`);
+      if (request !== state.officeRequest) return;
+      byId("office-title").textContent = data.office.name;
+      byId("office-summary").textContent = summarize(data.office);
+      byId("office-registry").href = `/registry?${new URLSearchParams({ id: data.office.id })}`;
+      byId("office-simulation").href = `/simulation/office?${params}`;
+      byId("asset-detail").hidden = true;
+      byId("asset-empty").hidden = data.assets.length > 0;
+      byId("asset-rows").replaceChildren(...data.assets.map((asset) => row(
+        assetTypes[asset.type] ?? asset.type, [
+          number(asset.quantity, 0), criticalityLabels[asset.criticality] ?? "Нет данных",
+          percentage(asset.novelty_pct), percentage(asset.failure_probability, 100),
+        ], "Подробнее", () => showAsset(asset),
+      )));
+      byId("office-panel").hidden = false;
+      byId("map-status").textContent = "";
+      byId("office-title").focus();
+    } catch (error) {
+      if (request === state.officeRequest) byId("map-status").textContent = error.message;
+    }
+  }
+
+  async function load() {
+    const request = ++state.overviewRequest;
+    state.officeRequest += 1;
+    state.region = state.office = state.data = null;
+    byId("office-panel").hidden = true;
+    byId("map-card").hidden = true;
+    byId("map-status").textContent = "Загрузка карты…";
+    const date = byId("map-date");
+    const params = date.value ? `?${new URLSearchParams({ as_of: date.value })}` : "";
+    try {
+      const data = await requestJson(`/api/demo/infrastructure-map${params}`);
+      if (request !== state.overviewRequest) return;
+      state.data = data;
+      date.min = data.date_min;
+      date.max = data.date_max;
+      date.value = data.as_of;
+      byId("map-snapshot").textContent = `${data.dataset_id} · горизонт риска ${data.horizon_days} дней`;
+      byId("map-status").textContent = data.regions.length ? "Выберите регион." : "Нет доступных регионов.";
+      byId("map-card").hidden = false;
+      render();
+    } catch (error) {
+      if (request === state.overviewRequest) byId("map-status").textContent = error.message;
+    }
+  }
+
+  byId("map-date").addEventListener("change", load);
+  byId("map-layer").addEventListener("change", (event) => {
+    state.layer = event.target.value;
+    render();
+  });
+  byId("map-back").addEventListener("click", () => selectRegion(null));
+  load();
+})();

@@ -103,7 +103,11 @@ async function loadOfficeOptions() {
     }
     officeDate.min = data.date_min;
     officeDate.max = data.date_max;
-    officeDate.value = data.date_max;
+    const initial = new URLSearchParams(location.search);
+    const officeId = initial.get("office_id");
+    if (data.offices.some((office) => office.id === officeId)) officeSelect.value = officeId;
+    officeDate.value = initial.get("as_of") ?? data.date_max;
+    if (!officeDate.value || !officeDate.validity.valid) officeDate.value = data.date_max;
     officeSelect.disabled = false;
     officeDate.disabled = false;
     await loadOfficeAssets();

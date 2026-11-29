@@ -32,6 +32,7 @@ from backend.simulation.navigation import compare_routes
 from demo.access import AccountConflict, AuthStore, InvalidCredentials
 from demo.energy_workflow import _encode
 from demo.import_history import ImportHistory
+from demo.infrastructure_map import InfrastructureMap
 from demo.navigation import reference_case
 from demo.navigation_archive import ARCHIVE_OFFICES, build_archive_case
 from demo.office_registry import OfficeConflict, OfficeRegistry
@@ -64,6 +65,9 @@ STATIC_FILES = {
     "/operations.js": ("operations.js", "text/javascript; charset=utf-8"),
     "/navigation": ("navigation.html", "text/html; charset=utf-8"),
     "/navigation.js": ("navigation.js", "text/javascript; charset=utf-8"),
+    "/infrastructure-map": ("infrastructure-map.html", "text/html; charset=utf-8"),
+    "/infrastructure-map.css": ("infrastructure-map.css", "text/css; charset=utf-8"),
+    "/infrastructure-map.js": ("infrastructure-map.js", "text/javascript; charset=utf-8"),
     "/simulation": ("simulation.html", "text/html; charset=utf-8"),
     "/simulation/closure": ("simulation-closure.html", "text/html; charset=utf-8"),
     "/simulation/crisis": ("simulation-crisis.html", "text/html; charset=utf-8"),
@@ -195,6 +199,7 @@ class WebDemo:
     def __init__(self, archive, data_dir=None, *, demo_users=False):
         self.archive = archive
         self.office_simulation = OfficeSimulation(archive)
+        self.infrastructure_map = InfrastructureMap(archive)
         self.previews = OrderedDict()
         dataset_id = archive.manifest["dataset_id"]
         root = None
@@ -343,6 +348,15 @@ class WebDemo:
         result = replay_office_run(saved["result"])
         summary = self.simulation_history.save(result, owner=self._simulation_owner(), rerun_of=saved["run"]["id"])
         return {"run": summary, "result": result}
+
+    def infrastructure_overview(self, query):
+        return self.infrastructure_map.overview([office["id"] for office in self.offices],
+                                                query.get("as_of", [None])[0])
+
+    def infrastructure_office(self, query):
+        office_id = query.get("office_id", [""])[0]
+        self._require_simulation_office(office_id)
+        return self.infrastructure_map.office(office_id, query.get("as_of", [None])[0])
 
     def registry_list(self, query):
         def first(field, default=""):
@@ -791,6 +805,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, self.server.app.simulation_run(run_id))
             elif path == "/api/demo/navigation/options":
                 self._json(HTTPStatus.OK, self.server.app.navigation_options())
+            elif path == "/api/demo/infrastructure-map":
+                self._json(HTTPStatus.OK, self.server.app.infrastructure_overview(query))
+            elif path == "/api/demo/infrastructure-map/office":
+                self._json(HTTPStatus.OK, self.server.app.infrastructure_office(query))
             elif path == "/api/operations/offices":
                 self._json(HTTPStatus.OK, self.server.app.operations_offices())
             elif path == "/api/operations":

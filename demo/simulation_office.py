@@ -16,6 +16,7 @@ from demo.workflow_bridge import archive_rows
 ADAPTER_VERSION = "office-archive-synthetic/1"
 FORECAST_DAYS = 365
 DAYS_PER_YEAR = 365.25
+WEIBULL_BETA = 2
 
 
 class ReplayUnavailable(ValueError):
@@ -120,7 +121,7 @@ class OfficeSimulation:
         office_id = catalog["office_id"]
         dataset_id = self.archive.manifest["dataset_id"]
         assets = [{"id": a["id"], "office_id": office_id, "age_years": a["age_years"],
-                   "beta": 2, "eta_years": a["life_years"], "life_years": a["life_years"]}
+                   "beta": WEIBULL_BETA, "eta_years": a["life_years"], "life_years": a["life_years"]}
                   for a in catalog["assets"]]
         snapshot = {
             "id": f"{dataset_id}:{office_id}:{catalog['as_of']}", "version": ADAPTER_VERSION,
