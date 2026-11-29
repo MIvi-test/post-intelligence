@@ -25,7 +25,7 @@ _PERMISSIONS = {
     "operations": _READ | _OPERATION_MANAGER | {"operations.work"},
     "regional_manager": _READ | {"registry.create", "registry.update", "registry.archive"},
     "admin": _READ | {"registry.create", "registry.update", "registry.archive",
-                      "registry.relocate", "access.manage"},
+                      "registry.relocate", "registry.configure", "access.manage"},
 }
 
 

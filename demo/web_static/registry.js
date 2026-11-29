@@ -27,6 +27,7 @@ let page = 0;
 let total = 0;
 let listRequest = 0;
 let detailRequest = 0;
+let configuration = {fields: [], dictionaries: []};
 
 const el = (id) => document.getElementById(id);
 const display = (id, visible) => { el(id).hidden = !visible; };
@@ -81,6 +82,137 @@ function valueFor(field, office) {
   if (field === "heating_type") return heating[value] || value;
   if (field === "area_m2" || field === "heated_area_m2") return number.format(Number(value)) + " м²";
   return String(value);
+}
+
+function dictionaryOptions(key) {
+  return configuration.dictionaries.find((dictionary) => dictionary.key === key)?.options ?? {};
+}
+
+function customValue(field, value) {
+  if (value == null) return "—";
+  if (field.type === "boolean") return value ? "Да" : "Нет";
+  if (field.type === "dictionary") return Object.hasOwn(dictionaryOptions(field.dictionary), value)
+    ? dictionaryOptions(field.dictionary)[value] : value;
+  return String(value);
+}
+
+function fieldInput(field, value, name, required = false) {
+  const label = item("label", field.label, "field");
+  let input;
+  if (field.type === "boolean" || field.type === "dictionary") {
+    input = item("select");
+    addOption(input, "", "—");
+    const options = field.type === "boolean" ? {true: "Да", false: "Нет"} : dictionaryOptions(field.dictionary);
+    for (const [key, text] of Object.entries(options)) addOption(input, key, text);
+  } else {
+    input = item("input");
+    input.type = field.type;
+    if (field.type === "number") input.step = "any";
+    if (field.type === "text") input.maxLength = 500;
+  }
+  input.name = name;
+  input.required = required;
+  input.value = value ?? "";
+  label.append(input);
+  return label;
+}
+
+function readField(input, type) {
+  if (!input || input.value === "") return null;
+  return type === "boolean" ? input.value === "true" : input.value;
+}
+
+function renderCustomInputs(office) {
+  const fields = configuration.fields.filter((field) => !field.archived);
+  display("office-custom-fields", fields.length > 0);
+  el("office-custom-inputs").replaceChildren(...fields.map((field) => fieldInput(
+    field, office ? office.custom_fields?.[field.key] : field.default, "custom:" + field.key, field.required
+  )));
+}
+
+const dictionaryForm = el("dictionary-form");
+const fieldForm = el("field-form");
+
+function resetConfigurationForm(form, definitions, key = "") {
+  form.reset();
+  const select = form.elements.existing;
+  select.replaceChildren(new Option(form === fieldForm ? "Новое поле" : "Новый справочник", ""));
+  for (const row of definitions) addOption(select, row.key, row.label + " · " + row.key);
+  select.value = key;
+  const row = definitions.find((definition) => definition.key === key);
+  form.elements.key.value = row?.key ?? "";
+  form.elements.key.readOnly = Boolean(row);
+  form.elements.label.value = row?.label ?? "";
+  form.dataset.version = row?.version ?? 0;
+  if (form === dictionaryForm) {
+    form.elements.options.value = Object.entries(row?.options ?? {}).map(([key, label]) => key + " = " + label).join("\n");
+    return;
+  }
+  form.elements.type.value = row?.type ?? "text";
+  form.elements.type.disabled = Boolean(row);
+  const dictionary = form.elements.dictionary;
+  dictionary.replaceChildren(new Option("Выберите справочник", ""));
+  for (const source of configuration.dictionaries) addOption(dictionary, source.key, source.label);
+  dictionary.value = row?.dictionary ?? "";
+  dictionary.disabled = Boolean(row);
+  form.elements.required.checked = Boolean(row?.required);
+  form.elements.archived.checked = Boolean(row?.archived);
+  renderFieldDefault(row?.default);
+}
+
+function renderFieldDefault(value = null) {
+  const type = fieldForm.elements.type.value;
+  const dictionary = fieldForm.elements.dictionary;
+  display("field-dictionary", type === "dictionary");
+  dictionary.required = type === "dictionary";
+  el("field-default").replaceChildren(fieldInput({label: "По умолчанию", type, dictionary: dictionary.value},
+    value, "default"));
+}
+
+dictionaryForm.elements.existing.addEventListener("change", (event) => {
+  resetConfigurationForm(dictionaryForm, configuration.dictionaries, event.target.value);
+});
+fieldForm.elements.existing.addEventListener("change", (event) => {
+  resetConfigurationForm(fieldForm, configuration.fields, event.target.value);
+});
+fieldForm.elements.type.addEventListener("change", () => renderFieldDefault());
+fieldForm.elements.dictionary.addEventListener("change", () => renderFieldDefault());
+
+for (const [form, path] of [[fieldForm, "field"], [dictionaryForm, "dictionary"]]) {
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const fields = form.elements;
+    const payload = {key: fields.key.value, label: fields.label.value, expected_version: Number(form.dataset.version)};
+    const submit = event.submitter;
+    submit.disabled = true;
+    message("configuration-message");
+    try {
+      if (form === fieldForm) {
+        payload.type = fields.type.value;
+        payload.dictionary = fields.dictionary.value;
+        payload.required = fields.required.checked;
+        payload.archived = fields.archived.checked;
+        payload.default = readField(fields.default, payload.type);
+      } else {
+        const pairs = fields.options.value.split("\n").filter((line) => line.trim()).map((line) => {
+          const separator = line.indexOf("=");
+          if (separator < 1) throw new Error("Укажите каждое значение в формате ключ = название.");
+          return [line.slice(0, separator).trim(), line.slice(separator + 1).trim()];
+        });
+        if (new Set(pairs.map(([key]) => key)).size !== pairs.length) throw new Error("Ключи значений должны быть уникальны.");
+        payload.options = Object.fromEntries(pairs);
+      }
+      configuration = await request("/api/registry-configuration/" + path, payload);
+      resetConfigurationForm(dictionaryForm, configuration.dictionaries, path === "dictionary" ? payload.key : "");
+      resetConfigurationForm(fieldForm, configuration.fields, path === "field" ? payload.key : "");
+      if (!editing) renderDetail();
+      message("configuration-message", "Настройка сохранена.", "success");
+    } catch (error) {
+      message("configuration-message", error.message, "error");
+    } finally {
+      submit.disabled = false;
+    }
+  });
 }
 
 function renderList() {
@@ -153,6 +285,11 @@ function showHistory(entries) {
     const older = revisions[index + 1];
     if (older) {
       const changed = Object.entries(fieldLabels).filter(([key]) => valueFor(key, revision) !== valueFor(key, older));
+      for (const field of configuration.fields) {
+        const earlier = customValue(field, older.custom_fields?.[field.key]);
+        const later = customValue(field, revision.custom_fields?.[field.key]);
+        if (earlier !== later) row.append(item("p", field.label + " · " + earlier + " → " + later));
+      }
       if (changed.length) {
         const changes = changed.map(([key, label]) => label + " · " + valueFor(key, older) + " → " + valueFor(key, revision));
         for (const line of changes) row.append(item("p", line));
@@ -187,6 +324,14 @@ function renderDetail(focus = false) {
     row.append(item("dt", label), value);
     return row;
   });
+  for (const field of configuration.fields) {
+    const value = office.custom_fields?.[field.key];
+    if (value == null && field.archived) continue;
+    const row = item("div");
+    row.append(item("dt", field.label + (field.archived ? " (в архиве)" : "")),
+      item("dd", customValue(field, value)));
+    details.push(row);
+  }
   el("office-fields").replaceChildren(...details);
   showHistory(selected.history);
   if (focus) el("card-title").focus();
@@ -217,6 +362,7 @@ function setEditor(office) {
     form.elements.namedItem(key).value = value ?? "";
   }
   form.elements.code.disabled = Boolean(office);
+  renderCustomInputs(office);
   display("office-form", true);
   display("card-detail", false);
   display("edit-office", false);
@@ -265,7 +411,12 @@ el("office-form").addEventListener("submit", async (event) => {
   const action = editing;
   const version = ++detailRequest;
   const submit = el("save-office");
-  const payload = Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, value.trim()]));
+  const payload = Object.fromEntries([...new FormData(form)].filter(([key]) => !key.startsWith("custom:"))
+    .map(([key, value]) => [key, value.trim()]));
+  const activeFields = configuration.fields.filter((field) => form.elements.namedItem("custom:" + field.key));
+  if (activeFields.length) payload.custom_fields = Object.fromEntries(activeFields.map((field) => [
+    field.key, readField(form.elements.namedItem("custom:" + field.key), field.type),
+  ]));
   for (const field of ["area_m2", "heated_area_m2", "floors"]) if (payload[field] === "") payload[field] = null;
   const params = action === "create" ? payload : {
     id: selected.office.id, expected_version: selected.office.version, changes: payload,
@@ -308,7 +459,17 @@ for (const [id, label] of Object.entries(heating)) {
 for (const zone of ["Europe/Moscow", "Europe/Samara", "Asia/Yekaterinburg", "Asia/Novosibirsk"]) {
   el("known-timezones").append(Object.assign(item("option"), { value: zone }));
 }
-window.peiSession.then(() => {
+window.peiSession.then(async () => {
+  try {
+    configuration = await request("/api/registry-configuration");
+    if (window.peiCan("registry.configure")) {
+      resetConfigurationForm(dictionaryForm, configuration.dictionaries);
+      resetConfigurationForm(fieldForm, configuration.fields);
+      display("registry-configuration", true);
+    }
+  } catch (error) {
+    message("registry-message", error.message, "error");
+  }
   display("new-office", window.peiCan("registry.create"));
   loadList();
   if (initial) openOffice(initial, true);

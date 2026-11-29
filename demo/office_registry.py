@@ -1,7 +1,7 @@
 """Local PostgreSQL registry with versioned office cards."""
 
 from collections.abc import Iterable, Mapping
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 import json
 import re
@@ -40,6 +40,16 @@ CREATE TABLE IF NOT EXISTS registry_revision (
     valid_from TEXT NOT NULL,
     payload TEXT NOT NULL,
     PRIMARY KEY (office_id, version)
+);
+CREATE TABLE IF NOT EXISTS registry_field (
+    key TEXT PRIMARY KEY,
+    version INT NOT NULL,
+    payload JSONB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS registry_dictionary (
+    key TEXT PRIMARY KEY,
+    version INT NOT NULL,
+    payload JSONB NOT NULL
 );
 CREATE TABLE IF NOT EXISTS registry_archive (
     dataset_id TEXT PRIMARY KEY,
@@ -110,6 +120,40 @@ def _decimal(value, field, minimum, maximum, *, positive=False):
         return "0"
     upright = format(number, "f")
     return upright.rstrip("0").rstrip(".") if "." in upright else upright
+
+
+_CONFIG_KEY = re.compile(r"[a-z][a-z0-9_]{0,39}\Z")
+_FIELD_TYPES = {"text", "number", "date", "boolean", "dictionary"}
+
+
+def _config_key(key):
+    if not isinstance(key, str) or not _CONFIG_KEY.fullmatch(key):
+        raise ValueError("Ключ должен начинаться со строчной латинской буквы и содержать до 40 букв, цифр или подчёркиваний.")
+    return key
+
+
+def _field_value(field, value, dictionaries):
+    label = field["label"]
+    if value is None or value == "":
+        return None
+    match field["type"]:
+        case "text":
+            return _clean_text(value, label, 500) or None
+        case "number":
+            return _decimal(value, label, -10**12, 10**12)
+        case "date":
+            if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+                raise ValueError(f"Поле «{label}» должно быть датой.")
+            return date.fromisoformat(value).isoformat()
+        case "boolean":
+            if type(value) is bool:
+                return value
+            raise ValueError(f"Поле «{label}» принимает только да или нет.")
+        case "dictionary":
+            if isinstance(value, str) and value in dictionaries[field["dictionary"]]["options"]:
+                return value
+            raise ValueError(f"Поле «{label}» должно содержать значение из справочника.")
+    raise ValueError("Неизвестный тип поля.")
 
 
 def _normalize(payload):
@@ -252,6 +296,80 @@ class OfficeRegistry:
         ).fetchone()
         return row["total"]
 
+    def configuration(self):
+        with self._db.transaction():
+            fields = self._db.execute("SELECT key, version, payload FROM registry_field ORDER BY key").fetchall()
+            dictionaries = self._db.execute("SELECT key, version, payload FROM registry_dictionary ORDER BY key").fetchall()
+        return {name: [{**row["payload"], "key": row["key"], "version": row["version"]} for row in rows]
+                for name, rows in (("fields", fields), ("dictionaries", dictionaries))}
+
+    def save_configuration(self, payload, *, dictionary=False):
+        key = _config_key(payload["key"])
+        definition = {"label": _clean_text(payload["label"], "название", 120, required=True)}
+        table = "registry_dictionary" if dictionary else "registry_field"
+        with write_transaction(self._db):
+            current = self._db.execute(f"SELECT version, payload FROM {table} WHERE key = %s", (key,)).fetchone()
+            version = current["version"] if current else 0
+            if type(payload.get("expected_version")) is not int or payload["expected_version"] != version:
+                raise OfficeConflict("Настройка уже изменилась. Обновите её перед сохранением.")
+            previous = current["payload"] if current else {}
+            if dictionary:
+                values = payload["options"]
+                if not isinstance(values, Mapping) or not 1 <= len(values) <= 100:
+                    raise ValueError("Добавьте от 1 до 100 значений справочника.")
+                definition["options"] = {_config_key(value): _clean_text(label, "значение", 120, required=True)
+                                         for value, label in values.items()}
+                if set(previous.get("options", {})) - definition["options"].keys():
+                    raise ValueError("Ключи уже опубликованных значений справочника нужно сохранить.")
+            else:
+                kind = payload["type"]
+                if not isinstance(kind, str) or kind not in _FIELD_TYPES:
+                    raise ValueError("Выберите поддерживаемый тип поля.")
+                definition["type"] = kind
+                dictionaries = {row["key"]: row["payload"] for row in self._db.execute(
+                    "SELECT key, payload FROM registry_dictionary"
+                )}
+                if kind == "dictionary":
+                    source = _config_key(payload["dictionary"])
+                    if source not in dictionaries:
+                        raise ValueError("Выберите существующий справочник.")
+                    definition["dictionary"] = source
+                if current and (kind, definition.get("dictionary")) != (previous["type"], previous.get("dictionary")):
+                    raise ValueError("Тип и справочник существующего поля изменить нельзя.")
+                for flag in ("required", "archived"):
+                    value = payload.get(flag, False)
+                    if type(value) is not bool:
+                        raise ValueError("Обязательность и архивирование задаются значениями да или нет.")
+                    definition[flag] = value
+                definition["default"] = _field_value(definition, payload.get("default"), dictionaries)
+            if definition != previous:
+                self._db.execute(
+                    f"""INSERT INTO {table} (key, version, payload) VALUES (%s, %s, %s::jsonb)
+                        ON CONFLICT (key) DO UPDATE SET version = EXCLUDED.version, payload = EXCLUDED.payload""",
+                    (key, version + 1, _json(definition)),
+                )
+            return self.configuration()
+
+    def _custom_fields(self, values, current):
+        if not isinstance(values, Mapping):
+            raise ValueError("Дополнительные поля должны быть объектом.")
+        config = self.configuration()
+        dictionaries = {row["key"]: row for row in config["dictionaries"]}
+        fields = {row["key"]: row for row in config["fields"] if not row["archived"]}
+        unknown = values.keys() - fields.keys()
+        if unknown:
+            raise ValueError("Неизвестные или архивные поля: " + ", ".join(sorted(unknown)))
+        result = dict(current)
+        for key, field in fields.items():
+            value = _field_value(field, values.get(key, current.get(key, field["default"])), dictionaries)
+            if value is None:
+                if field["required"]:
+                    raise ValueError(f"Заполните поле «{field['label']}».")
+                result.pop(key, None)
+            else:
+                result[key] = value
+        return result
+
     def get(self, office_id: str) -> dict:
         row = self._db.execute("SELECT * FROM registry_office WHERE id = %s", (office_id,)).fetchone()
         if row is None:
@@ -262,12 +380,15 @@ class OfficeRegistry:
         actor = _clean_text(actor, "actor", 120, required=True)
         if not isinstance(payload, Mapping):
             raise ValueError("Карточка отделения должна быть объектом.")
-        data = _normalize({key: value for key, value in payload.items() if key != "id"})
+        data = _normalize({key: value for key, value in payload.items() if key not in ("id", "custom_fields")})
         office_id = _office_id(payload["id"]) if "id" in payload else (
             data["code"] if _ID.fullmatch(data["code"]) else uuid4().hex
         )
         try:
             with write_transaction(self._db):
+                custom = self._custom_fields(payload.get("custom_fields", {}), {})
+                if custom:
+                    data["custom_fields"] = custom
                 self._insert(office_id, data, None, actor, _utc_now())
                 return self.get(office_id)
         except IntegrityError as error:
@@ -285,7 +406,13 @@ class OfficeRegistry:
                 if current["version"] != expected_version:
                     raise OfficeConflict("Карточка уже изменилась. Откройте актуальную версию.")
                 before = {field: current[field] for field in _FIELDS}
-                data = _normalize({**before, **payload})
+                data = _normalize({**before, **{key: value for key, value in payload.items() if key != "custom_fields"}})
+                previous = current.get("custom_fields", {})
+                values = self._custom_fields(payload["custom_fields"], previous) if "custom_fields" in payload else previous
+                if previous:
+                    before["custom_fields"] = previous
+                if values:
+                    data["custom_fields"] = values
                 if data == before:
                     return current
                 version = expected_version + 1
