@@ -3,6 +3,9 @@
 const navigationForm = document.querySelector("#navigation-form");
 const navigationCase = navigationForm.elements.case;
 const navigationResults = document.querySelector("#navigation-results");
+const dispatchParams = new URLSearchParams(location.search);
+const incidentIds = dispatchParams.getAll("incident_id");
+const startOfficeId = dispatchParams.get("start_office_id");
 
 navigationForm.addEventListener("change", () => {
   if (!navigationResults.hidden) {
@@ -15,6 +18,11 @@ navigationForm.addEventListener("change", () => {
     field.hidden = !reference;
   }
 });
+
+if (incidentIds.length && startOfficeId) {
+  navigationCase.add(new Option("Выезды из реестра инцидентов", "incidents", true, true));
+  navigationForm.dispatchEvent(new Event("change"));
+}
 
 fetch("/api/demo/navigation/options")
   .then((response) => {
@@ -86,6 +94,9 @@ bindLabScenario({
   read: (form) => {
     const { case: option, speed_kmh: speed, loss_d: loss, shift_hours: shift } = form.elements;
     if (option.value === "archive") return { case: "archive" };
+    if (option.value === "incidents") {
+      return { case: "incidents", incident_ids: incidentIds, start_office_id: startOfficeId };
+    }
     const payload = { case: "reference", speed_kmh: speed.valueAsNumber, loss_d: loss.valueAsNumber };
     if (shift.value !== "") payload.shift_hours = shift.valueAsNumber;
     return payload;

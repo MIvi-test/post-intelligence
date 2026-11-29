@@ -156,7 +156,7 @@ function hourlyChart(report) {
   legend([["series-current", "Расход"], ["series-reference", "База"], ["series-elevated", "Расход выше базы"]]);
 }
 
-function recommendation(card, tariffRows) {
+function recommendation(card, tariffRows, source) {
   const potential = card.status === "potential";
   const container = node("article", "diagnosis-note");
   container.dataset.kind = card.status;
@@ -188,14 +188,26 @@ function recommendation(card, tariffRows) {
   details.append(checks);
   container.append(details);
   if (potential && window.peiCan("operations.create")) {
-    const link = node("a", "button button-subtle recommendation-work", "Создать работу");
-    link.href = "/operations?" + new URLSearchParams({ office_id: card.office_id, recommendation: card.id });
-    container.append(link);
+    const button = node("button", "button button-subtle recommendation-work", "Зарегистрировать инцидент");
+    button.type = "button";
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        const data = await request("/api/incidents/register", {
+          ...source, office_id: card.office_id, recommendation_id: card.id,
+        });
+        window.location.assign("/incidents?" + new URLSearchParams({ id: data.incident.id }));
+      } catch (error) {
+        notice(error.message);
+        button.disabled = false;
+      }
+    });
+    container.append(button);
   }
   return container;
 }
 
-function render(report) {
+function render(report, source) {
   const monthly = report.mode === "monthly";
   const account = monthly ? report.current : report.accounting;
   const change = monthly ? report.comparison?.quantity?.relative : null;
@@ -232,7 +244,7 @@ function render(report) {
   } else {
     hourlyChart(report);
     byId("diagnosis-content").replaceChildren(...(cards.length
-      ? cards.map((card) => recommendation(card, account?.tariffs || [])) : [node("p", "empty-message", "Устойчивого ночного перерасхода за период не обнаружено.")]));
+      ? cards.map((card) => recommendation(card, account?.tariffs || [], source)) : [node("p", "empty-message", "Устойчивого ночного перерасхода за период не обнаружено.")]));
   }
   const issues = monthly ? account?.missing_exact_boundaries : account?.issues;
   const message = report.reason === "resource_not_applicable" ? "Выбранный ресурс не учитывается для этого отделения."
@@ -248,8 +260,9 @@ async function calculate() {
   clearReport("Выполняется расчёт…");
   notice("");
   try {
-    const result = await request("/api/demo", selection());
-    if (stamp === reportRequest) render(result);
+    const source = selection();
+    const result = await request("/api/demo", source);
+    if (stamp === reportRequest) render(result, source);
   } catch (error) {
     if (stamp === reportRequest) {
       clearReport("Расчёт недоступен.");
@@ -479,7 +492,7 @@ async function confirmImport() {
     if (result.report) {
       ++reportRequest;
       byId("calculate").disabled = false;
-      render(result.report);
+      render(result.report, { import_token: currentPreview.token });
       closeManualForm();
       importStatus("Импорт подтверждён. Сохранено строк: " + result.receipt.applied + ".", "success");
       loadHistory();
@@ -598,7 +611,7 @@ async function openSavedImport(token, trigger) {
     }
     ++reportRequest;
     byId("calculate").disabled = false;
-    render(report);
+    render(report, { import_token: token });
     notice("Открыт сохранённый расчёт из журнала импорта.");
     byId("overview").scrollIntoView();
   } catch (error) {
