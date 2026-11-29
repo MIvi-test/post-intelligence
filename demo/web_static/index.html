@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#241a3b">
+  <title>Энергообзор ОПС</title>
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">К основному содержанию</a>
+  <aside class="rail">
+    <div class="identity">
+      <div class="identity-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div><strong>Энергообзор</strong><span>Почтовая сеть</span></div>
+    </div>
+    <nav class="rail-nav" aria-label="Разделы">
+      <a href="#overview" class="rail-current"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Обзор</a>
+      <a href="#import"><i class="nav-symbol nav-import" aria-hidden="true"></i> Импорт показаний</a>
+      <a href="#recommendations"><i class="nav-symbol nav-diagnosis" aria-hidden="true"></i> Рекомендации</a>
+    </nav>
+    <div class="rail-foot">
+      <span class="rail-foot-mark" aria-hidden="true"></span>
+      <div><strong>Демонстрационная среда</strong><span id="dataset-id">Набор данных загружается</span></div>
+    </div>
+  </aside>
+  <main id="main">
+    <header class="topbar">
+      <div class="topbar-location"><span>Энергоаналитика</span><span aria-hidden="true">/</span><strong id="top-office">ОПС 0012</strong></div>
+      <span class="source-pill"><span aria-hidden="true"></span><span id="report-source">Демо-данные</span></span>
+    </header>
+    <div class="content" id="overview">
+      <section class="page-header" aria-labelledby="page-title">
+        <div>
+          <h1 id="page-title">Энергопотребление</h1>
+          <p>Расход, начисления и отклонения по отделению связи.</p>
+        </div>
+        <div class="mode-switch" aria-label="Детализация" role="group">
+          <button type="button" data-mode="monthly" aria-pressed="true">По месяцам</button>
+          <button type="button" data-mode="hourly" aria-pressed="false">По часам</button>
+        </div>
+      </section>
+      <form class="card filter-card" id="filters">
+        <div class="filter-grid">
+          <label class="field office-field">Отделение
+            <select id="office" name="office_id" required disabled><option value="DEMO-OPS-0012">ОПС 0012</option></select>
+          </label>
+          <fieldset class="date-group">
+            <legend>Выбранный период</legend>
+            <div class="date-pair">
+              <label class="date-field"><span class="visually-hidden">Начало периода</span><input id="start" type="date" required></label>
+              <span class="date-separator" aria-hidden="true">—</span>
+              <label class="date-field"><span class="visually-hidden">Конец периода</span><input id="end" type="date" required></label>
+            </div>
+          </fieldset>
+          <fieldset class="date-group" id="reference-fields">
+            <legend>Период сравнения</legend>
+            <div class="date-pair">
+              <label class="date-field"><span class="visually-hidden">Начало периода сравнения</span><input id="reference-start" type="date"></label>
+              <span class="date-separator" aria-hidden="true">—</span>
+              <label class="date-field"><span class="visually-hidden">Конец периода сравнения</span><input id="reference-end" type="date"></label>
+            </div>
+          </fieldset>
+          <button class="button button-primary calculate" id="calculate" type="submit">Рассчитать</button>
+        </div>
+        <div class="filter-meta">
+          <span id="office-timezone"></span>
+          <span>Конечная дата не включается</span>
+          <label class="check-label" id="normalize-field"><input id="normalize" type="checkbox"> Сравнивать среднее за день</label>
+        </div>
+      </form>
+      <div id="report-notice" class="notice" role="status" hidden></div>
+
+      <section class="metrics" aria-label="Показатели">
+        <article class="card metric">
+          <div class="metric-label"><i class="metric-icon energy-icon" aria-hidden="true">ϟ</i> Потребление</div>
+          <div class="metric-number"><strong id="usage-value">—</strong><span id="usage-unit">кВт·ч</span></div>
+          <p class="metric-caption" id="usage-caption">Расход за выбранный период</p>
+        </article>
+        <article class="card metric">
+          <div class="metric-label"><i class="metric-icon currency-icon" aria-hidden="true">₽</i> Начисление</div>
+          <div class="metric-number"><strong id="cost-value">—</strong><span>₽</span></div>
+          <p class="metric-caption" id="cost-caption">Переменная часть</p>
+        </article>
+        <article class="card metric">
+          <div class="metric-label"><i class="metric-icon variance-icon" aria-hidden="true">≈</i> <span id="signal-label">Изменение расхода</span></div>
+          <div class="metric-number"><strong id="signal-value">—</strong><span id="signal-unit"></span></div>
+          <p class="metric-caption" id="signal-caption">Относительно периода сравнения</p>
+        </article>
+      </section>
+
+      <div class="analysis-grid">
+        <section class="card chart-card" aria-labelledby="chart-title">
+          <div class="section-heading">
+            <div><h2 id="chart-title">Сравнение периодов</h2><p id="chart-description">Потребление электроэнергии, кВт·ч</p></div>
+          </div>
+          <div class="chart" id="chart" aria-live="polite"><p class="empty-message">Загружаем данные…</p></div>
+          <div class="legend" id="chart-legend" hidden></div>
+        </section>
+        <section class="card diagnosis-card" id="recommendations" aria-labelledby="diagnosis-title">
+          <div class="section-heading"><div><h2 id="diagnosis-title">Рекомендации</h2><p id="diagnosis-caption">Диагностика потребления</p></div></div>
+          <div id="diagnosis-content" class="diagnosis-content"><p class="empty-message">Загружаем данные…</p></div>
+          <button type="button" class="button button-subtle" id="to-hourly" hidden>Перейти к почасовым данным</button>
+        </section>
+      </div>
+
+      <section class="card import-card" id="import" aria-labelledby="import-title">
+        <div class="section-heading import-heading">
+          <div><h2 id="import-title">Импорт показаний</h2><p>Проверьте строки перед подтверждением расчёта.</p></div>
+          <div class="actions">
+            <button type="button" class="button button-subtle" id="preview-sample">Подставить пример</button>
+            <label class="button button-primary upload-control"><span>Загрузить CSV или XLSX</span><input id="upload" type="file" accept=".csv,.xlsx"></label>
+          </div>
+        </div>
+        <p id="import-status" class="import-status" role="status"></p>
+        <div id="import-details" hidden>
+          <div class="preview-heading"><h3>Предпросмотр</h3><button class="text-button" id="download-preview" type="button" hidden>Скачать CSV из примера</button></div>
+          <p id="preview-info" class="small-note"></p>
+          <div id="preview-issues" hidden></div>
+          <div class="table-wrap" id="preview-table" hidden>
+            <table>
+              <caption class="visually-hidden">Показания, готовые к подтверждению</caption>
+              <thead><tr><th scope="col">Прибор</th><th scope="col" id="interval-header">Интервал</th><th scope="col">Показание</th><th scope="col">Единица</th></tr></thead>
+              <tbody id="preview-rows"></tbody>
+            </table>
+          </div>
+          <div class="import-footer">
+            <label class="check-label" id="partial-field" hidden><input id="partial" type="checkbox"> Подтвердить строки без ошибок</label>
+            <button type="button" class="button button-primary" id="confirm" disabled>Подтвердить импорт</button>
+          </div>
+        </div>
+        <details class="file-spec">
+          <summary>Формат файла</summary>
+          <p>Используйте столбцы <code>meter_id</code>, <code>measured_at</code>, <code>value</code> и <code>unit</code>. Для почасовых показаний добавьте <code>interval_start</code>. Время указывайте в ISO 8601 со смещением, а значение — с точкой в качестве десятичного разделителя.</p>
+          <p id="meter-identifiers"></p>
+        </details>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

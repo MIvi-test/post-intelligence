@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -11,6 +12,24 @@ from backend.resources.accounting import Meter
 from backend.resources.repository import RegisteredMeter, ResourceStore
 from backend.resources.service import calculate_charges
 from demo.workflow_bridge import archive_rows, import_rows, period_bounds, register_archive_tariffs
+
+
+@dataclass(frozen=True)
+class PreparedMonthly:
+    resource: str
+    unit: str
+    current_dates: tuple[date, date]
+    reference_dates: tuple[date, date]
+    current_window: tuple[datetime, datetime]
+    reference_window: tuple[datetime, datetime]
+    normalize_daily: bool
+    meters: tuple[RegisteredMeter, ...]
+    records: tuple[tuple[str, datetime, Decimal, str, None], ...]
+    reason: str | None
+
+    @property
+    def meter_ids(self) -> tuple[str, ...]:
+        return tuple(entry.meter.id for entry in self.meters)
 
 
 def _month_days(start: date, end: date) -> int:
@@ -107,7 +126,8 @@ def _difference(value, reference, factor, reference_factor):
     return {"current": current, "reference": prior, "absolute": absolute, "relative": relative}
 
 
-def run_monthly(
+def prepare_monthly(
+    store: ResourceStore,
     archive: DemoArchive,
     office: Office,
     *,
@@ -117,8 +137,8 @@ def run_monthly(
     reference_start: date,
     reference_end: date,
     normalize_daily: bool = False,
-) -> dict:
-    """Compare complete months while retaining the archive's synthetic provenance."""
+) -> PreparedMonthly:
+    """Register the comparison scope without importing any archive readings."""
     days, ref_days = _month_days(start, end), _month_days(reference_start, reference_end)
     if not normalize_daily and days != ref_days:
         raise ValueError("monthly comparison requires equal day counts or explicit daily normalization")
@@ -128,49 +148,80 @@ def run_monthly(
 
     applicable = office.id in archive.applicable(resource, [office])
     unit = archive.resources[resource]
+    meters = tuple(_primary_meters(archive, office, resource, unit, windows)) if applicable else ()
+    reason = None
+    if not applicable:
+        reason = "resource_not_applicable"
+    elif not meters:
+        reason = "no_primary_cumulative_meter"
+    records = ()
+    if meters:
+        records = tuple(_readings(archive, {entry.meter.id for entry in meters}, windows))
+        for entry in meters:
+            store.register_meter(entry)
+        register_archive_tariffs(store, archive, office, resource)
+    return PreparedMonthly(
+        resource, unit, (start, end), (reference_start, reference_end),
+        current_window, reference_window, normalize_daily, meters, records, reason,
+    )
+
+
+def report_monthly(
+    store: ResourceStore,
+    archive: DemoArchive,
+    office: Office,
+    prepared: PreparedMonthly,
+    *,
+    imported: dict | None,
+    uploaded: bool = False,
+) -> dict:
+    """Compare periods from confirmed ledger readings and identify their origin."""
+    unit = prepared.unit
+    normalize_daily = prepared.normalize_daily
+    evidence = archive.evidence()
+    source = {
+        **evidence,
+        "readings": "uploaded_cumulative_registers" if uploaded else "synthetic_cumulative_registers",
+        "tariffs": "synthetic_variable_tariffs",
+    }
+    if uploaded:
+        source["archive_data_origin"] = evidence["data_origin"]
+        source["data_origin"] = "uploaded_unverified"
+
     result = {
         "status": "unavailable",
         "mode": "monthly",
         "office_id": office.id,
-        "resource": resource,
+        "resource": prepared.resource,
         "unit": unit,
         "currency": "RUB",
         "timezone": office.timezone,
-        "source": {
-            **archive.evidence(),
-            "readings": "synthetic_cumulative_registers",
-            "tariffs": "synthetic_variable_tariffs",
-        },
-        "import": None,
+        "source": source,
+        "import": imported,
         "current": None,
         "reference": None,
         "comparison": None,
         "diagnosis": {"status": "unavailable", "reason": "monthly_totals_do_not_resolve_closed_hours"},
         "recommendations": [],
     }
-    if not applicable:
-        return {**result, "reason": "resource_not_applicable"}
-    meters = _primary_meters(archive, office, resource, unit, windows)
-    if not meters:
-        return {**result, "reason": "no_primary_cumulative_meter"}
+    if prepared.reason is not None:
+        return {**result, "reason": prepared.reason}
 
-    records = _readings(archive, {entry.meter.id for entry in meters}, windows)
-    with closing(ResourceStore(":memory:")) as store:
-        for entry in meters:
-            store.register_meter(entry)
-        register_archive_tariffs(store, archive, office, resource)
-        imported = import_rows(store, office.id, records)
-        boundaries = defaultdict(set)
-        for entry in meters:
-            boundaries[entry.meter.id].update(
-                datetime.fromisoformat(row["measured_at"])
-                for row in store.readings(entry.meter.id, confirmed_only=True)
-            )
-        current = _report(store, archive, office, meters, current_window, (start, end), boundaries)
-        reference = _report(
-            store, archive, office, meters, reference_window, (reference_start, reference_end), boundaries,
+    boundaries = defaultdict(set)
+    for entry in prepared.meters:
+        boundaries[entry.meter.id].update(
+            datetime.fromisoformat(row["measured_at"])
+            for row in store.readings(entry.meter.id, confirmed_only=True)
         )
+    current = _report(
+        store, archive, office, prepared.meters, prepared.current_window, prepared.current_dates, boundaries,
+    )
+    reference = _report(
+        store, archive, office, prepared.meters, prepared.reference_window, prepared.reference_dates, boundaries,
+    )
 
+    days = (prepared.current_dates[1] - prepared.current_dates[0]).days
+    ref_days = (prepared.reference_dates[1] - prepared.reference_dates[0]).days
     divisor, ref_divisor = (days, ref_days) if normalize_daily else (1, 1)
     quantity = _difference(current["quantity"], reference["quantity"], divisor, ref_divisor)
     same_tax_basis = current["tax_basis"] == reference["tax_basis"]
@@ -188,7 +239,6 @@ def run_monthly(
     return {
         **result,
         "status": status,
-        "import": imported,
         "current": current,
         "reference": reference,
         "comparison": {
@@ -201,3 +251,25 @@ def run_monthly(
             and reference["variable_charge_rub"] is not None else None,
         },
     }
+
+
+def run_monthly(
+    archive: DemoArchive,
+    office: Office,
+    *,
+    resource: str,
+    start: date,
+    end: date,
+    reference_start: date,
+    reference_end: date,
+    normalize_daily: bool = False,
+) -> dict:
+    """Import the bundled sample and compare complete calendar months."""
+    with closing(ResourceStore(":memory:")) as store:
+        prepared = prepare_monthly(
+            store, archive, office, resource=resource, start=start, end=end,
+            reference_start=reference_start, reference_end=reference_end,
+            normalize_daily=normalize_daily,
+        )
+        imported = import_rows(store, office.id, prepared.records) if prepared.reason is None else None
+        return report_monthly(store, archive, office, prepared, imported=imported)
