@@ -25,7 +25,8 @@ form.addEventListener("submit", async (event) => {
       body: JSON.stringify(Object.fromEntries(new FormData(form))),
     });
     if (!response.ok) throw new Error((await response.json()).error);
-    location.replace("/");
+    const passport = new URLSearchParams(location.search).get("passport");
+    location.replace(passport ? "/passport?" + new URLSearchParams({ office_id: passport }) : "/");
   } catch (error) {
     errorMessage.textContent = error.message;
     errorMessage.hidden = false;

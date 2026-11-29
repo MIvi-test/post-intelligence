@@ -318,6 +318,8 @@ function renderDetail(focus = false) {
   const ledger = !office.dataset_id && office.status !== "archived";
   display("office-energy-link", ledger);
   if (ledger) el("office-energy-link").href = "/office-energy?" + new URLSearchParams({ office_id: office.id });
+  el("office-passport-link").href = "/passport?" + new URLSearchParams({ office_id: office.id });
+  display("office-passport-link", true);
   text("card-title", office.name);
   text("card-subtitle", office.code + " · версия " + office.version);
   const details = Object.entries(fieldLabels).filter(([key]) => !["name", "code"].includes(key)).map(([key, label]) => {
