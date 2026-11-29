@@ -53,7 +53,7 @@ def _assessment_period(work, history, office, payload):
 
 def _rate(archive, tariff_id):
     tariff = archive.rates.get(tariff_id)
-    if not tariff or tariff.get("vat_mode") not in {"gross", "net"} or not tariff.get("unit_rate"):
+    if not tariff or tariff.get("vat_mode") not in {"gross", "gross_assumed", "net"} or not tariff.get("unit_rate"):
         return None, None
     return Decimal(tariff["unit_rate"]), tariff["vat_mode"]
 

@@ -33,12 +33,14 @@ from backend.simulation.navigation import compare_routes
 from demo.access import AccountConflict, AuthStore, InvalidCredentials
 from demo.energy_workflow import _encode
 from demo.import_history import ImportHistory
+from demo.incidents import IncidentService
 from demo.infrastructure_map import InfrastructureMap
 from demo.navigation import reference_case
 from demo.navigation_archive import ARCHIVE_OFFICES, build_archive_case
 from demo.office_registry import OfficeConflict, OfficeRegistry
 from demo.operations import TRANSITIONS, OperationsStore, WorkConflict
 from demo.savings_portfolio_data import portfolio_candidates, portfolio_evidence
+from demo.savings_verification import SavingsVerification
 from demo.simulation_closure import compare_closure
 from demo.simulation_crisis import compare_crisis
 from demo.simulation_history import SimulationHistory
@@ -67,6 +69,8 @@ STATIC_FILES = {
     "/operations.js": ("operations.js", "text/javascript; charset=utf-8"),
     "/navigation": ("navigation.html", "text/html; charset=utf-8"),
     "/navigation.js": ("navigation.js", "text/javascript; charset=utf-8"),
+    "/incidents": ("incidents.html", "text/html; charset=utf-8"),
+    "/incidents.js": ("incidents.js", "text/javascript; charset=utf-8"),
     "/infrastructure-map": ("infrastructure-map.html", "text/html; charset=utf-8"),
     "/infrastructure-map.css": ("infrastructure-map.css", "text/css; charset=utf-8"),
     "/infrastructure-map.js": ("infrastructure-map.js", "text/javascript; charset=utf-8"),
@@ -231,6 +235,9 @@ class WebDemo:
             lifetime.callback(self.simulation_history.close)
             self.operations = OperationsStore(self.database)
             lifetime.callback(self.operations.close)
+            self.incidents = IncidentService(self)
+            self.savings_verification = SavingsVerification(self.database)
+            lifetime.callback(self.savings_verification.close)
             self._lifetime = lifetime.pop_all()
 
     def close(self):
@@ -467,6 +474,8 @@ class WebDemo:
         case = payload.get("case")
         if case == "reference":
             return compare_routes(reference_case(payload))
+        if case == "incidents":
+            return self.incidents.compare_routes(payload)
         if case == "archive":
             if not self.navigation_options()["archive_available"]:
                 raise PermissionError("Архивный маршрут доступен при наличии доступа ко всем ОПС набора.")
@@ -500,7 +509,17 @@ class WebDemo:
     def work_card(self, work_id):
         row = self.operations.get_work(work_id)
         office = self._work_office(row["office_id"])
-        return {"work": self._work_rights(row, office), "history": self.operations.history(work_id)}
+        return {"work": self._work_rights(row, office), "history": self.operations.history(work_id),
+                "savings": self.savings_verification.get(work_id)}
+
+    def work_savings(self, payload):
+        row = self.operations.get_work(payload["id"])
+        office = self._work_office(row["office_id"], writing=True, action="operations.verify")
+        result = self.savings_verification.save(
+            row, self.operations.history(row["id"]), office, payload, archive=self.archive,
+            import_history=self.import_history, actor=self._actor_name(),
+        )
+        return {"savings": result}
 
     def create_work(self, payload):
         office = self._work_office(payload["office_id"], writing=True, action="operations.create")
@@ -834,6 +853,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, self.server.app.savings_portfolio_options())
             elif path == "/api/operations/offices":
                 self._json(HTTPStatus.OK, self.server.app.operations_offices())
+            elif path == "/api/incidents":
+                self._json(HTTPStatus.OK, self.server.app.incidents.list(query))
             elif path == "/api/operations":
                 self._json(HTTPStatus.OK, self.server.app.work_list(query))
             elif path == "/api/operations/templates":
@@ -902,6 +923,8 @@ class Handler(BaseHTTPRequestHandler):
         commands = {"/api/demo": app.demo, "/api/preview": app.preview, "/api/confirm": app.confirm,
                     "/api/registry/create": app.create_office, "/api/registry/update": app.update_office,
                     "/api/operations/create": app.create_work, "/api/operations/transition": app.transition_work,
+                    "/api/operations/savings": app.work_savings,
+                    "/api/incidents/register": app.incidents.register, "/api/incidents/work": app.incidents.create_work,
                     "/api/operations/template": app.create_template,
                     "/api/operations/template/update": app.update_template,
                     "/api/operations/generate": app.generate_work, "/api/access/users": app.create_user,

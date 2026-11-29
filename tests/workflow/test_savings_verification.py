@@ -32,8 +32,8 @@ class SavingsVerificationTests(unittest.TestCase):
             },
         }
         archive = SimpleNamespace(rates={
-            "prior": {"vat_mode": "gross", "unit_rate": "2"},
-            "current": {"vat_mode": "gross", "unit_rate": "3"},
+            "prior": {"vat_mode": "gross_assumed", "unit_rate": "2"},
+            "current": {"vat_mode": "gross_assumed", "unit_rate": "3"},
         })
         imports = SimpleNamespace(get=lambda _: saved)
         payload = {"import_token": "batch", "comparability_note": "Сопоставимые условия."}
