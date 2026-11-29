@@ -109,6 +109,14 @@
           <label class="field">Конец периода (не включается)<input name="end" type="date" required></label>
           <div><button class="button button-primary">Рассчитать</button></div>
         </form>
+        <details>
+          <summary>Распознать показание с фото</summary>
+          <p>Выберите счётчик в форме выше. На фото должна быть только строка показания. Сверьте предложенное число с фотографией.</p>
+          <label class="field">Фото JPEG или PNG до 4 МБ<input id="meter-photo" type="file" accept="image/jpeg,image/png"></label>
+          <p><img id="meter-photo-preview" width="280" alt="Фото строки показания" hidden></p>
+          <button id="recognize" class="button button-subtle" type="button" disabled>Распознать</button>
+          <ul id="ocr-candidates" aria-live="polite"></ul>
+        </details>
         <ul id="calculation-result" role="status"></ul>
       </section>
     </div>
