@@ -4,10 +4,10 @@ import hashlib
 import hmac
 import re
 import secrets
-import sqlite3
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+
+from backend.database import Database, install_schema, write_transaction
 
 
 PASSWORD_ITERATIONS = 600_000
@@ -65,15 +65,15 @@ CREATE TABLE IF NOT EXISTS access_user (
     role TEXT NOT NULL,
     office_id TEXT,
     region_id TEXT,
-    password_digest BLOB NOT NULL,
-    salt BLOB NOT NULL,
+    password_digest BYTEA NOT NULL,
+    salt BYTEA NOT NULL,
     iterations INTEGER NOT NULL,
-    created_at REAL NOT NULL
+    created_at DOUBLE PRECISION NOT NULL
 );
 CREATE TABLE IF NOT EXISTS access_session (
-    token_digest BLOB PRIMARY KEY,
+    token_digest BYTEA PRIMARY KEY,
     username TEXT NOT NULL REFERENCES access_user(username),
-    expires_at REAL NOT NULL
+    expires_at DOUBLE PRECISION NOT NULL
 );
 CREATE INDEX IF NOT EXISTS access_session_expiry ON access_session(expires_at);
 """
@@ -121,13 +121,15 @@ def _token_digest(token):
 
 
 class AuthStore:
-    def __init__(self, path, *, clock=None, session_seconds=SESSION_SECONDS):
+    def __init__(self, database: Database, *, clock=None, session_seconds=SESSION_SECONDS):
         if type(session_seconds) is not int or session_seconds < 1:
             raise ValueError("session_seconds must be a positive integer")
-        self.db = sqlite3.connect(path, isolation_level=None)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys = ON")
-        self.db.executescript(_SCHEMA)
+        self.db = database.connect()
+        try:
+            install_schema(self.db, _SCHEMA)
+        except BaseException:
+            self.db.close()
+            raise
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.session_seconds = session_seconds
         self._dummy_salt = secrets.token_bytes(16)
@@ -142,24 +144,13 @@ class AuthStore:
             raise ValueError("clock must return a timezone-aware datetime")
         return now.timestamp()
 
-    @contextmanager
-    def _transaction(self):
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
-            yield
-        except BaseException:
-            self.db.rollback()
-            raise
-        else:
-            self.db.commit()
-
     def _insert_user(self, actor, password, now):
         salt = secrets.token_bytes(16)
         digest = _password_digest(password, salt, PASSWORD_ITERATIONS)
         self.db.execute(
             """INSERT INTO access_user
                (username,role,office_id,region_id,password_digest,salt,iterations,created_at)
-               VALUES (?,?,?,?,?,?,?,?)""",
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
             (actor.username, actor.role, actor.office_id, actor.region_id,
              digest, salt, PASSWORD_ITERATIONS, now),
         )
@@ -170,8 +161,8 @@ class AuthStore:
         password_bytes = _password_bytes(password)
         if password_bytes is None:
             raise ValueError("password must contain 8 to 1024 Unicode characters")
-        with self._transaction():
-            existing = self.db.execute("SELECT 1 FROM access_user WHERE username=?", (username,)).fetchone()
+        with write_transaction(self.db):
+            existing = self.db.execute("SELECT 1 FROM access_user WHERE username=%s", (username,)).fetchone()
             if existing:
                 raise AccountConflict("username is already assigned")
             self._insert_user(actor, password_bytes, self._now())
@@ -187,11 +178,11 @@ class AuthStore:
             _actor("admin", "admin", None, None),
         )
         added = 0
-        with self._transaction():
+        with write_transaction(self.db):
             now = self._now()
             password = DEMO_PASSWORD.encode("utf-8")
             for actor in actors:
-                if self.db.execute("SELECT 1 FROM access_user WHERE username=?", (actor.username,)).fetchone():
+                if self.db.execute("SELECT 1 FROM access_user WHERE username=%s", (actor.username,)).fetchone():
                     continue
                 self._insert_user(actor, password, now)
                 added += 1
@@ -200,7 +191,7 @@ class AuthStore:
     def login(self, username, password) -> str:
         row = None
         if isinstance(username, str) and _USERNAME.fullmatch(username):
-            row = self.db.execute("SELECT * FROM access_user WHERE username=?", (username,)).fetchone()
+            row = self.db.execute("SELECT * FROM access_user WHERE username=%s", (username,)).fetchone()
         encoded = _password_bytes(password)
         salt = row["salt"] if row is not None else self._dummy_salt
         expected = row["password_digest"] if row is not None else self._dummy_digest
@@ -210,11 +201,11 @@ class AuthStore:
             raise InvalidCredentials("Invalid username or password.")
 
         token = secrets.token_urlsafe(32)
-        with self._transaction():
+        with write_transaction(self.db):
             now = self._now()
-            self.db.execute("DELETE FROM access_session WHERE expires_at<=?", (now,))
+            self.db.execute("DELETE FROM access_session WHERE expires_at<=%s", (now,))
             self.db.execute(
-                "INSERT INTO access_session(token_digest,username,expires_at) VALUES (?,?,?)",
+                "INSERT INTO access_session(token_digest,username,expires_at) VALUES (%s,%s,%s)",
                 (_token_digest(token), row["username"], now + self.session_seconds),
             )
         return token
@@ -226,7 +217,7 @@ class AuthStore:
         row = self.db.execute(
             """SELECT u.username,u.role,u.office_id,u.region_id FROM access_session s
                JOIN access_user u ON u.username=s.username
-               WHERE s.token_digest=? AND s.expires_at>?""",
+               WHERE s.token_digest=%s AND s.expires_at>%s""",
             (digest, self._now()),
         ).fetchone()
         return Actor(**dict(row)) if row is not None else None
@@ -234,4 +225,4 @@ class AuthStore:
     def logout(self, token):
         digest = _token_digest(token)
         if digest is not None:
-            self.db.execute("DELETE FROM access_session WHERE token_digest=?", (digest,))
+            self.db.execute("DELETE FROM access_session WHERE token_digest=%s", (digest,))

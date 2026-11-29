@@ -1,15 +1,14 @@
-"""Local SQLite registry with versioned office cards."""
+"""Local PostgreSQL registry with versioned office cards."""
 
 from collections.abc import Iterable, Mapping
-from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import json
-from pathlib import Path
 import re
-import sqlite3
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from backend.database import Database, IntegrityError, install_schema, write_transaction
 
 
 class OfficeNotFound(LookupError):
@@ -22,8 +21,8 @@ class OfficeConflict(ValueError):
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS registry_office (
-    id TEXT PRIMARY KEY,
-    code_key TEXT NOT NULL UNIQUE,
+    id TEXT COLLATE "C" PRIMARY KEY,
+    code_key TEXT COLLATE "C" NOT NULL UNIQUE,
     region_id TEXT NOT NULL,
     kind TEXT NOT NULL,
     status TEXT NOT NULL,
@@ -35,7 +34,7 @@ CREATE TABLE IF NOT EXISTS registry_office (
 CREATE INDEX IF NOT EXISTS registry_office_filters
     ON registry_office (region_id, kind, status, code_key);
 CREATE TABLE IF NOT EXISTS registry_revision (
-    office_id TEXT NOT NULL REFERENCES registry_office(id),
+    office_id TEXT COLLATE "C" NOT NULL REFERENCES registry_office(id),
     version INTEGER NOT NULL CHECK (version >= 1),
     actor TEXT NOT NULL,
     valid_from TEXT NOT NULL,
@@ -157,36 +156,28 @@ def _result(row):
 
 
 class OfficeRegistry:
-    """Store current cards and immutable revisions in a SQLite database."""
+    """Store current cards and immutable revisions in a PostgreSQL database."""
 
-    def __init__(self, path: Path | str):
-        self._db = sqlite3.connect(path, timeout=5)
-        self._db.row_factory = sqlite3.Row
-        self._db.execute("PRAGMA foreign_keys = ON")
-        self._db.executescript(_SCHEMA)
+    def __init__(self, database: Database):
+        self._db = database.connect()
+        try:
+            install_schema(self._db, _SCHEMA)
+        except BaseException:
+            self._db.close()
+            raise
 
     def close(self):
         self._db.close()
 
-    @contextmanager
-    def _write(self):
-        self._db.execute("BEGIN IMMEDIATE")
-        try:
-            yield
-            self._db.commit()
-        except BaseException:
-            self._db.rollback()
-            raise
-
     def _insert(self, office_id, data, dataset_id, actor, stamp):
         encoded = _json(data)
         self._db.execute(
-            "INSERT INTO registry_office VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)",
+            "INSERT INTO registry_office VALUES (%s, %s, %s, %s, %s, %s, %s, 1, %s)",
             (office_id, data["code"].casefold(), data["region_id"], data["type"], data["status"],
              self._search_text(data), dataset_id, encoded),
         )
         self._db.execute(
-            "INSERT INTO registry_revision VALUES (?, 1, ?, ?, ?)",
+            "INSERT INTO registry_revision VALUES (%s, 1, %s, %s, %s)",
             (office_id, actor, stamp, encoded),
         )
 
@@ -197,19 +188,19 @@ class OfficeRegistry:
     def seed(self, rows: Iterable[Mapping], dataset_id: str) -> int:
         """Import a dataset once, preserving any current edited cards."""
         dataset_id = _clean_text(dataset_id, "dataset_id", 150, required=True)
-        with self._write():
-            if self._db.execute("SELECT 1 FROM registry_archive WHERE dataset_id = ?", (dataset_id,)).fetchone():
+        with write_transaction(self._db):
+            if self._db.execute("SELECT 1 FROM registry_archive WHERE dataset_id = %s", (dataset_id,)).fetchone():
                 return 0
             stamp = _utc_now()
             inserted = 0
             for row in rows:
                 key = _office_id(row.get("id"))
-                if self._db.execute("SELECT 1 FROM registry_office WHERE id = ?", (key,)).fetchone():
+                if self._db.execute("SELECT 1 FROM registry_office WHERE id = %s", (key,)).fetchone():
                     continue
                 data = _normalize({field: row[field] for field in _FIELDS if field in row})
                 self._insert(key, data, dataset_id, "seed:" + dataset_id, stamp)
                 inserted += 1
-            self._db.execute("INSERT INTO registry_archive VALUES (?, ?)", (dataset_id, stamp))
+            self._db.execute("INSERT INTO registry_archive VALUES (%s, %s)", (dataset_id, stamp))
             return inserted
 
     @staticmethod
@@ -219,7 +210,7 @@ class OfficeRegistry:
         if status is not None:
             if not isinstance(status, str) or status not in _STATUSES:
                 raise ValueError("Неизвестный статус отделения.")
-            conditions.append("status = ?")
+            conditions.append("status = %s")
             parameters.append(status)
         elif not include_archived:
             conditions.append("status != 'archived'")
@@ -227,10 +218,10 @@ class OfficeRegistry:
             ("region_id", region_id), ("kind", kind), ("id", scope_id), ("region_id", scope_region),
         ):
             if match:
-                conditions.append(f"{column} = ?")
+                conditions.append(f"{column} = %s")
                 parameters.append(match)
         for token in _clean_text(query, "query", 400).casefold().split():
-            conditions.append("instr(search_text, ?) > 0")
+            conditions.append("strpos(search_text, %s) > 0")
             parameters.append(token)
         return " WHERE " + " AND ".join(conditions) if conditions else "", parameters
 
@@ -244,7 +235,7 @@ class OfficeRegistry:
                                         include_archived=include_archived, status=status,
                                         scope_id=scope_id, scope_region=scope_region)
         rows = self._db.execute(
-            "SELECT * FROM registry_office" + where + " ORDER BY code_key, id LIMIT ? OFFSET ?",
+            "SELECT * FROM registry_office" + where + " ORDER BY code_key, id LIMIT %s OFFSET %s",
             (*parameters, limit, offset),
         )
         return [_result(row) for row in rows]
@@ -256,10 +247,13 @@ class OfficeRegistry:
         where, parameters = self._where(query=query, region_id=region_id, kind=kind,
                                         include_archived=include_archived, status=status,
                                         scope_id=scope_id, scope_region=scope_region)
-        return self._db.execute("SELECT COUNT(*) FROM registry_office" + where, parameters).fetchone()[0]
+        row = self._db.execute(
+            "SELECT COUNT(*) AS total FROM registry_office" + where, parameters,
+        ).fetchone()
+        return row["total"]
 
     def get(self, office_id: str) -> dict:
-        row = self._db.execute("SELECT * FROM registry_office WHERE id = ?", (office_id,)).fetchone()
+        row = self._db.execute("SELECT * FROM registry_office WHERE id = %s", (office_id,)).fetchone()
         if row is None:
             raise OfficeNotFound("Отделение не найдено.")
         return _result(row)
@@ -273,10 +267,10 @@ class OfficeRegistry:
             data["code"] if _ID.fullmatch(data["code"]) else uuid4().hex
         )
         try:
-            with self._write():
+            with write_transaction(self._db):
                 self._insert(office_id, data, None, actor, _utc_now())
                 return self.get(office_id)
-        except sqlite3.IntegrityError as error:
+        except IntegrityError as error:
             raise OfficeConflict("Отделение с таким кодом или идентификатором уже существует.") from error
 
     def update(self, office_id: str, payload: Mapping, expected_version: int, actor: str) -> dict:
@@ -286,7 +280,7 @@ class OfficeRegistry:
         if not isinstance(payload, Mapping):
             raise ValueError("Изменения карточки должны быть объектом.")
         try:
-            with self._write():
+            with write_transaction(self._db):
                 current = self.get(office_id)
                 if current["version"] != expected_version:
                     raise OfficeConflict("Карточка уже изменилась. Откройте актуальную версию.")
@@ -299,24 +293,24 @@ class OfficeRegistry:
                 encoded = _json(data)
                 self._db.execute(
                     """UPDATE registry_office
-                       SET code_key = ?, region_id = ?, kind = ?, status = ?,
-                           search_text = ?, version = ?, payload = ?
-                       WHERE id = ?""",
+                       SET code_key = %s, region_id = %s, kind = %s, status = %s,
+                           search_text = %s, version = %s, payload = %s
+                       WHERE id = %s""",
                     (data["code"].casefold(), data["region_id"], data["type"], data["status"],
                      self._search_text(data), version, encoded, office_id),
                 )
                 self._db.execute(
-                    "INSERT INTO registry_revision VALUES (?, ?, ?, ?, ?)",
+                    "INSERT INTO registry_revision VALUES (%s, %s, %s, %s, %s)",
                     (office_id, version, actor, stamp, encoded),
                 )
                 return self.get(office_id)
-        except sqlite3.IntegrityError as error:
+        except IntegrityError as error:
             raise OfficeConflict("Отделение с таким кодом уже существует.") from error
 
     def history(self, office_id: str) -> list[dict]:
         office = self.get(office_id)
         rows = self._db.execute(
-            """SELECT * FROM registry_revision WHERE office_id = ?
+            """SELECT * FROM registry_revision WHERE office_id = %s
                ORDER BY version DESC""",
             (office_id,),
         )

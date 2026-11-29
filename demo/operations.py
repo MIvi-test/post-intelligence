@@ -1,13 +1,13 @@
 """Local work calendar with audited transitions and recurring templates."""
 
 import json
-import sqlite3
 from calendar import monthrange
 from collections.abc import Mapping
-from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta, timezone
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from backend.database import Database, install_schema, write_transaction
 
 
 SCHEDULED = frozenset(("planned", "assigned", "accepted", "in_progress", "rejected"))
@@ -207,11 +207,13 @@ CREATE TABLE IF NOT EXISTS operations_event (
 class OperationsStore:
     """Persist work and templates. The caller checks authority and office access."""
 
-    def __init__(self, path, *, clock=None):
-        self.db = sqlite3.connect(path, isolation_level=None)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys = ON")
-        self.db.executescript(_SCHEMA)
+    def __init__(self, database: Database, *, clock=None):
+        self.db = database.connect()
+        try:
+            install_schema(self.db, _SCHEMA)
+        except BaseException:
+            self.db.close()
+            raise
         self.clock = clock or (lambda: datetime.now(timezone.utc))
 
     def close(self):
@@ -220,19 +222,8 @@ class OperationsStore:
     def _now(self):
         return _timestamp(self.clock(), "clock")
 
-    @contextmanager
-    def _transaction(self):
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
-            yield
-        except BaseException:
-            self.db.rollback()
-            raise
-        else:
-            self.db.commit()
-
     def _work_row(self, work_id):
-        row = self.db.execute("SELECT * FROM operations_work WHERE id = ?", (work_id,)).fetchone()
+        row = self.db.execute("SELECT * FROM operations_work WHERE id = %s", (work_id,)).fetchone()
         if row is None:
             raise WorkNotFound(f"Unknown work: {work_id}")
         return dict(row)
@@ -241,7 +232,7 @@ class OperationsStore:
         self.db.execute(
             """INSERT INTO operations_event
                (work_id,version,previous_status,status,actor,recorded_at,assignee,note)
-               VALUES (?,?,?,?,?,?,?,?)""",
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
             (work["id"], work["version"], previous, work["status"], actor, _utc(now), work["assignee"], note),
         )
 
@@ -257,8 +248,9 @@ class OperationsStore:
             """INSERT INTO operations_work
                (id,office_id,work_type,title,description,asset_id,assignee,planned_at,planned_day,due_at,
                 status,version,template_id,template_version,period_key)
-               VALUES (:id,:office_id,:work_type,:title,:description,:asset_id,:assignee,:planned_at,:planned_day,
-                       :due_at,:status,:version,:template_id,:template_version,:period_key)""",
+               VALUES (%(id)s, %(office_id)s, %(work_type)s, %(title)s, %(description)s, %(asset_id)s,
+                       %(assignee)s, %(planned_at)s, %(planned_day)s, %(due_at)s, %(status)s, %(version)s,
+                       %(template_id)s, %(template_version)s, %(period_key)s)""",
             row,
         )
         self._event(row, actor, now)
@@ -271,7 +263,7 @@ class OperationsStore:
         due = _timestamp(payload.get("due_at"), "due_at")
         if _utc(due) < _utc(planned):
             raise ValueError("due_at must not be before planned_at")
-        with self._transaction():
+        with write_transaction(self.db):
             now = self._now()
             return self._with_due(self._insert_work(fields, planned, due, actor, now), now)
 
@@ -296,9 +288,9 @@ class OperationsStore:
         query = "SELECT * FROM operations_work WHERE 1=1"
         params = []
         for condition, value in (
-            ("office_id = ?", office_id), ("status = ?", status),
-            ("planned_day >= ?", left.isoformat() if left is not None else None),
-            ("planned_day < ?", right.isoformat() if right is not None else None),
+            ("office_id = %s", office_id), ("status = %s", status),
+            ("planned_day >= %s", left.isoformat() if left is not None else None),
+            ("planned_day < %s", right.isoformat() if right is not None else None),
         ):
             if value is not None:
                 query += " AND " + condition
@@ -310,7 +302,7 @@ class OperationsStore:
         actor = _text(actor, "actor")
         assignee = _text(assignee, "assignee", optional=True)
         note = _text(note, "note", optional=True)
-        with self._transaction():
+        with write_transaction(self.db):
             work = self._work_row(work_id)
             _version(expected_version, work["version"])
             if status not in TRANSITIONS[work["status"]]:
@@ -324,7 +316,7 @@ class OperationsStore:
             now = self._now()
             new = {**work, "status": status, "assignee": assignee, "version": work["version"] + 1}
             self.db.execute(
-                "UPDATE operations_work SET status=?,assignee=?,version=? WHERE id=?",
+                "UPDATE operations_work SET status=%s,assignee=%s,version=%s WHERE id=%s",
                 (status, assignee, new["version"], work_id),
             )
             self._event(new, actor, now, previous=work["status"], note=note)
@@ -333,14 +325,14 @@ class OperationsStore:
     def history(self, work_id):
         self._work_row(work_id)
         return [dict(row) for row in self.db.execute(
-            "SELECT * FROM operations_event WHERE work_id=? ORDER BY version", (work_id,),
+            "SELECT * FROM operations_event WHERE work_id=%s ORDER BY version", (work_id,),
         )]
 
     def _template(self, template_id):
         row = self.db.execute(
             """SELECT t.id AS id,r.version,r.effective_on,r.actor,r.recorded_at,r.settings
                FROM operations_template t JOIN operations_template_revision r
-               ON r.template_id=t.id AND r.version=t.version WHERE t.id=?""",
+               ON r.template_id=t.id AND r.version=t.version WHERE t.id=%s""",
             (template_id,),
         ).fetchone()
         if row is None:
@@ -360,7 +352,7 @@ class OperationsStore:
         query = "SELECT id FROM operations_template"
         params = ()
         if office_id is not None:
-            query += " WHERE office_id=?"
+            query += " WHERE office_id=%s"
             params = (office_id,)
         rows = self.db.execute(query + " ORDER BY id", params).fetchall()
         templates = [self._template(row["id"]) for row in rows]
@@ -369,7 +361,7 @@ class OperationsStore:
     def _add_template_revision(self, template_id, version, settings, effective, actor, now):
         self.db.execute(
             """INSERT INTO operations_template_revision
-               (template_id,version,effective_on,actor,recorded_at,settings) VALUES (?,?,?,?,?,?)""",
+               (template_id,version,effective_on,actor,recorded_at,settings) VALUES (%s,%s,%s,%s,%s,%s)""",
             (template_id, version, effective.isoformat(), actor, _utc(now), json.dumps(settings, ensure_ascii=False)),
         )
 
@@ -377,9 +369,9 @@ class OperationsStore:
         actor = _text(actor, "actor")
         settings = _template_fields(payload)
         template_id = uuid4().hex
-        with self._transaction():
+        with write_transaction(self.db):
             self.db.execute(
-                "INSERT INTO operations_template (id,office_id,version) VALUES (?,?,1)",
+                "INSERT INTO operations_template (id,office_id,version) VALUES (%s,%s,1)",
                 (template_id, settings["office_id"]),
             )
             self._add_template_revision(
@@ -391,7 +383,7 @@ class OperationsStore:
         actor = _text(actor, "actor")
         if not isinstance(payload, Mapping):
             raise ValueError("template changes must be an object")
-        with self._transaction():
+        with write_transaction(self.db):
             old = self._template(template_id)
             _version(expected_version, old["version"])
             allowed = set(_template_fields(old)) | {"effective_on"}
@@ -411,14 +403,14 @@ class OperationsStore:
                 raise ValueError("template revisions cannot take effect before today or an existing revision")
             version = old["version"] + 1
             self._add_template_revision(template_id, version, settings, effective, actor, now)
-            self.db.execute("UPDATE operations_template SET version=? WHERE id=?", (version, template_id))
+            self.db.execute("UPDATE operations_template SET version=%s WHERE id=%s", (version, template_id))
             return self._template(template_id)
 
     def template_history(self, template_id):
         self._template(template_id)
         return [self._unpack_revision(row) for row in self.db.execute(
             """SELECT template_id AS id,version,effective_on,actor,recorded_at,settings
-               FROM operations_template_revision WHERE template_id=? ORDER BY version""",
+               FROM operations_template_revision WHERE template_id=%s ORDER BY version""",
             (template_id,),
         )]
 
@@ -429,7 +421,7 @@ class OperationsStore:
             raise ValueError("end must be later than start")
         actor = _text(actor, "actor")
         created = []
-        with self._transaction():
+        with write_transaction(self.db):
             now = self._now()
             for template in self.list_templates(office_id=office_id, include_inactive=True):
                 revisions = self.template_history(template["id"])
@@ -447,8 +439,8 @@ class OperationsStore:
         wall_time = time.fromisoformat(settings["time_of_day"])
         for key, day in _occurrences(settings, start, end):
             existing = self.db.execute(
-                """SELECT 1 FROM operations_work WHERE template_id=?
-                   AND (period_key=? OR planned_day=?) LIMIT 1""",
+                """SELECT 1 FROM operations_work WHERE template_id=%s
+                   AND (period_key=%s OR planned_day=%s) LIMIT 1""",
                 (settings["id"], key, day.isoformat()),
             ).fetchone()
             if existing:

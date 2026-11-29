@@ -1,8 +1,7 @@
 from contextlib import closing
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest import TestCase
 
+from backend.database import Database
 from demo.office_registry import OfficeConflict, OfficeNotFound, OfficeRegistry
 
 
@@ -24,28 +23,29 @@ OFFICE = {
 
 
 class OfficeRegistryTest(TestCase):
+    def setUp(self):
+        self.database = Database().temporary()
+        self.addCleanup(self.database.drop)
 
     def test_seed_is_idempotent_and_revisions_survive_restart(self):
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "registry.sqlite"
-            with closing(OfficeRegistry(path)) as registry:
-                self.assertEqual(registry.seed([OFFICE], "snapshot"), 1)
-                stored = registry.update("OPS-001", {"name": "Новое название"}, 1, "operator")
-                self.assertEqual(stored["version"], 2)
+        with closing(OfficeRegistry(self.database)) as registry:
+            self.assertEqual(registry.seed([OFFICE], "snapshot"), 1)
+            stored = registry.update("OPS-001", {"name": "Новое название"}, 1, "operator")
+            self.assertEqual(stored["version"], 2)
 
-            with closing(OfficeRegistry(path)) as registry:
-                self.assertEqual(registry.seed([OFFICE], "snapshot"), 0)
-                stored = registry.get("OPS-001")
-                self.assertEqual(stored["name"], "Новое название")
-                self.assertEqual(stored["area_m2"], "100")
-                version2, version1 = registry.history("OPS-001")
-                self.assertEqual(version2["actor"], "operator")
-                self.assertEqual(version1["valid_until"], version2["valid_from"])
-                self.assertEqual(version1["name"], "Тестовое отделение")
-                self.assertIsNone(version2["valid_until"])
+        with closing(OfficeRegistry(self.database)) as registry:
+            self.assertEqual(registry.seed([OFFICE], "snapshot"), 0)
+            stored = registry.get("OPS-001")
+            self.assertEqual(stored["name"], "Новое название")
+            self.assertEqual(stored["area_m2"], "100")
+            version2, version1 = registry.history("OPS-001")
+            self.assertEqual(version2["actor"], "operator")
+            self.assertEqual(version1["valid_until"], version2["valid_from"])
+            self.assertEqual(version1["name"], "Тестовое отделение")
+            self.assertIsNone(version2["valid_until"])
 
     def test_search_filters_archive_and_stale_update(self):
-        with closing(OfficeRegistry(":memory:")) as registry:
+        with closing(OfficeRegistry(self.database)) as registry:
             registry.create(OFFICE, "operator")
             registry.create({**OFFICE, "id": "OPS-002", "code": "002", "region_id": "R2"}, "operator")
             self.assertEqual(registry.count_offices(query="морская ОТДЕЛЕНИЕ", kind="city"), 2)
@@ -60,7 +60,7 @@ class OfficeRegistryTest(TestCase):
             self.assertEqual(registry.list_offices(status="archived")[0]["id"], "OPS-001")
 
     def test_validates_dimensions_timezone_and_identity(self):
-        with closing(OfficeRegistry(":memory:")) as registry:
+        with closing(OfficeRegistry(self.database)) as registry:
             with self.assertRaises(ValueError):
                 registry.create({**OFFICE, "heated_area_m2": "101"}, "operator")
             with self.assertRaises(ValueError):
