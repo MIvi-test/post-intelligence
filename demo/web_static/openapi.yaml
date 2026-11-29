@@ -1145,6 +1145,7 @@ paths:
       summary: Получить показатели инфраструктуры
       parameters:
         - {name: as_of, in: query, schema: {type: string, format: date}}
+        - {name: run_id, in: query, description: Сохранённый запуск. Дата берётся из его снимка., schema: {type: string}}
       responses:
         '200':
           description: Успешный ответ
@@ -1152,7 +1153,7 @@ paths:
             application/json: {schema: {type: object, properties: {dataset_id: {type: string}, as_of: {type: string, format: date},
                   date_min: {type: string, format: date}, date_max: {type: string, format: date}, horizon_days: {type: integer,
                     minimum: 1}, offices: {type: array, items: {type: object}}, regions: {type: array, items: {type: object}},
-                  summary: {type: object}}, required: [dataset_id, as_of, date_min, date_max, horizon_days, offices, regions,
+                  summary: {type: object}, scenario: {type: [object, 'null']}}, required: [dataset_id, as_of, date_min, date_max, horizon_days, offices, regions,
                   summary]}}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}

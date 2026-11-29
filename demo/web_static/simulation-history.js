@@ -83,6 +83,7 @@ async function loadHistory(reset = false) {
 
 function renderHistoryRun(payload) {
   const { run, result } = payload;
+  document.querySelector("#history-map").href = "/infrastructure-map?" + new URLSearchParams({ run_id: run.id });
   selectedRun = payload;
   document.querySelector("#history-meta").textContent = `Запуск ${run.id} · ОПС ${run.office_id} · Срез ${run.as_of} · ${run.forecast_only ? "Прогноз" : "Замена"} · Создан ${historyDate(run.created_at)}`;
   const versions = Object.entries(result.versions || {}).map(([name, value]) => `${name}: ${value}`).join(", ") || "н/д";
