@@ -190,6 +190,21 @@ CREATE TABLE IF NOT EXISTS operations_work (
     UNIQUE(template_id, planned_day)
 );
 CREATE INDEX IF NOT EXISTS operations_work_calendar ON operations_work(office_id, planned_day, due_at);
+CREATE INDEX IF NOT EXISTS operations_work_deadlines ON operations_work(office_id, due_at);
+CREATE TABLE IF NOT EXISTS operations_notification (
+    id TEXT PRIMARY KEY,
+    work_id TEXT NOT NULL REFERENCES operations_work(id),
+    kind TEXT NOT NULL CHECK (kind IN ('reminder', 'escalation')),
+    due_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(work_id, kind, due_at)
+);
+CREATE TABLE IF NOT EXISTS operations_notification_read (
+    notification_id TEXT NOT NULL REFERENCES operations_notification(id),
+    username TEXT NOT NULL,
+    read_at TEXT NOT NULL,
+    PRIMARY KEY(notification_id, username)
+);
 CREATE TABLE IF NOT EXISTS operations_event (
     work_id TEXT NOT NULL REFERENCES operations_work(id),
     version INTEGER NOT NULL,
@@ -297,6 +312,45 @@ class OperationsStore:
                 params.append(value)
         query += " ORDER BY planned_at,id"
         return [self._with_due(dict(row), now) for row in self.db.execute(query, params)]
+
+    def notifications(self, office_id, username, *, can_assign=False, demo=False, read_id=None):
+        """Materialize the current deadline alerts and return the actor's unread inbox."""
+        now = self._now()
+        when = _utc(now)
+        with write_transaction(self.db):
+            self.db.execute(
+                """INSERT INTO operations_notification (id, work_id, kind, due_at, created_at)
+                   SELECT gen_random_uuid()::text, id, CASE WHEN due_at < %s THEN 'escalation' ELSE 'reminder' END,
+                          due_at, %s
+                   FROM operations_work WHERE office_id = %s AND status = ANY(%s) AND due_at <= %s
+                   ON CONFLICT (work_id, kind, due_at) DO NOTHING""",
+                (when, when, office_id, sorted(SCHEDULED), _utc(now + timedelta(days=1))),
+            )
+            rows = self.db.execute(
+                """SELECT n.id, n.kind, n.created_at, w.id AS work_id, w.title, w.planned_day, w.due_at, w.assignee
+                   FROM operations_notification n JOIN operations_work w
+                     ON w.id = n.work_id AND w.due_at = n.due_at
+                   LEFT JOIN operations_notification_read r ON r.notification_id = n.id AND r.username = %(user)s
+                   WHERE w.office_id = %(office)s AND w.status = ANY(%(active)s)
+                     AND ((n.kind = 'escalation' AND w.due_at < %(now)s AND %(manager)s
+                           AND (%(demo)s OR w.assignee IS DISTINCT FROM %(user)s))
+                       OR (n.kind = 'reminder' AND w.due_at >= %(now)s AND w.due_at <= %(until)s
+                           AND (%(demo)s OR w.assignee = %(user)s OR (w.assignee IS NULL AND %(manager)s))))
+                     AND CASE WHEN %(read_id)s::text IS NULL THEN r.notification_id IS NULL ELSE n.id = %(read_id)s END
+                   ORDER BY (n.kind = 'escalation') DESC, w.due_at, n.id LIMIT 50""",
+                {"office": office_id, "active": sorted(SCHEDULED), "now": when,
+                 "until": _utc(now + timedelta(days=1)), "user": username,
+                 "manager": can_assign, "demo": demo, "read_id": read_id},
+            ).fetchall()
+            if read_id is None:
+                return rows
+            if not rows:
+                raise WorkNotFound("Уведомление недоступно.")
+            self.db.execute(
+                """INSERT INTO operations_notification_read (notification_id, username, read_at)
+                   VALUES (%s, %s, %s) ON CONFLICT DO NOTHING""",
+                (read_id, username, when),
+            )
 
     def transition(self, work_id, status, expected_version, actor, *, assignee=None, note=None):
         actor = _text(actor, "actor")
