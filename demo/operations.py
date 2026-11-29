@@ -1,0 +1,463 @@
+"""Local work calendar with audited transitions and recurring templates."""
+
+import json
+import sqlite3
+from calendar import monthrange
+from collections.abc import Mapping
+from contextlib import contextmanager
+from datetime import date, datetime, time, timedelta, timezone
+from uuid import uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+
+SCHEDULED = frozenset(("planned", "assigned", "accepted", "in_progress", "rejected"))
+TRANSITIONS = {
+    "planned": {"assigned", "cancelled"},
+    "assigned": {"accepted", "rejected", "cancelled"},
+    "accepted": {"in_progress", "rejected", "cancelled"},
+    "in_progress": {"completed", "rejected", "cancelled"},
+    "completed": {"verified", "rejected"},
+    "rejected": {"assigned", "cancelled"},
+    "verified": set(),
+    "cancelled": set(),
+}
+WORK_TYPES = frozenset(("cleaning", "maintenance", "verification", "repair", "inspection",
+                        "diagnosis", "modernization"))
+
+
+class WorkNotFound(LookupError):
+    """The task or template identifier is unknown."""
+
+
+class WorkConflict(ValueError):
+    """A submitted work or template version no longer matches."""
+
+
+def _text(value, field, *, optional=False):
+    if optional and (value is None or value == ""):
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field} is required")
+    return value.strip()
+
+
+def _date(value, field):
+    if isinstance(value, str):
+        try:
+            value = date.fromisoformat(value)
+        except ValueError:
+            pass
+    if type(value) is not date:
+        raise ValueError(f"{field} must be a calendar date")
+    return value
+
+
+def _timestamp(value, field):
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            pass
+    if not isinstance(value, datetime) or value.utcoffset() is None:
+        raise ValueError(f"{field} must be an ISO timestamp with a time zone offset")
+    return value
+
+
+def _utc(value):
+    return value.astimezone(timezone.utc).isoformat(timespec="microseconds")
+
+
+def _zone(value):
+    name = _text(value, "timezone")
+    try:
+        return ZoneInfo(name)
+    except ZoneInfoNotFoundError as error:
+        raise ValueError("unknown timezone") from error
+
+
+def _version(value, current):
+    if type(value) is not int or value < 1:
+        raise ValueError("expected_version must be a positive integer")
+    if value != current:
+        raise WorkConflict("The stored version changed. Reload the record and try again.")
+
+
+def _work_fields(payload):
+    if not isinstance(payload, Mapping):
+        raise ValueError("work data must be an object")
+    kind = _text(payload.get("work_type"), "work_type")
+    if kind not in WORK_TYPES:
+        raise ValueError("unknown work_type")
+    return {
+        "office_id": _text(payload.get("office_id"), "office_id"),
+        "work_type": kind,
+        "title": _text(payload.get("title"), "title"),
+        "description": _text(payload.get("description"), "description", optional=True),
+        "asset_id": _text(payload.get("asset_id"), "asset_id", optional=True),
+        "assignee": _text(payload.get("assignee"), "assignee", optional=True),
+    }
+
+
+def _template_fields(payload):
+    result = _work_fields(payload)
+    starts_on = _date(payload.get("starts_on"), "starts_on")
+    zone = _zone(payload.get("timezone"))
+    frequency = payload.get("frequency")
+    if frequency not in ("weekly", "monthly"):
+        raise ValueError("frequency must be weekly or monthly")
+    raw_time = payload.get("time_of_day")
+    try:
+        wall_time = time.fromisoformat(raw_time)
+    except (TypeError, ValueError) as error:
+        raise ValueError("time_of_day must be a wall clock time") from error
+    if wall_time.tzinfo is not None:
+        raise ValueError("time_of_day must not include an offset")
+    duration = payload.get("duration_minutes")
+    if type(duration) is not int or duration < 1:
+        raise ValueError("duration_minutes must be a positive integer")
+    active = payload.get("active", True)
+    if type(active) is not bool:
+        raise ValueError("active must be a boolean")
+    return {
+        **result, "starts_on": starts_on.isoformat(), "timezone": zone.key, "frequency": frequency,
+        "time_of_day": wall_time.isoformat(), "duration_minutes": duration, "active": active,
+    }
+
+
+def _next_month(day):
+    if day.year == 9999 and day.month == 12:
+        return date.max
+    return date(day.year + (day.month == 12), day.month % 12 + 1, 1)
+
+
+def _occurrences(settings, start, end):
+    anchor = date.fromisoformat(settings["starts_on"])
+    start = max(start, anchor)
+    if start >= end:
+        return
+    if settings["frequency"] == "weekly":
+        delta = (anchor.weekday() - start.weekday()) % 7
+        if delta < (end - start).days:
+            occurrence = start + timedelta(days=delta)
+            while occurrence < end:
+                period_start = occurrence - timedelta(days=occurrence.weekday())
+                yield f"week:{period_start}", occurrence
+                if (end - occurrence).days <= 7:
+                    break
+                occurrence += timedelta(days=7)
+    else:
+        month = start.replace(day=1)
+        while month < end:
+            day = month.replace(day=min(anchor.day, monthrange(month.year, month.month)[1]))
+            following = _next_month(month)
+            if start <= day < end:
+                yield f"month:{month:%Y-%m}", day
+            month = following
+
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS operations_template (
+    id TEXT PRIMARY KEY,
+    office_id TEXT NOT NULL,
+    version INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS operations_template_revision (
+    template_id TEXT NOT NULL REFERENCES operations_template(id),
+    version INTEGER NOT NULL,
+    effective_on TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    recorded_at TEXT NOT NULL,
+    settings TEXT NOT NULL,
+    PRIMARY KEY(template_id, version)
+);
+CREATE TABLE IF NOT EXISTS operations_work (
+    id TEXT PRIMARY KEY,
+    office_id TEXT NOT NULL,
+    work_type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT,
+    asset_id TEXT,
+    assignee TEXT,
+    planned_at TEXT NOT NULL,
+    planned_day TEXT NOT NULL,
+    due_at TEXT NOT NULL,
+    status TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    template_id TEXT REFERENCES operations_template(id),
+    template_version INTEGER,
+    period_key TEXT,
+    UNIQUE(template_id, period_key),
+    UNIQUE(template_id, planned_day)
+);
+CREATE INDEX IF NOT EXISTS operations_work_calendar ON operations_work(office_id, planned_day, due_at);
+CREATE TABLE IF NOT EXISTS operations_event (
+    work_id TEXT NOT NULL REFERENCES operations_work(id),
+    version INTEGER NOT NULL,
+    previous_status TEXT,
+    status TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    recorded_at TEXT NOT NULL,
+    assignee TEXT,
+    note TEXT,
+    PRIMARY KEY(work_id, version)
+);
+"""
+
+
+class OperationsStore:
+    """Persist work and templates. The caller checks authority and office access."""
+
+    def __init__(self, path, *, clock=None):
+        self.db = sqlite3.connect(path, isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA foreign_keys = ON")
+        self.db.executescript(_SCHEMA)
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+
+    def close(self):
+        self.db.close()
+
+    def _now(self):
+        return _timestamp(self.clock(), "clock")
+
+    @contextmanager
+    def _transaction(self):
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self.db.rollback()
+            raise
+        else:
+            self.db.commit()
+
+    def _work_row(self, work_id):
+        row = self.db.execute("SELECT * FROM operations_work WHERE id = ?", (work_id,)).fetchone()
+        if row is None:
+            raise WorkNotFound(f"Unknown work: {work_id}")
+        return dict(row)
+
+    def _event(self, work, actor, now, *, previous=None, note=None):
+        self.db.execute(
+            """INSERT INTO operations_event
+               (work_id,version,previous_status,status,actor,recorded_at,assignee,note)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            (work["id"], work["version"], previous, work["status"], actor, _utc(now), work["assignee"], note),
+        )
+
+    def _insert_work(self, fields, planned, due, actor, now, *, planned_day=None,
+                     template_id=None, template_version=None, period_key=None):
+        row = {
+            "id": uuid4().hex, **fields, "planned_at": _utc(planned),
+            "planned_day": (planned_day or planned.date()).isoformat(), "due_at": _utc(due),
+            "status": "planned", "version": 1, "template_id": template_id,
+            "template_version": template_version, "period_key": period_key,
+        }
+        self.db.execute(
+            """INSERT INTO operations_work
+               (id,office_id,work_type,title,description,asset_id,assignee,planned_at,planned_day,due_at,
+                status,version,template_id,template_version,period_key)
+               VALUES (:id,:office_id,:work_type,:title,:description,:asset_id,:assignee,:planned_at,:planned_day,
+                       :due_at,:status,:version,:template_id,:template_version,:period_key)""",
+            row,
+        )
+        self._event(row, actor, now)
+        return row
+
+    def create_work(self, payload, actor):
+        actor = _text(actor, "actor")
+        fields = _work_fields(payload)
+        planned = _timestamp(payload.get("planned_at"), "planned_at")
+        due = _timestamp(payload.get("due_at"), "due_at")
+        if _utc(due) < _utc(planned):
+            raise ValueError("due_at must not be before planned_at")
+        with self._transaction():
+            now = self._now()
+            return self._with_due(self._insert_work(fields, planned, due, actor, now), now)
+
+    @staticmethod
+    def _with_due(row, as_of):
+        seconds = (datetime.fromisoformat(row["due_at"]) - as_of.astimezone(timezone.utc)).total_seconds()
+        scheduled = row["status"] in SCHEDULED
+        return {**row, "overdue": scheduled and seconds < 0, "due_soon": scheduled and 0 <= seconds <= 86400}
+
+    def get_work(self, work_id, *, as_of=None):
+        now = self._now() if as_of is None else _timestamp(as_of, "as_of")
+        return self._with_due(self._work_row(work_id), now)
+
+    def list_work(self, *, office_id=None, status=None, start=None, end=None, as_of=None):
+        now = self._now() if as_of is None else _timestamp(as_of, "as_of")
+        left = _date(start, "start") if start is not None else None
+        right = _date(end, "end") if end is not None else None
+        if left is not None and right is not None and left >= right:
+            raise ValueError("end must be later than start")
+        if status is not None and status not in TRANSITIONS:
+            raise ValueError("unknown status")
+        query = "SELECT * FROM operations_work WHERE 1=1"
+        params = []
+        for condition, value in (
+            ("office_id = ?", office_id), ("status = ?", status),
+            ("planned_day >= ?", left.isoformat() if left is not None else None),
+            ("planned_day < ?", right.isoformat() if right is not None else None),
+        ):
+            if value is not None:
+                query += " AND " + condition
+                params.append(value)
+        query += " ORDER BY planned_at,id"
+        return [self._with_due(dict(row), now) for row in self.db.execute(query, params)]
+
+    def transition(self, work_id, status, expected_version, actor, *, assignee=None, note=None):
+        actor = _text(actor, "actor")
+        assignee = _text(assignee, "assignee", optional=True)
+        note = _text(note, "note", optional=True)
+        with self._transaction():
+            work = self._work_row(work_id)
+            _version(expected_version, work["version"])
+            if status not in TRANSITIONS[work["status"]]:
+                raise ValueError(f"invalid transition from {work['status']} to {status}")
+            if status == "assigned":
+                assignee = _text(assignee or work["assignee"], "assignee")
+            elif assignee is not None:
+                raise ValueError("assignee can be changed only when assigning a task")
+            else:
+                assignee = work["assignee"]
+            now = self._now()
+            new = {**work, "status": status, "assignee": assignee, "version": work["version"] + 1}
+            self.db.execute(
+                "UPDATE operations_work SET status=?,assignee=?,version=? WHERE id=?",
+                (status, assignee, new["version"], work_id),
+            )
+            self._event(new, actor, now, previous=work["status"], note=note)
+            return self._with_due(new, now)
+
+    def history(self, work_id):
+        self._work_row(work_id)
+        return [dict(row) for row in self.db.execute(
+            "SELECT * FROM operations_event WHERE work_id=? ORDER BY version", (work_id,),
+        )]
+
+    def _template(self, template_id):
+        row = self.db.execute(
+            """SELECT t.id AS id,r.version,r.effective_on,r.actor,r.recorded_at,r.settings
+               FROM operations_template t JOIN operations_template_revision r
+               ON r.template_id=t.id AND r.version=t.version WHERE t.id=?""",
+            (template_id,),
+        ).fetchone()
+        if row is None:
+            raise WorkNotFound(f"Unknown template: {template_id}")
+        return self._unpack_revision(row)
+
+    @staticmethod
+    def _unpack_revision(row):
+        revision = dict(row)
+        settings = json.loads(revision.pop("settings"))
+        return {**revision, **settings}
+
+    def get_template(self, template_id):
+        return self._template(template_id)
+
+    def list_templates(self, *, office_id=None, include_inactive=False):
+        query = "SELECT id FROM operations_template"
+        params = ()
+        if office_id is not None:
+            query += " WHERE office_id=?"
+            params = (office_id,)
+        rows = self.db.execute(query + " ORDER BY id", params).fetchall()
+        templates = [self._template(row["id"]) for row in rows]
+        return [item for item in templates if include_inactive or item["active"]]
+
+    def _add_template_revision(self, template_id, version, settings, effective, actor, now):
+        self.db.execute(
+            """INSERT INTO operations_template_revision
+               (template_id,version,effective_on,actor,recorded_at,settings) VALUES (?,?,?,?,?,?)""",
+            (template_id, version, effective.isoformat(), actor, _utc(now), json.dumps(settings, ensure_ascii=False)),
+        )
+
+    def create_template(self, payload, actor):
+        actor = _text(actor, "actor")
+        settings = _template_fields(payload)
+        template_id = uuid4().hex
+        with self._transaction():
+            self.db.execute(
+                "INSERT INTO operations_template (id,office_id,version) VALUES (?,?,1)",
+                (template_id, settings["office_id"]),
+            )
+            self._add_template_revision(
+                template_id, 1, settings, _date(settings["starts_on"], "starts_on"), actor, self._now(),
+            )
+            return self._template(template_id)
+
+    def update_template(self, template_id, payload, expected_version, actor):
+        actor = _text(actor, "actor")
+        if not isinstance(payload, Mapping):
+            raise ValueError("template changes must be an object")
+        with self._transaction():
+            old = self._template(template_id)
+            _version(expected_version, old["version"])
+            allowed = set(_template_fields(old)) | {"effective_on"}
+            if set(payload) - allowed:
+                raise ValueError("unknown template fields")
+            settings = _template_fields({**old, **payload})
+            if settings["office_id"] != old["office_id"]:
+                raise ValueError("create another template to change its office")
+            if settings == _template_fields(old):
+                return old
+            now = self._now()
+            today = now.astimezone(ZoneInfo(settings["timezone"])).date()
+            previous = _date(old["effective_on"], "effective_on")
+            supplied = payload.get("effective_on")
+            effective = max(today, previous) if supplied is None else _date(supplied, "effective_on")
+            if effective < max(today, previous):
+                raise ValueError("template revisions cannot take effect before today or an existing revision")
+            version = old["version"] + 1
+            self._add_template_revision(template_id, version, settings, effective, actor, now)
+            self.db.execute("UPDATE operations_template SET version=? WHERE id=?", (version, template_id))
+            return self._template(template_id)
+
+    def template_history(self, template_id):
+        self._template(template_id)
+        return [self._unpack_revision(row) for row in self.db.execute(
+            """SELECT template_id AS id,version,effective_on,actor,recorded_at,settings
+               FROM operations_template_revision WHERE template_id=? ORDER BY version""",
+            (template_id,),
+        )]
+
+    def generate(self, start, end, actor, *, office_id=None):
+        """Create work for local dates in [start, end). Repeat calls create no duplicates."""
+        start, end = _date(start, "start"), _date(end, "end")
+        if start >= end:
+            raise ValueError("end must be later than start")
+        actor = _text(actor, "actor")
+        created = []
+        with self._transaction():
+            now = self._now()
+            for template in self.list_templates(office_id=office_id, include_inactive=True):
+                revisions = self.template_history(template["id"])
+                for index, settings in enumerate(revisions):
+                    effective = _date(settings["effective_on"], "effective_on")
+                    cutoff = end
+                    if index + 1 < len(revisions):
+                        cutoff = min(end, _date(revisions[index + 1]["effective_on"], "effective_on"))
+                    if settings["active"] and effective < cutoff:
+                        created.extend(self._generate_revision(settings, max(start, effective), cutoff, actor, now))
+        return sorted(created, key=lambda item: (item["planned_at"], item["id"]))
+
+    def _generate_revision(self, settings, start, end, actor, now):
+        zone = ZoneInfo(settings["timezone"])
+        wall_time = time.fromisoformat(settings["time_of_day"])
+        for key, day in _occurrences(settings, start, end):
+            existing = self.db.execute(
+                """SELECT 1 FROM operations_work WHERE template_id=?
+                   AND (period_key=? OR planned_day=?) LIMIT 1""",
+                (settings["id"], key, day.isoformat()),
+            ).fetchone()
+            if existing:
+                continue
+            # Convert to UTC once. On a fold this uses the earlier offset.
+            # During a spring-forward gap the occurrence advances by the offset change.
+            planned = datetime.combine(day, wall_time, zone).astimezone(timezone.utc)
+            due = planned + timedelta(minutes=settings["duration_minutes"])
+            yield self._with_due(self._insert_work(
+                _work_fields(settings), planned, due, actor, now, planned_day=day,
+                template_id=settings["id"], template_version=settings["version"], period_key=key,
+            ), now)

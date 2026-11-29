@@ -1,0 +1,51 @@
+.nav-registry::before { inset: .2rem .09rem .12rem; border: 1px solid currentColor; border-radius: .14rem; }
+.nav-registry::after { top: .43rem; left: .28rem; right: .28rem; height: .22rem; border-block: 1px solid currentColor; }
+
+.registry-layout { display: grid; grid-template-columns: minmax(0, 1.22fr) minmax(18rem, 1fr); align-items: start; gap: 1.15rem; }
+.registry-listing, .registry-card { padding: 1.1rem; }
+.registry-header { display: flex; align-items: flex-start; justify-content: space-between; gap: .7rem; margin-bottom: 1rem; }
+.registry-header h2 { overflow-wrap: anywhere; }
+.registry-count, .registry-card-meta { color: var(--muted); font-size: .875rem; }
+.registry-card-meta:not(:empty) { margin-top: .3rem; }
+.registry-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: .65rem; margin-bottom: .8rem; }
+.registry-search { grid-column: 1 / -1; }
+.registry-filters input, .registry-edit-grid input { min-width: 0; width: 100%; min-height: 2.57rem; border: 1px solid #dcd6e7; border-radius: .55rem; background: #fff; color: var(--ink); padding: .4rem .52rem; font-size: .875rem; }
+.registry-filters .button { justify-self: stretch; }
+.registry-table-wrap { overflow-x: auto; }
+.registry-table { min-width: 23rem; }
+.registry-table th { position: static; }
+.registry-table td { vertical-align: middle; }
+.registry-table tr[data-active="true"] td { background: var(--purple-tint); }
+.registry-office-link { text-align: start; appearance: none; border: 0; background: transparent; color: var(--purple-dark); font-weight: 700; padding: .18rem 0; }
+.registry-office-code { white-space: nowrap; }
+.registry-office-address { display: block; color: var(--muted); max-width: 32ch; overflow: hidden; text-overflow: ellipsis; margin-top: .16rem; }
+.registry-badge { display: inline-block; border-radius: 1rem; white-space: nowrap; padding: .15rem .5rem; background: var(--purple-tint); color: var(--purple-dark); font-weight: 650; font-size: .8125rem; }
+.registry-badge[data-status="active"] { color: var(--success); background: var(--success-tint); }
+.registry-badge[data-status="temporarily_closed"] { color: var(--amber-dark); background: var(--amber-tint); }
+.registry-badge[data-status="archived"] { color: var(--muted); background: var(--canvas); }
+.registry-pagination { display: flex; flex-wrap: wrap; gap: .55rem; align-items: center; justify-content: space-between; padding-top: .85rem; font-size: .875rem; color: var(--muted); }
+.registry-empty, .registry-message { border-radius: .55rem; padding: .65rem .8rem; color: var(--muted); background: var(--canvas); font-size: .875rem; overflow-wrap: anywhere; }
+.registry-message { margin-bottom: .75rem; }
+.registry-message[data-tone="error"] { color: var(--error); background: var(--error-tint); }
+.registry-message[data-tone="success"] { color: var(--success); background: var(--success-tint); }
+.registry-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem .9rem; margin: 0; }
+.registry-fields .registry-span, .registry-edit-grid .registry-span { grid-column: 1 / -1; }
+.registry-fields dt { color: var(--muted); font-size: .8125rem; }
+.registry-fields dd { margin: .14rem 0 0; overflow-wrap: anywhere; }
+.registry-history { margin-top: 1rem; padding-top: .76rem; border-top: 1px solid var(--border); }
+.registry-history summary { cursor: pointer; color: var(--purple-dark); font-weight: 670; }
+.registry-history ol { list-style: none; padding: 0; margin: .55rem 0 0; }
+.registry-history li { padding: .55rem 0; border-bottom: 1px solid var(--border); }
+.registry-history time, .registry-history p { display: block; color: var(--muted); font-size: .875rem; }
+.registry-history li:last-child { border-bottom: 0; }
+.registry-edit-grid { display: grid; gap: .65rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.registry-card-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .55rem; margin-top: .9rem; }
+.registry-history [data-action="archive"] { color: var(--error); }
+@media (max-width: 75rem) {
+  .registry-layout { grid-template-columns: 1fr; }
+}
+@media (max-width: 32rem) {
+  .registry-header { flex-wrap: wrap; }
+  .registry-listing, .registry-card { padding: .8rem; }
+  .registry-count { flex: 1; text-align: end; }
+}

@@ -1,0 +1,66 @@
+import unittest
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from demo.operations import OperationsStore, WorkConflict
+
+
+class OperationsTest(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime(2026, 11, 28, 8, tzinfo=timezone.utc)
+        self.workspace = TemporaryDirectory()
+        self.addCleanup(self.workspace.cleanup)
+        self.path = Path(self.workspace.name) / "demo.sqlite3"
+
+    def open_store(self):
+        return closing(OperationsStore(self.path, clock=lambda: self.now))
+
+    def test_work_transitions_history_and_calendar_indicators(self):
+        with self.open_store() as store:
+            work = store.create_work({
+                "office_id": "A", "work_type": "repair", "title": "Осмотр отопления",
+                "planned_at": "2026-11-28T09:00:00+03:00", "due_at": "2026-11-28T12:00:00+03:00",
+            }, "operator")
+            self.assertTrue(work["due_soon"])
+            self.assertTrue(store.get_work(work["id"], as_of="2026-11-28T10:00:00Z")["overdue"])
+            self.assertEqual(len(store.list_work(start="2026-11-28", end="2026-11-29", office_id="A")), 1)
+            with self.assertRaisesRegex(ValueError, "invalid transition"):
+                store.transition(work["id"], "verified", 1, "supervisor")
+            with self.assertRaisesRegex(ValueError, "assignee"):
+                store.transition(work["id"], "assigned", 1, "supervisor")
+
+            work = store.transition(work["id"], "assigned", 1, "supervisor", assignee="contractor")
+            with self.assertRaises(WorkConflict):
+                store.transition(work["id"], "accepted", 1, "contractor")
+            for status, actor in (("accepted", "contractor"), ("in_progress", "contractor"),
+                                  ("completed", "contractor"), ("verified", "supervisor")):
+                work = store.transition(work["id"], status, work["version"], actor)
+            self.assertFalse(store.get_work(work["id"], as_of="2026-12-01T10:00:00Z")["overdue"])
+            self.assertEqual([event["status"] for event in store.history(work["id"])],
+                             ["planned", "assigned", "accepted", "in_progress", "completed", "verified"])
+            self.assertEqual(store.history(work["id"])[-1]["actor"], "supervisor")
+
+    def test_recurring_edits_and_repeated_generation_survive_reopen(self):
+        with self.open_store() as store:
+            template = store.create_template({
+                "office_id": "A", "work_type": "cleaning", "title": "Уборка",
+                "frequency": "monthly", "starts_on": "2026-10-31", "time_of_day": "09:00",
+                "timezone": "Europe/Moscow", "duration_minutes": 120,
+            }, "operator")
+            task, = store.generate("2026-11-01", "2026-12-01", "operator")
+            self.assertEqual(task["planned_day"], "2026-11-30")
+            changed = store.update_template(
+                template["id"], {"time_of_day": "10:00", "effective_on": "2026-11-29"}, 1, "operator",
+            )
+            self.assertEqual(changed["version"], 2)
+
+        with self.open_store() as store:
+            self.assertEqual(store.generate("2026-11-01", "2026-12-01", "operator"), [])
+            future, = store.generate("2026-12-01", "2027-01-01", "operator")
+            self.assertEqual(future["planned_day"], "2026-12-31")
+            self.assertEqual(future["planned_at"], "2026-12-31T07:00:00.000000+00:00")
+            self.assertEqual(future["template_version"], 2)
+            self.assertEqual(store.get_work(task["id"])["planned_at"], "2026-11-30T06:00:00.000000+00:00")
+            self.assertEqual([revision["version"] for revision in store.template_history(template["id"])], [1, 2])

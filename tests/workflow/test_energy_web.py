@@ -1,0 +1,88 @@
+import base64
+import unittest
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+from backend.analytics.archive import DemoArchive
+from demo.energy_web import WebDemo
+
+
+ARCHIVE = Path(__file__).resolve().parents[2] / "dataset/pei-demo-2026q3-v1.zip"
+MONTHLY = {"mode": "monthly", "office_id": "DEMO-OPS-0012", "start": "2026-08-01", "end": "2026-09-01",
+           "reference_start": "2025-08-01", "reference_end": "2025-09-01"}
+
+
+class WebImportTest(unittest.TestCase):
+    def test_uploaded_rows_require_confirmation_and_keep_provenance(self):
+        with DemoArchive(ARCHIVE) as archive:
+            app = WebDemo(archive)
+            try:
+                example = app.preview(MONTHLY)
+                data = app.sample(example["token"]) + "unknown,2026-08-02T00:00:00+03:00,5,kWh,\n"
+                staged = app.preview({**MONTHLY, "file": {
+                    "name": "readings.csv", "content_base64": base64.b64encode(data.encode()).decode(),
+                }})
+                token = staged["token"]
+                self.assertEqual(staged["candidates"], 4)
+                self.assertEqual(staged["issues"][0]["line"], 6)
+                blocked = app.confirm({"token": token})
+                self.assertIsNone(blocked["report"])
+                self.assertEqual(blocked["receipt"]["applied"], 0)
+                complete = app.confirm({"token": token, "partial": True})
+                self.assertEqual(complete["receipt"]["applied"], 4)
+                self.assertEqual(complete["report"]["source"]["data_origin"], "uploaded_unverified")
+                self.assertEqual(str(complete["report"]["current"]["quantity"]), "520.126072")
+                repeated = app.confirm({"token": token, "partial": True})
+                self.assertTrue(repeated["receipt"]["replayed"])
+                self.assertEqual(repeated["report"], complete["report"])
+            finally:
+                app.close()
+
+    def test_confirmed_import_and_report_survive_restart(self):
+        with TemporaryDirectory() as directory, DemoArchive(ARCHIVE) as archive:
+            app = WebDemo(archive, directory)
+            try:
+                preview = app.preview(MONTHLY)
+                token = preview["token"]
+                self.assertEqual(app.saved_imports(MONTHLY["office_id"])["imports"], [])
+                result = app.confirm({"token": token})
+                self.assertEqual(result["receipt"]["applied"], 4)
+            finally:
+                app.close()
+            app = WebDemo(archive, directory)
+            try:
+                summary, = app.saved_imports(MONTHLY["office_id"])["imports"]
+                self.assertEqual(summary["token"], token)
+                self.assertEqual(summary["applied"], 4)
+                restored = app.saved_import(token)
+                self.assertEqual(restored["report"]["current"]["quantity"], "520.126072")
+                self.assertTrue(app.confirm({"token": token})["receipt"]["replayed"])
+                self.assertEqual(app.confirm({"token": token})["report"], restored["report"])
+            finally:
+                app.close()
+
+    def test_manual_monthly_readings_and_scoped_report_export(self):
+        with TemporaryDirectory() as directory, DemoArchive(ARCHIVE) as archive:
+            app = WebDemo(archive, directory)
+            try:
+                data = {**MONTHLY, "resource": "gas", "office_id": "DEMO-OPS-0001"}
+                options = app.reading_options({key: [value] for key, value in data.items()})
+                self.assertEqual(options["resource"], "gas")
+                sample = app.preview(data)
+                self.assertEqual(sample["candidates"], 4)
+                rows = [{key: row[key] for key in ("meter_id", "measured_at", "value", "unit")}
+                        for row in sample["rows"]]
+                token = app.preview({**data, "readings": rows})["token"]
+                result = app.confirm({"token": token})
+                self.assertEqual(result["receipt"]["applied"], 4)
+                self.assertEqual(result["report"]["resource"], "gas")
+                self.assertEqual(result["report"]["source"]["readings"], "manual_cumulative_registers")
+                content, _ = app.export_import(token, "csv")
+                self.assertIn(",gas,m3,RUB,", content.decode("utf-8-sig"))
+                content, _ = app.export_import(token, "xlsx")
+                with ZipFile(BytesIO(content)) as archive_file:
+                    self.assertIn("xl/workbook.xml", archive_file.namelist())
+            finally:
+                app.close()

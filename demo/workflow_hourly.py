@@ -1,0 +1,200 @@
+"""Price and analyze the same stored hourly intervals for one demo office."""
+
+import re
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+from backend.analytics.archive import DemoArchive
+from backend.analytics.model import HourlyObservation, Office
+from backend.analytics.night import detect_night_overuse
+from backend.resources.accounting import Meter
+from backend.resources.repository import RegisteredMeter, ResourceStore, utc_text
+from backend.resources.service import calculate_charges
+from backend.savings.recommendations import recommend_night
+from demo.workflow_bridge import import_rows, period_bounds, register_archive_tariffs
+
+
+def _ledger_prices(charge: dict) -> dict:
+    prices = {}
+    for part in charge["pieces"]:
+        if part["estimated"] or part["tariff_id"] is None:
+            continue
+        key = part["start"], part["end"]
+        if key in prices:
+            raise ValueError("multiple ledger prices for the same interval")
+        prices[key] = part["tariff_id"], Decimal(part["rate"])
+    return prices
+
+
+@dataclass(frozen=True)
+class PreparedHourly:
+    start: date
+    end: date
+    lookback_days: int
+    meter_id: str
+    contexts: dict
+    schedule: dict
+
+    @property
+    def meter_ids(self):
+        return (self.meter_id,)
+
+    @property
+    def records(self):
+        return ((self.meter_id, row.end, row.quantity, row.unit, row.start)
+                for row in self.contexts.values() if row.quantity is not None)
+
+
+def _opening_windows(archive, office, start, end):
+    zone = ZoneInfo(office.timezone)
+    raw_calendar = archive._calendar({office.id}, start.isoformat(), end.isoformat())
+    clock = re.search(r"\b[0-2][0-9]:[0-5][0-9]\b", archive.schedules[office.id])
+    opening = time.fromisoformat(clock.group()) if clock else None
+    windows = {}
+    for (_, day), (hours, _) in raw_calendar.items():
+        day = date.fromisoformat(day)
+        if hours == 0:
+            windows[day] = None
+        elif hours is not None and opening is not None:
+            opened = datetime.combine(day, opening, zone).astimezone(timezone.utc)
+            windows[day] = opened, opened + timedelta(microseconds=int(hours * 3_600_000_000))
+    return windows
+
+
+def _is_open(calendar, day, left, right):
+    if day not in calendar:
+        return None
+    if calendar[day] is None:
+        return False
+    opened, closed = calendar[day]
+    if right <= opened or left >= closed:
+        return False
+    if left >= opened and right <= closed:
+        return True
+    return None
+
+
+def _analytics_rows(confirmed, prepared, prices, office, uploaded):
+    zone = ZoneInfo(office.timezone)
+    for entry in confirmed:
+        key = entry["interval_start"], entry["measured_at"]
+        left, right = map(datetime.fromisoformat, key)
+        day = left.astimezone(zone).date()
+        tariff_id, rate = prices.get(key, (None, None))
+        if uploaded:
+            is_open, quality = _is_open(prepared.schedule, day, left, right), "confirmed"
+        else:
+            context = prepared.contexts[key]
+            if day != context.day or entry["unit"] != context.unit:
+                raise ValueError("stored interval and local operating context do not match")
+            if tariff_id is not None and (tariff_id, rate) != (context.tariff_id, context.unit_rate):
+                raise ValueError("applicable ledger tariff does not match the archive")
+            is_open, quality = context.is_open, context.quality
+        yield HourlyObservation(
+            office.id, day, left, right, Decimal(entry["value"]), entry["unit"],
+            is_open, quality, rate, tariff_id,
+        )
+
+
+def prepare_hourly(store, archive, office, *, start, end, uploaded=False):
+    period_bounds(office, start, end)
+    lookback_days = 42
+    history_start = start - timedelta(days=min(lookback_days, (start - date.min).days))
+    if not archive.applicable("electricity", [office]):
+        raise ValueError("electricity is not applicable to this office")
+    meter_id = f"{office.id}/electricity/hourly-demo"
+    unit = archive.resources["electricity"]
+    contexts = {}
+    schedule = {}
+    if uploaded:
+        schedule = _opening_windows(archive, office, history_start, end)
+    else:
+        for row in archive.hourly(office, history_start, end):
+            if row.unit != unit:
+                raise ValueError("unexpected unit for the hourly archive series")
+            key = utc_text(row.start), utc_text(row.end)
+            if key in contexts:
+                raise ValueError("duplicate hourly interval in archive")
+            contexts[key] = row
+    installed_at, removed_at = period_bounds(office, history_start, end)
+    meter = Meter(meter_id, office.id, "electricity", unit, installed_at, removed_at)
+    store.register_meter(RegisteredMeter(meter, "DEMO-HOURLY", kind="interval"))
+    register_archive_tariffs(store, archive, office, "electricity")
+    return PreparedHourly(start, end, lookback_days, meter_id, contexts, schedule)
+
+
+def report_hourly(store, archive, office, prepared, *, imported, uploaded=False):
+    start, end = prepared.start, prepared.end
+    start_bound, end_bound = period_bounds(office, start, end)
+    calculation = calculate_charges(
+        store, office_id=office.id, start=start_bound, end=end_bound,
+        region_id=office.region_id, timezone_name=office.timezone,
+    )
+    charge, = calculation["resources"]
+    tariff_ids = sorted({part["tariff_id"] for part in charge["pieces"] if part["tariff_id"]})
+    tax_bases = {archive.rates[tariff_id]["vat_mode"] or None for tariff_id in tariff_ids}
+    tax_basis = next(iter(tax_bases)) if len(tax_bases) == 1 else None
+    prices = _ledger_prices(charge) if tax_basis is not None else {}
+    rows = list(_analytics_rows(
+        store.readings(prepared.meter_id, confirmed_only=True), prepared, prices, office, uploaded,
+    ))
+    result = detect_night_overuse(
+        rows, office_id=office.id, timezone_name=office.timezone,
+        start=start, end=end, lookback_days=prepared.lookback_days,
+    )
+
+    report_rows = [row for row in rows if start <= row.day < end]
+    observed_total = sum((row.quantity for row in report_rows), Decimal(0)) if report_rows else None
+    if observed_total is not None and Decimal(charge["observed_quantity_subtotal"]) != observed_total:
+        raise ValueError("hourly accounting subtotal and imported analytics volume disagree")
+    issues = list(charge["issues"])
+    if tariff_ids and tax_basis is None:
+        issues.append("a single known archive tax basis is required for monetary totals")
+    source = {**archive.evidence(), "observation_kind": "modeled_hourly_profile",
+              "source_tables": ["electricity_hourly.csv", "office_day.csv", "offices.csv", "tariffs.csv"]}
+    if uploaded:
+        source.update(data_origin="uploaded_unverified", archive_data_origin="synthetic",
+                      observation_kind="uploaded_hourly_profile",
+                      source_tables=["office_day.csv", "offices.csv", "tariffs.csv"])
+    return {
+        "office_id": office.id,
+        "mode": "hourly",
+        "status": result["status"],
+        "source": source,
+        "period": {"start": start, "end_exclusive": end, "timezone": office.timezone},
+        "import": imported,
+        "accounting": {
+            "calculation_id": calculation["id"],
+            "resource": charge["resource"],
+            "unit": charge["unit"],
+            "quantity": charge["quantity"],
+            "observed_quantity_subtotal": charge["observed_quantity_subtotal"],
+            "variable_charge_rub": charge["variable_charge_rub"] if tax_basis is not None else None,
+            "tariff_ids": tariff_ids,
+            "tariffs": [{"id": tariff_id, "unit_rate": archive.rates[tariff_id]["unit_rate"],
+                         "unit": archive.rates[tariff_id]["unit"]} for tariff_id in tariff_ids],
+            "tax_basis": tax_basis,
+            "scope": calculation["scope"],
+            "issues": issues,
+        },
+        "analytics_input": {
+            "stored_training_intervals": len(rows) - len(report_rows),
+            "stored_period_intervals": len(report_rows),
+            "period_quantity_subtotal": observed_total,
+            "meter_id": prepared.meter_id,
+            "closed_hours_source": "registered opening time and daily opening duration",
+        },
+        "analytics": result,
+        "recommendations": recommend_night(result, dataset_id=source["dataset_id"]),
+    }
+
+
+
+def run_hourly(archive: DemoArchive, office: Office, *, start: date, end: date) -> dict:
+    with closing(ResourceStore(":memory:")) as store:
+        prepared = prepare_hourly(store, archive, office, start=start, end=end)
+        receipt = import_rows(store, office.id, prepared.records)
+        return report_hourly(store, archive, office, prepared, imported=receipt)

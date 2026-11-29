@@ -1,0 +1,813 @@
+"""Serve the local PEI browser demo on loopback."""
+
+import argparse
+import base64
+import binascii
+import csv
+import hashlib
+import json
+import os
+import sqlite3
+from collections import OrderedDict
+from contextvars import ContextVar
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from decimal import Decimal, DecimalException
+from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import parse_qs, unquote, urlsplit
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from backend.analytics.archive import DemoArchive
+from backend.resources.file_import import normalize_readings_file
+from backend.resources.file_export import write_charge_xlsx
+from backend.resources.service import write_charge_csv
+from backend.resources.repository import ResourceStore, utc_text
+from demo.access import AccountConflict, AuthStore, InvalidCredentials
+from demo.energy_workflow import _encode
+from demo.import_history import ImportHistory
+from demo.office_registry import OfficeConflict, OfficeRegistry
+from demo.operations import TRANSITIONS, OperationsStore, WorkConflict
+from demo.workflow_bridge import archive_rows
+from demo.workflow_hourly import prepare_hourly, report_hourly, run_hourly
+from demo.workflow_monthly import prepare_monthly, report_monthly, run_monthly
+
+
+MAX_FILE = 6 * 1024 * 1024
+MAX_BODY = MAX_FILE * 4 // 3 + 4096
+MAX_PREVIEWS = 12
+STATIC_ROOT = Path(__file__).resolve().with_name("web_static")
+STATIC_FILES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/registry": ("registry.html", "text/html; charset=utf-8"),
+    "/registry.css": ("registry.css", "text/css; charset=utf-8"),
+    "/registry.js": ("registry.js", "text/javascript; charset=utf-8"),
+    "/operations": ("operations.html", "text/html; charset=utf-8"),
+    "/operations.css": ("operations.css", "text/css; charset=utf-8"),
+    "/operations.js": ("operations.js", "text/javascript; charset=utf-8"),
+    "/login": ("login.html", "text/html; charset=utf-8"),
+    "/login.js": ("login.js", "text/javascript; charset=utf-8"),
+    "/session.js": ("session.js", "text/javascript; charset=utf-8"),
+}
+ACTOR = "demo-operator"
+REQUEST_ACTOR = ContextVar("request_actor", default=None)
+SESSION_COOKIE = "pei_demo_session"
+PUBLIC_PATHS = {"/login", "/login.js", "/app.css"}
+COLUMNS = ("meter_id", "measured_at", "value", "unit", "interval_start")
+MONTHLY_RESOURCES = {"electricity", "heat", "water", "gas"}
+MAX_MANUAL_READINGS = 48
+
+
+@dataclass
+class Preview:
+    store: ResourceStore
+    office: object
+    prepared: object
+    mode: str
+    uploaded: bool
+    batch_id: str
+    owner: str
+    source: str
+    receipt: dict | None = None
+    report: dict | None = None
+
+
+def _sample_csv(records):
+    text = StringIO(newline="")
+    writer = csv.writer(text)
+    writer.writerow(COLUMNS)
+    for meter_id, end, value, unit, start in records:
+        writer.writerow((meter_id, utc_text(end), str(value), unit, utc_text(start) if start else ""))
+    return text.getvalue()
+
+
+def _upload_csv(upload, timezone_name):
+    if not isinstance(upload, dict):
+        raise ValueError("Файл передан в неверном формате.")
+    suffix = Path(upload.get("name", "")).suffix.lower()
+    if suffix not in (".csv", ".xlsx"):
+        raise ValueError("Выберите файл CSV или XLSX.")
+    try:
+        raw = base64.b64decode(upload.get("content_base64", ""), validate=True)
+    except (ValueError, binascii.Error) as error:
+        raise ValueError("Файл не удалось прочитать.") from error
+    if not raw or len(raw) > MAX_FILE:
+        raise ValueError("Размер файла должен быть от 1 байта до 6 МБ.")
+    with TemporaryDirectory(prefix="pei-upload-") as directory:
+        path = Path(directory) / f"readings{suffix}"
+        path.write_bytes(raw)
+        with normalize_readings_file(path, timezone_name=timezone_name) as normalized:
+            return normalized.read(), suffix[1:]
+
+
+def _local_time(value, zone):
+    timestamp = datetime.fromisoformat(value)
+    if timestamp.utcoffset() is not None:
+        return timestamp.astimezone(zone)
+    matches = set()
+    for fold in (0, 1):
+        candidate = timestamp.replace(tzinfo=zone, fold=fold).astimezone(timezone.utc)
+        if candidate.astimezone(zone).replace(tzinfo=None) == timestamp:
+            matches.add(candidate)
+    if len(matches) != 1:
+        raise ValueError("Местное время неоднозначно или отсутствует. Укажите смещение UTC.")
+    return matches.pop().astimezone(zone)
+
+
+def _manual_csv(entries, timezone_name):
+    if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_MANUAL_READINGS:
+        raise ValueError("В одной ручной партии должно быть от 1 до 48 показаний.")
+    zone = ZoneInfo(timezone_name)
+    text = StringIO(newline="")
+    writer = csv.writer(text)
+    writer.writerow((*COLUMNS, "format_error", "raw_measured_at", "raw_value", "raw_unit"))
+    for entry in entries:
+        readings = entry if isinstance(entry, dict) else {}
+        meter, measured_at, value, unit = (
+            readings.get(key) for key in ("meter_id", "measured_at", "value", "unit")
+        )
+        try:
+            if any(not isinstance(field, str) or not field.strip() or len(field) > 200
+                   or any(char in field for char in "\r\n") for field in (meter, measured_at, value, unit)):
+                raise ValueError("Заполните прибор, время, показание и единицу.")
+            moment = utc_text(_local_time(measured_at.strip(), zone))
+            normalized_value = Decimal(value.strip().replace(",", "."))
+            if not normalized_value.is_finite():
+                raise ValueError("Показание должно быть конечным числом.")
+        except (TypeError, ValueError, DecimalException) as error:
+            message = "Проверьте числовое показание." if isinstance(error, DecimalException) else str(error)
+            writer.writerow(("", "", "", "", "", message, "", "", ""))
+        else:
+            writer.writerow((meter, moment, str(normalized_value), unit, "", "", measured_at, value, unit))
+    return text.getvalue()
+
+
+def _registry_card(row):
+    return {**row, "kind": row["type"]}
+
+
+def _registry_payload(payload):
+    data = dict(payload)
+    kind = data.pop("kind", None)
+    if kind is not None:
+        if "type" in data and data["type"] != kind:
+            raise ValueError("Укажите один тип отделения.")
+        data["type"] = kind
+    return data
+
+
+class WebDemo:
+    def __init__(self, archive, data_dir=None, *, demo_users=False):
+        self.archive = archive
+        self.previews = OrderedDict()
+        dataset_id = archive.manifest["dataset_id"]
+        root = None
+        if data_dir is not None:
+            manifest = json.dumps(archive.manifest, sort_keys=True).encode()
+            dataset_key = hashlib.sha256(manifest).hexdigest()[:24]
+            root = Path(data_dir) / dataset_key
+            root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.import_history = ImportHistory(root / "imports") if root is not None else None
+        access_path = root / "access.sqlite3" if root is not None else None
+        self.auth = AuthStore(access_path or ":memory:") if demo_users or (
+            access_path is not None and access_path.is_file()
+        ) else None
+        self.registry = OfficeRegistry(root / "registry.sqlite3" if root is not None else ":memory:")
+        try:
+            self.registry.seed(archive_rows(archive, "offices"), dataset_id)
+            if demo_users:
+                self.auth.seed_demo()
+            self.operations = OperationsStore(root / "operations.sqlite3" if root is not None else ":memory:")
+        except Exception:
+            self.registry.close()
+            if self.auth is not None:
+                self.auth.close()
+            raise
+
+    def close(self):
+        for preview in self.previews.values():
+            preview.store.close()
+        self.operations.close()
+        self.registry.close()
+        if self.auth is not None:
+            self.auth.close()
+
+    @staticmethod
+    def _actor_name():
+        actor = REQUEST_ACTOR.get()
+        return actor.username if actor is not None else ACTOR
+
+    @staticmethod
+    def _require(action, office=None):
+        actor = REQUEST_ACTOR.get()
+        if actor is None:
+            return
+        permitted = action in actor.permissions if office is None else actor.can(
+            action, office_id=office.get("id"), region_id=office.get("region_id"),
+        )
+        if not permitted:
+            raise PermissionError("У вашей роли нет доступа к этому действию или отделению.")
+
+    @classmethod
+    def _scope_filters(cls, action):
+        cls._require(action)
+        actor = REQUEST_ACTOR.get()
+        return {} if actor is None else {"scope_id": actor.office_id, "scope_region": actor.region_id}
+
+    def session(self):
+        actor = REQUEST_ACTOR.get()
+        return {"enabled": self.auth is not None, "username": actor.username if actor else None,
+                "role": actor.role if actor else None, "permissions": sorted(actor.permissions) if actor else []}
+
+    def create_user(self, payload):
+        self._require("access.manage")
+        if self.auth is None:
+            raise ValueError("В этом запуске вход не настроен.")
+        office_id, region_id = payload.get("office_id"), payload.get("region_id")
+        if office_id is not None:
+            self.registry.get(office_id)
+        if region_id is not None and not self.registry.count_offices(region_id=region_id, include_archived=True):
+            raise ValueError("Неизвестный регион.")
+        actor = self.auth.create_user(
+            payload["username"], payload["password"], payload["role"], office_id=office_id, region_id=region_id,
+        )
+        return {"username": actor.username, "role": actor.role,
+                "office_id": actor.office_id, "region_id": actor.region_id}
+
+    @property
+    def offices(self):
+        scope = self._scope_filters("energy.read")
+        rows = self.registry.list_offices(limit=500, **scope)
+        return [{"id": row["id"], "name": row["name"], "region_id": self.archive.offices[row["id"]].region_id,
+                 "timezone": self.archive.offices[row["id"]].timezone}
+                for row in rows if row["id"] in self.archive.offices]
+
+    def registry_list(self, query):
+        def first(field, default=""):
+            return query.get(field, [default])[0]
+
+        filters = {
+            "query": first("query"), "region_id": first("region_id") or None,
+            "kind": first("kind") or None, "status": first("status") or None,
+            "include_archived": first("include_archived") == "1",
+            **self._scope_filters("registry.read"),
+        }
+        limit, offset = int(first("limit", "20")), int(first("offset", "0"))
+        list_rows = self.registry.list_offices(**filters, limit=limit, offset=offset)
+        return {"offices": [_registry_card(row) for row in list_rows],
+                "total": self.registry.count_offices(**filters)}
+
+    def office_card(self, office_id):
+        office = self.registry.get(office_id)
+        self._require("registry.read", office)
+        return {"office": _registry_card(office), "history": self.registry.history(office_id)}
+
+    def create_office(self, payload):
+        self._require("registry.create", payload)
+        row = self.registry.create(_registry_payload(payload), self._actor_name())
+        return self.office_card(row["id"])
+
+    def update_office(self, payload):
+        office = self.registry.get(payload["id"])
+        changes = _registry_payload(payload["changes"])
+        self._require("registry.update", office)
+        if changes.get("region_id", office["region_id"]) != office["region_id"]:
+            self._require("registry.relocate", office)
+        if changes.get("status", office["status"]) != office["status"] and (
+            changes.get("status") == "archived" or office["status"] == "archived"
+        ):
+            self._require("registry.archive", office)
+        row = self.registry.update(office["id"], changes, payload["expected_version"], self._actor_name())
+        return self.office_card(row["id"])
+
+    def saved_imports(self, office_id):
+        self._require("energy.read", self.registry.get(office_id))
+        return {"office_id": office_id, "imports": self.import_history.list(office_id) if self.import_history else []}
+
+    def saved_import(self, token):
+        if self.import_history is None:
+            raise LookupError("История импорта недоступна.")
+        result = self.import_history.get(token)
+        self._require("energy.read", self.registry.get(result["office_id"]))
+        return result
+
+    def export_import(self, token, format_name):
+        saved = self.saved_import(token)
+        report = saved["report"]
+        if report["mode"] == "monthly":
+            entry = report["current"]
+            dates = entry or {}
+            resource, unit = report["resource"], report["unit"]
+        else:
+            entry = report["accounting"]
+            dates = report["period"]
+            resource, unit = entry["resource"], entry["unit"]
+        if entry is None:
+            raise LookupError("Для этой партии нет расчёта выбранного периода.")
+        calculation = {
+            "id": entry["calculation_id"], "office_id": report["office_id"], "start": dates["start"],
+            "end": dates["end_exclusive"], "currency": "RUB",
+            "resources": [{
+                "resource": resource, "unit": unit, "quantity": entry["quantity"],
+                "variable_charge_rub": entry["variable_charge_rub"], "issues": entry["issues"],
+                "estimated": bool(entry.get("estimated_allocation_present")),
+            }],
+        }
+        if format_name == "csv":
+            output = StringIO(newline="")
+            write_charge_csv(calculation, output)
+            return output.getvalue().encode("utf-8-sig"), "text/csv; charset=utf-8"
+        if format_name == "xlsx":
+            with TemporaryDirectory(prefix="pei-export-") as directory:
+                target = Path(directory) / "report.xlsx"
+                write_charge_xlsx(calculation, target)
+                return target.read_bytes(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        raise LookupError("Формат выгрузки недоступен.")
+
+    def operations_offices(self):
+        offices = []
+        offset = 0
+        filters = self._scope_filters("operations.read")
+        while rows := self.registry.list_offices(limit=100, offset=offset, **filters):
+            offices.extend({key: row[key] for key in ("id", "name", "region_id", "timezone")} for row in rows)
+            offset += len(rows)
+        return {"dataset_id": self.archive.manifest["dataset_id"], "offices": offices}
+
+    def _work_office(self, office_id, *, writing=False, action="operations.read"):
+        office = self.registry.get(office_id)
+        self._require(action, office)
+        if writing and office["status"] == "archived":
+            raise ValueError("Работы в архивном отделении доступны только для просмотра.")
+        return office
+
+    @staticmethod
+    def _work_range(values):
+        start, end = date.fromisoformat(values["start"]), date.fromisoformat(values["end"])
+        if not 0 < (end - start).days <= 366:
+            raise ValueError("Выберите календарный период до 366 дней.")
+        return start, end
+
+    def work_list(self, query):
+        values = {key: items[0] for key, items in query.items()}
+        office = self._work_office(values["office_id"])
+        start, end = self._work_range(values)
+        now = datetime.now(timezone.utc)
+        rows = self.operations.list_work(
+            office_id=office["id"], start=start, end=end, status=values.get("status") or None, as_of=now,
+        )
+        return {"works": [self._work_rights(row, office) for row in rows], "as_of": now, "timezone": office["timezone"]}
+
+    def work_card(self, work_id):
+        row = self.operations.get_work(work_id)
+        office = self._work_office(row["office_id"])
+        return {"work": self._work_rights(row, office), "history": self.operations.history(work_id)}
+
+    def create_work(self, payload):
+        office = self._work_office(payload["office_id"], writing=True, action="operations.create")
+        zone = ZoneInfo(office["timezone"])
+        fields = {**payload, "planned_at": _local_time(payload["planned_at"], zone),
+                  "due_at": _local_time(payload["due_at"], zone)}
+        row = self.operations.create_work(fields, self._actor_name())
+        return self.work_card(row["id"])
+
+    @staticmethod
+    def _transition_action(row, status):
+        if status == "assigned":
+            return "operations.assign"
+        if status == "verified" or (status == "rejected" and row["status"] == "completed"):
+            return "operations.verify"
+        if status == "cancelled":
+            return "operations.cancel"
+        return "operations.work"
+
+    def _work_rights(self, row, office):
+        allowed = []
+        actor = REQUEST_ACTOR.get()
+        for status in sorted(TRANSITIONS[row["status"]]):
+            action = self._transition_action(row, status)
+            if office["status"] == "archived":
+                continue
+            if actor is not None and not actor.can(action, office_id=office["id"], region_id=office["region_id"]):
+                continue
+            if actor is not None and actor.role == "employee" and row["assignee"] != actor.username:
+                continue
+            allowed.append(status)
+        return {**row, "allowed_transitions": allowed}
+
+    def transition_work(self, payload):
+        work_id = payload["id"]
+        row = self.operations.get_work(work_id)
+        status = payload["status"]
+        self._work_office(row["office_id"], writing=True, action=self._transition_action(row, status))
+        actor = REQUEST_ACTOR.get()
+        if actor is not None and actor.role == "employee" and row["assignee"] != actor.username:
+            raise PermissionError("Сотрудник может выполнять только назначенные ему работы.")
+        self.operations.transition(
+            work_id, status, payload["expected_version"], self._actor_name(),
+            assignee=payload.get("assignee"), note=payload.get("note"),
+        )
+        return self.work_card(work_id)
+
+    def work_templates(self, query):
+        office = self._work_office(query.get("office_id", [""])[0])
+        return {"templates": self.operations.list_templates(office_id=office["id"], include_inactive=True)}
+
+    def create_template(self, payload):
+        office = self._work_office(payload["office_id"], writing=True, action="operations.template")
+        template = self.operations.create_template({**payload, "timezone": office["timezone"]}, self._actor_name())
+        return {"template": template}
+
+    def update_template(self, payload):
+        office = self._work_office(payload["office_id"], writing=True, action="operations.template")
+        allowed = {template["id"] for template in self.operations.list_templates(office_id=office["id"], include_inactive=True)}
+        if payload["id"] not in allowed:
+            raise LookupError("Шаблон не найден в этом отделении.")
+        changes = dict(payload["changes"])
+        if "timezone" in changes:
+            changes["timezone"] = office["timezone"]
+        template = self.operations.update_template(
+            payload["id"], changes, payload["expected_version"], self._actor_name(),
+        )
+        return {"template": template}
+
+    def generate_work(self, payload):
+        office = self._work_office(payload["office_id"], writing=True, action="operations.template")
+        start, end = self._work_range(payload)
+        created = self.operations.generate(start, end, self._actor_name(), office_id=office["id"])
+        return {"created": created, "count": len(created)}
+
+    def _selection(self, payload, action="energy.read"):
+        mode = payload.get("mode")
+        if mode not in ("monthly", "hourly"):
+            raise ValueError("Выберите месячный или почасовой режим.")
+        office_id = payload.get("office_id")
+        if not isinstance(office_id, str) or office_id not in self.archive.offices or (
+            self.registry.get(office_id)["status"] == "archived"
+        ):
+            raise ValueError("Выберите отделение из списка.")
+        self._require(action, self.registry.get(office_id))
+        office = self.archive.offices[office_id]
+        start, end = (date.fromisoformat(payload[key]) for key in ("start", "end"))
+        if not 0 < (end - start).days <= 366:
+            raise ValueError("Выберите период положительной длительности до 366 дней.")
+        options = {"start": start, "end": end}
+        resource = payload.get("resource", "electricity")
+        if not isinstance(resource, str) or resource not in MONTHLY_RESOURCES:
+            raise ValueError("Выберите один из четырёх ресурсов.")
+        if mode == "hourly" and resource != "electricity":
+            raise ValueError("Почасовое демо доступно для электроэнергии.")
+        if mode == "monthly":
+            options.update(
+                resource=resource,
+                reference_start=date.fromisoformat(payload["reference_start"]),
+                reference_end=date.fromisoformat(payload["reference_end"]),
+                normalize_daily=payload.get("normalize_daily") is True,
+            )
+        return mode, office, options
+
+    def demo(self, payload):
+        mode, office, options = self._selection(payload)
+        run = run_monthly if mode == "monthly" else run_hourly
+        return run(self.archive, office, **options)
+
+    def reading_options(self, query):
+        if any(len(values) != 1 for values in query.values()):
+            raise ValueError("У каждого параметра должно быть одно значение.")
+        payload = {key: values[0] for key, values in query.items()}
+        payload["normalize_daily"] = payload.get("normalize_daily") == "true"
+        mode, office, options = self._selection(payload, "energy.import")
+        if mode != "monthly":
+            raise ValueError("Ручной ввод доступен в месячном режиме.")
+        store = ResourceStore(":memory:")
+        try:
+            prepared = prepare_monthly(store, self.archive, office, **options)
+        finally:
+            store.close()
+        meters = [{"id": entry.meter.id, "unit": entry.meter.unit,
+                   "installed_at": utc_text(entry.meter.installed_at),
+                   "removed_at": utc_text(entry.meter.removed_at) if entry.meter.removed_at else None}
+                  for entry in prepared.meters]
+        return {"meters": meters, "resource": options["resource"], "timezone": office.timezone}
+
+    def preview(self, payload):
+        mode, office, options = self._selection(payload, "energy.import")
+        owner = self._actor_name()
+        manual = "readings" in payload
+        file = payload.get("file") is not None
+        if manual and (file or mode != "monthly"):
+            raise ValueError("Ввод вручную доступен для месячных показаний отдельной партией.")
+        source = "manual" if manual else "file" if file else "archive"
+        uploaded = source != "archive"
+        store = ResourceStore(":memory:")
+        try:
+            if mode == "monthly":
+                prepared = prepare_monthly(store, self.archive, office, **options)
+                if not prepared.meter_ids:
+                    raise ValueError("Для выбранного ОПС и периода нет основного прибора учёта.")
+            else:
+                prepared = prepare_hourly(store, self.archive, office, **options, uploaded=uploaded)
+            if manual:
+                content, origin = _manual_csv(payload["readings"], office.timezone), "manual"
+            elif file:
+                content, origin = _upload_csv(payload["file"], office.timezone)
+            else:
+                content, origin = _sample_csv(prepared.records), "csv"
+            batch, result = store.stage_import(content, office_id=office.id, actor=owner, origin=origin)
+        except Exception:
+            store.close()
+            raise
+
+        if len(self.previews) >= MAX_PREVIEWS:
+            self.previews.popitem(last=False)[1].store.close()
+        token = uuid4().hex
+        self.previews[token] = Preview(store, office, prepared, mode, uploaded, batch, owner, source)
+        result.update(
+            token=token, source=source, meters=prepared.meter_ids,
+            row_count=len(result["rows"]), issue_count=len(result["issues"]),
+        )
+        result["rows"] = result["rows"][:30]
+        result["issues"] = result["issues"][:100]
+        return result
+
+    def sample(self, token):
+        preview = self.previews.get(token)
+        if preview is None or preview.uploaded:
+            raise LookupError("Предпросмотр примера устарел. Откройте его снова.")
+        self._require("energy.import", self.registry.get(preview.office.id))
+        if preview.owner != self._actor_name():
+            raise PermissionError("Предпросмотр создан другой учётной записью.")
+        return _sample_csv(preview.prepared.records)
+
+    def confirm(self, payload):
+        token = payload.get("token")
+        if not isinstance(token, str):
+            raise LookupError("Предпросмотр устарел. Загрузите данные ещё раз.")
+        if token not in self.previews:
+            if self.import_history is not None:
+                saved = self.saved_import(token)
+                self._require("energy.approve", self.registry.get(saved["office_id"]))
+                return {"receipt": {**saved["receipt"], "replayed": True}, "report": saved["report"]}
+            raise LookupError("Предпросмотр устарел. Загрузите данные ещё раз.")
+        preview = self.previews[token]
+        self.previews.move_to_end(token)
+        self._require("energy.approve", self.registry.get(preview.office.id))
+        if preview.owner != self._actor_name():
+            raise PermissionError("Предпросмотр создан другой учётной записью.")
+        if preview.receipt is not None:
+            return {"receipt": {**preview.receipt, "replayed": True}, "report": preview.report}
+        if self.registry.get(preview.office.id)["status"] == "archived":
+            raise ValueError("Нельзя подтвердить импорт для архивного отделения.")
+
+        receipt = preview.store.confirm_import(
+            preview.batch_id, actor=preview.owner, atomic=payload.get("partial") is not True,
+        )
+        if receipt["status"] == "blocked":
+            return {"receipt": {"status": "blocked", "applied": 0, "issues": receipt["issues"][:100],
+                                "replayed": False}, "report": None}
+
+        metadata = {"batch_id": preview.batch_id, "applied_rows": receipt["applied"], "status": receipt["status"]}
+        render = report_monthly if preview.mode == "monthly" else report_hourly
+        report = render(
+            preview.store, self.archive, preview.office, preview.prepared,
+            imported=metadata, uploaded=preview.uploaded,
+        )
+        if preview.source == "manual":
+            report["source"]["readings"] = "manual_cumulative_registers"
+        summary = {key: receipt[key] for key in ("status", "applied", "issues")}
+        if self.import_history is not None:
+            self.import_history.save(
+                token, preview.office.id, preview.mode, preview.source,
+                preview.store, summary, report,
+            )
+        preview.receipt, preview.report = summary, report
+        return {"receipt": {**summary, "replayed": False}, "report": report}
+
+
+class DemoHTTPServer(HTTPServer):
+    def __init__(self, address, app):
+        self.app = app
+        super().__init__(address, Handler)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def _send(self, status, body, content_type, *, attachment=None, cookie=None, location=None):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+        if attachment is not None:
+            self.send_header("Content-Disposition", f'attachment; filename="{attachment}"')
+        if cookie is not None:
+            self.send_header("Set-Cookie", cookie)
+        if location is not None:
+            self.send_header("Location", location)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, status, payload, *, cookie=None):
+        data = json.dumps(payload, ensure_ascii=False, default=_encode, allow_nan=False).encode("utf-8")
+        self._send(status, data, "application/json; charset=utf-8", cookie=cookie)
+
+    def _local_request(self):
+        port = self.server.server_port
+        hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        if port == 80:
+            hosts.update(("127.0.0.1", "localhost"))
+        host, origin = self.headers.get("Host"), self.headers.get("Origin")
+        return host in hosts and (origin is None or origin == f"http://{host}")
+
+    def _cookie_token(self):
+        cookies = SimpleCookie()
+        try:
+            cookies.load(self.headers.get("Cookie", ""))
+        except CookieError:
+            return None
+        return cookies[SESSION_COOKIE].value if SESSION_COOKIE in cookies else None
+
+    @staticmethod
+    def _set_cookie(value, age):
+        return f"{SESSION_COOKIE}={value}; Path=/; Max-Age={age}; HttpOnly; SameSite=Strict"
+
+    def do_GET(self):
+        if not self._local_request():
+            self._json(HTTPStatus.FORBIDDEN, {"error": "Используйте локальный адрес сервера."})
+            return
+        url = urlsplit(self.path)
+        path = url.path
+        auth = self.server.app.auth
+        actor = auth.lookup(self._cookie_token()) if auth is not None else None
+        if path == "/login" and (auth is None or actor is not None):
+            self._send(HTTPStatus.SEE_OTHER, b"", "text/plain", location="/")
+            return
+        if auth is not None and actor is None and path not in PUBLIC_PATHS | {"/api/session"}:
+            if path in {"/", "/registry", "/operations"}:
+                self._send(HTTPStatus.SEE_OTHER, b"", "text/plain", location="/login")
+            else:
+                self._json(HTTPStatus.UNAUTHORIZED, {"error": "Войдите в учётную запись."})
+            return
+        context = REQUEST_ACTOR.set(actor)
+        try:
+            self._get(path, parse_qs(url.query, keep_blank_values=True))
+        finally:
+            REQUEST_ACTOR.reset(context)
+
+    def _get(self, path, query):
+        try:
+            if path in STATIC_FILES:
+                filename, content_type = STATIC_FILES[path]
+                self._send(HTTPStatus.OK, (STATIC_ROOT / filename).read_bytes(), content_type)
+            elif path == "/api/session":
+                self._json(HTTPStatus.OK, self.server.app.session())
+            elif path == "/api/offices":
+                self._json(HTTPStatus.OK, {"dataset_id": self.server.app.archive.manifest["dataset_id"],
+                                           "offices": self.server.app.offices})
+            elif path == "/api/operations/offices":
+                self._json(HTTPStatus.OK, self.server.app.operations_offices())
+            elif path == "/api/operations":
+                self._json(HTTPStatus.OK, self.server.app.work_list(query))
+            elif path == "/api/operations/templates":
+                self._json(HTTPStatus.OK, self.server.app.work_templates(query))
+            elif path.startswith("/api/operations/"):
+                self._json(HTTPStatus.OK, self.server.app.work_card(unquote(path.removeprefix("/api/operations/"))))
+            elif path == "/api/registry":
+                self._json(HTTPStatus.OK, self.server.app.registry_list(query))
+            elif path.startswith("/api/registry/"):
+                self._json(HTTPStatus.OK, self.server.app.office_card(unquote(path.removeprefix("/api/registry/"))))
+            elif path == "/api/reading-options":
+                self._json(HTTPStatus.OK, self.server.app.reading_options(query))
+            elif path == "/api/imports":
+                office_id = query.get("office_id", [""])[0]
+                self._json(HTTPStatus.OK, self.server.app.saved_imports(office_id))
+            elif path.startswith("/api/imports/"):
+                token, _, export = path.removeprefix("/api/imports/").partition("/")
+                if export in {"export.csv", "export.xlsx"}:
+                    extension = export.split(".")[1]
+                    body, content_type = self.server.app.export_import(token, extension)
+                    self._send(HTTPStatus.OK, body, content_type, attachment=f"energy-report.{extension}")
+                elif not export:
+                    self._json(HTTPStatus.OK, self.server.app.saved_import(token))
+                else:
+                    raise LookupError("Формат выгрузки недоступен.")
+            elif path.startswith("/api/sample/"):
+                csv_text = self.server.app.sample(path.removeprefix("/api/sample/"))
+                self._send(HTTPStatus.OK, csv_text.encode("utf-8"), "text/csv; charset=utf-8",
+                           attachment="example-readings.csv")
+            else:
+                self._json(HTTPStatus.NOT_FOUND, {"error": "Страница не найдена."})
+        except PermissionError as error:
+            self._json(HTTPStatus.FORBIDDEN, {"error": str(error)})
+        except KeyError as error:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": f"Нет обязательного параметра: {error.args[0]}."})
+        except LookupError as error:
+            self._json(HTTPStatus.GONE if path.startswith("/api/sample/") else HTTPStatus.NOT_FOUND,
+                       {"error": str(error)})
+        except ValueError as error:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+
+    def do_POST(self):
+        if not self._local_request():
+            self._json(HTTPStatus.FORBIDDEN, {"error": "Используйте локальный адрес сервера."})
+            return
+        app = self.server.app
+        auth = app.auth
+        actor = auth.lookup(self._cookie_token()) if auth is not None else None
+        path = self.path
+        if auth is not None and actor is None and path not in {"/api/auth/login", "/api/auth/logout"}:
+            self._json(HTTPStatus.UNAUTHORIZED, {"error": "Войдите в учётную запись."})
+            return
+        context = REQUEST_ACTOR.set(actor)
+        try:
+            self._post(path, app)
+        finally:
+            REQUEST_ACTOR.reset(context)
+
+    def _post(self, path, app):
+        commands = {"/api/demo": app.demo, "/api/preview": app.preview, "/api/confirm": app.confirm,
+                    "/api/registry/create": app.create_office, "/api/registry/update": app.update_office,
+                    "/api/operations/create": app.create_work, "/api/operations/transition": app.transition_work,
+                    "/api/operations/template": app.create_template,
+                    "/api/operations/template/update": app.update_template,
+                    "/api/operations/generate": app.generate_work, "/api/access/users": app.create_user}
+        auth_paths = {"/api/auth/login", "/api/auth/logout"} if app.auth is not None else set()
+        if path not in commands.keys() | auth_paths:
+            self._json(HTTPStatus.NOT_FOUND, {"error": "Команда не найдена."})
+            return
+        cookie = None
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= MAX_BODY:
+                self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Пустой или слишком большой запрос."})
+                return
+            if self.headers.get_content_type() != "application/json":
+                raise ValueError("Ожидается запрос JSON.")
+            payload = json.loads(self.rfile.read(length))
+            if not isinstance(payload, dict):
+                raise ValueError("Ожидается объект с параметрами сценария.")
+            if path == "/api/auth/login":
+                token = app.auth.login(payload["username"], payload["password"])
+                app.auth.logout(self._cookie_token())
+                cookie = self._set_cookie(token, app.auth.session_seconds)
+                result = {"authenticated": True}
+            elif path == "/api/auth/logout":
+                app.auth.logout(self._cookie_token())
+                cookie = self._set_cookie("", 0)
+                result = {"authenticated": False}
+            else:
+                result = commands[path](payload)
+        except InvalidCredentials:
+            self._json(HTTPStatus.UNAUTHORIZED, {"error": "Неверное имя пользователя или пароль."})
+        except PermissionError as error:
+            self._json(HTTPStatus.FORBIDDEN, {"error": str(error)})
+        except KeyError as error:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": f"Нет обязательного поля: {error.args[0]}."})
+        except (OfficeConflict, WorkConflict, AccountConflict) as error:
+            self._json(HTTPStatus.CONFLICT, {"error": str(error)})
+        except LookupError as error:
+            self._json(HTTPStatus.GONE if path == "/api/confirm" else HTTPStatus.NOT_FOUND,
+                       {"error": str(error)})
+        except (TypeError, ValueError, OSError, csv.Error, DecimalException,
+                OverflowError, sqlite3.IntegrityError) as error:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        else:
+            self._json(HTTPStatus.OK, result, cookie=cookie)
+
+    def log_message(self, *_):
+        pass
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--archive", type=Path, default=Path("dataset/pei-demo-2026q3-v1.zip"))
+    data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    parser.add_argument("--data-dir", type=Path, default=data_home / "post-energy-intelligence")
+    parser.add_argument("--demo-users", action="store_true", help="seed five accounts and require local login")
+    args = parser.parse_args()
+    if not 0 <= args.port <= 65535:
+        parser.error("port must be in the range 0–65535")
+    try:
+        with DemoArchive(args.archive) as archive:
+            app = WebDemo(archive, args.data_dir, demo_users=args.demo_users)
+            try:
+                with DemoHTTPServer(("127.0.0.1", args.port), app) as server:
+                    print(f"http://127.0.0.1:{server.server_port}", flush=True)
+                    server.serve_forever()
+            finally:
+                app.close()
+    except KeyboardInterrupt:
+        pass
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

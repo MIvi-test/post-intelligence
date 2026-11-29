@@ -1,0 +1,203 @@
+"""Translate the PEI demo archive to internal analytics observations."""
+
+import csv
+import json
+import re
+from collections.abc import Iterator
+from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
+from io import TextIOWrapper
+from pathlib import Path
+from zipfile import ZipFile
+from zoneinfo import ZoneInfo
+
+from backend.analytics.model import HourlyObservation, Observation, Office
+
+
+def _decimal(value: str) -> Decimal | None:
+    if value == "":
+        return None
+    parsed = Decimal(value)
+    if not parsed.is_finite() or parsed < 0:
+        raise ValueError("archive value must be finite and nonnegative")
+    return parsed
+
+
+class DemoArchive:
+    def __init__(self, path: Path):
+        self.path = path
+
+    def __enter__(self):
+        self.archive = ZipFile(self.path)
+        try:
+            self.manifest = json.loads(self.archive.read("manifest.json"))
+            if self.manifest.get("dataset_schema_version") != 1 or self.manifest.get("synthetic") is not True:
+                raise ValueError("expected a synthetic PEI demo archive with dataset schema version 1")
+            self.start = date.fromisoformat(self.manifest["start_date"])
+            self.end = date.fromisoformat(self.manifest["end_date_exclusive"])
+            self.offices = {}
+            self.schedules = {}
+            climate = {}
+            for row in self._rows("climate_points"):
+                region = row["region_id"]
+                if region in climate:
+                    raise ValueError(f"no unique climate point for region {region}")
+                climate[region] = row["id"]
+
+            for row in self._rows("offices"):
+                office = Office(
+                    row["id"], row["region_id"], row["group_id"], row["type"], row["heating_type"],
+                    _decimal(row["area_m2"]), _decimal(row["heated_area_m2"]),
+                    climate.get(row["region_id"]), row["timezone"],
+                )
+                self._insert(self.offices, office.id, office)
+                self.schedules[office.id] = row["schedule"]
+
+            self.applicability = set()
+            for row in self._rows("office_resources"):
+                self.applicability.add((row["office_id"], row["resource"]))
+            self.resources = {row["name"]: row["unit"] for row in self._rows("resource_types")}
+            self.rates = {}
+            for row in self._rows("tariffs"):
+                if row["currency"] == "RUB" and row["component_type"] == "variable":
+                    self._insert(self.rates, row["id"], row)
+        except BaseException:
+            self.archive.close()
+            raise
+        return self
+
+    def __exit__(self, *_):
+        self.archive.close()
+
+    def _rows(self, table: str):
+        with self.archive.open(f"{table}.csv") as raw, TextIOWrapper(raw, encoding="utf-8") as source:
+            yield from csv.DictReader(source, strict=True)
+
+    @staticmethod
+    def _insert(mapping, key, value):
+        if key in mapping:
+            raise ValueError(f"duplicate archive key: {key}")
+        mapping[key] = value
+
+    def select_offices(
+        self, *, office_id: str | None = None, region_id: str | None = None,
+        group_id: str | None = None,
+    ) -> list[Office]:
+        offices = [
+            office for office in self.offices.values()
+            if (office_id is None or office.id == office_id)
+            and (region_id is None or office.region_id == region_id)
+            and (group_id is None or office.group_id == group_id)
+        ]
+        if not offices:
+            raise ValueError("no offices match the requested scope")
+        return offices
+
+    def applicable(self, resource: str, offices: list[Office]) -> set[str]:
+        if resource not in self.resources:
+            raise ValueError(f"unknown resource: {resource}")
+        return {office.id for office in offices if (office.id, resource) in self.applicability}
+
+    def _calendar(self, ids: set[str], first: str, last: str):
+        result = {}
+        for row in self._rows("office_day"):
+            office_id, local_day = row["office_id"], row["local_date"]
+            if office_id in ids and first <= local_day < last:
+                visitors = int(row["visitor_count"]) if row["visitor_count"] != "" else None
+                if visitors is not None and visitors < 0:
+                    raise ValueError("visitor count must be nonnegative")
+                self._insert(result, (office_id, local_day), (_decimal(row["open_hours"]), visitors))
+        return result
+
+    def _weather(self, ids: set[str], first: str, last: str):
+        climate = {self.offices[office_id].climate_point_id for office_id in ids}
+        result = {}
+        for row in self._rows("weather"):
+            point, local_day = row["climate_point_id"], row["local_date"]
+            if point in climate and first <= local_day < last:
+                self._insert(result, (point, local_day), (_decimal(row["hdd18"]), _decimal(row["cdd22"])))
+        return result
+
+    def _rate(self, row: dict) -> tuple[str | None, Decimal | None]:
+        tariff = self.rates.get(row["tariff_id"])
+        if tariff is None:
+            return None, None
+        if (
+            tariff["region_id"] != self.offices[row["office_id"]].region_id
+            or tariff["resource"] != row["resource"] or tariff["unit"] != row["unit"]
+            or not tariff["valid_from"] <= row["local_date"] < tariff["valid_to"]
+        ):
+            raise ValueError(f"tariff does not match archive row {row['id']}")
+        return tariff["id"], _decimal(tariff["unit_rate"])
+
+    def daily(
+        self, resource: str, offices: list[Office], start: date, end: date,
+    ) -> Iterator[Observation]:
+        if start >= end:
+            raise ValueError("period must have positive duration")
+        office_ids = self.applicable(resource, offices)
+        if not office_ids:
+            return
+        first, last = start.isoformat(), end.isoformat()
+        calendar = self._calendar(office_ids, first, last)
+        weather = self._weather(office_ids, first, last)
+        seen = set()
+        for row in self._rows("consumption_intervals"):
+            office, local_day = row["office_id"], row["local_date"]
+            if row["resource"] != resource or office not in office_ids or not first <= local_day < last:
+                continue
+            key = office, local_day
+            if key in seen:
+                raise ValueError(f"multiple daily observations for {office} on {local_day}")
+            seen.add(key)
+            if row["unit"] != self.resources[resource]:
+                raise ValueError(f"unexpected daily unit in observation {row['id']}")
+            quantity = _decimal(row["quantity"])
+            tariff_id, rate = self._rate(row)
+            hours, visitors = calendar.get(key, (None, None))
+            hdd, cdd = weather.get((self.offices[office].climate_point_id, local_day), (None, None))
+            yield Observation(
+                office, date.fromisoformat(local_day), resource, row["unit"], quantity,
+                quantity * rate if quantity is not None and rate is not None else None,
+                row["quality"], tariff_id, hours, visitors, hdd, cdd, rate,
+            )
+
+    def hourly(self, office: Office, start: date, end: date) -> Iterator[HourlyObservation]:
+        if start >= end:
+            raise ValueError("period must have positive duration")
+        first, last = start.isoformat(), end.isoformat()
+        calendar = self._calendar({office.id}, first, last)
+        schedule = re.search(r"\b[0-2][0-9]:[0-5][0-9]\b", self.schedules[office.id])
+        opening = time.fromisoformat(schedule.group()) if schedule else None
+        zone = ZoneInfo(office.timezone)
+        for row in self._rows("electricity_hourly"):
+            local_day = row["local_date"]
+            if row["office_id"] != office.id or not first <= local_day < last:
+                continue
+            day = date.fromisoformat(local_day)
+            left, right = datetime.fromisoformat(row["start"]), datetime.fromisoformat(row["end"])
+            opening_hours = calendar.get((office.id, local_day), (None, None))[0]
+            is_open = None
+            if opening_hours == 0:
+                is_open = False
+            elif opening_hours is not None and opening is not None:
+                opened = datetime.combine(day, opening, zone).astimezone(timezone.utc)
+                closed = opened + timedelta(microseconds=int(opening_hours * 3_600_000_000))
+                if right <= opened or left >= closed:
+                    is_open = False
+                elif left >= opened and right <= closed:
+                    is_open = True
+            tariff_id, rate = self._rate(row)
+            yield HourlyObservation(
+                office.id, day, left, right, _decimal(row["quantity"]), row["unit"],
+                is_open, row["quality"], rate, tariff_id,
+            )
+
+    def evidence(self) -> dict:
+        return {
+            "dataset_id": self.manifest["dataset_id"],
+            "dataset_schema_version": self.manifest["dataset_schema_version"],
+            "data_origin": "synthetic",
+            "archive_start": self.start,
+            "archive_end_exclusive": self.end,
+        }
