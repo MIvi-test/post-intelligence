@@ -386,8 +386,8 @@ class ResourceStore:
     ) -> tuple[str, dict]:
         if not actor.strip() or not office_id.strip():
             raise ValueError("actor and office are required")
-        if origin not in ("csv", "xlsx"):
-            raise ValueError("origin must be csv or xlsx")
+        if origin not in ("csv", "xlsx", "manual"):
+            raise ValueError("origin must be csv, xlsx or manual")
         with self.transaction():
             ids = [entry.meter.id for entry in self.meters(office_id)]
             if not ids:

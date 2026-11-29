@@ -33,3 +33,5 @@ python3 -B -m demo.energy_web
 Календарь и переход из рекомендации описаны в [OPERATIONS.md](OPERATIONS.md).
 
 Вход и ограничения пяти ролей описаны в [ACCESS.md](ACCESS.md).
+
+Выбор ресурса, ручной ввод и выгрузка описаны в [RESOURCES_WEB.md](RESOURCES_WEB.md).

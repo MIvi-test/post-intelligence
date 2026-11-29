@@ -15,10 +15,20 @@ let importRequest = 0;
 let currentPreview;
 let historyRequest = 0;
 let offices = [];
+let manualMeters = [];
+const maxManualRows = 48;
+
+const resourceNames = { electricity: "Электроэнергия", heat: "Тепло", water: "Вода", gas: "Газ" };
+const resourceUnits = { electricity: "kWh", heat: "Gcal", water: "m3", gas: "m3" };
+const originLabel = (source) => ({ manual: "Ручной ввод", file: "Показания из файла" }[source] || "Синтетические данные");
 
 const hasValue = (value) => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value));
 const format = (value, formatter = quantity) => hasValue(value) ? formatter.format(Number(value)) : "—";
-const localUnit = (unit) => ({ kWh: "кВт·ч", "kWh/day": "кВт·ч/день" }[unit] || unit || "кВт·ч");
+const localUnit = (unit) => {
+  const [quantityUnit, period] = (unit || "kWh").split("/");
+  return ({ kWh: "кВт·ч", Gcal: "Гкал", m3: "м³" }[quantityUnit] || quantityUnit)
+    + (period === "day" ? "/день" : period ? "/" + period : "");
+};
 const day = (value) => new Date(value + "T00:00:00Z");
 const displayDay = (value, formatter = fullDate) => formatter.format(day(value));
 const lastDay = (value) => new Date(day(value).getTime() - 86400000);
@@ -43,6 +53,7 @@ async function request(path, payload) {
 function selection() {
   return {
     mode, office_id: byId("office").value, start: byId("start").value, end: byId("end").value,
+    resource: mode === "monthly" ? byId("resource").value : "electricity",
     reference_start: byId("reference-start").value, reference_end: byId("reference-end").value,
     normalize_daily: byId("normalize").checked,
   };
@@ -61,13 +72,14 @@ function notice(message) {
 
 function clearReport(message) {
   for (const id of ["usage-value", "cost-value", "signal-value"]) text(id, "—");
-  text("usage-unit", "кВт·ч");
+  text("usage-unit", localUnit(resourceUnits[selection().resource]));
   text("signal-unit", "");
   text("cost-caption", "Переменная часть");
   text("usage-caption", "Расход за выбранный период");
   text("signal-label", mode === "monthly" ? "Изменение расхода" : "Ночное отклонение");
   text("signal-caption", mode === "monthly" ? "Относительно периода сравнения" : "Относительно закрытых часов до периода");
   text("chart-title", mode === "monthly" ? "Сравнение периодов" : "Расход в закрытые часы");
+  text("chart-description", "");
   byId("chart").replaceChildren(node("p", "empty-message", message));
   byId("diagnosis-content").replaceChildren(node("p", "empty-message", message));
   show("chart-legend", false);
@@ -189,7 +201,9 @@ function render(report) {
   const change = monthly ? report.comparison?.quantity?.relative : null;
   const cards = report.recommendations || [];
   const signal = cards.find((card) => card.status === "potential");
-  text("report-source", report.source.data_origin === "uploaded_unverified" ? "Показания из файла" : "Синтетические данные");
+  const origin = report.source.readings === "manual_cumulative_registers" ? "manual"
+    : report.source.data_origin === "uploaded_unverified" ? "file" : "archive";
+  text("report-source", originLabel(origin));
   text("usage-value", format(account?.quantity));
   text("usage-unit", localUnit(report.unit || account?.unit));
   text("cost-value", format(account?.variable_charge_rub, money));
@@ -204,21 +218,25 @@ function render(report) {
   text("signal-caption", monthly ? "Относительно периода сравнения" : "Сумма по выявленному эпизоду");
   text("usage-caption", hasValue(account?.quantity) ? "Расход за выбранный период" : "Расход за весь период неизвестен");
   text("chart-title", monthly ? "Сравнение периодов" : "Расход в закрытые часы");
+  const monthlyUnit = localUnit(report.comparison?.quantity_unit || report.unit);
   text("chart-description", monthly
-    ? (report.comparison?.daily_normalized ? "Средний расход за день, кВт·ч/день" : "Потребление за месяц, кВт·ч")
+    ? (report.comparison?.daily_normalized ? "Средний расход за день, " : "Потребление за месяц, ") + monthlyUnit
     : "Суточные суммы из почасовых показаний, кВт·ч");
-  show("to-hourly", monthly);
+  const electricity = report.resource === "electricity";
+  show("to-hourly", monthly && electricity);
   if (monthly) {
     monthlyChart(report);
-    byId("diagnosis-content").replaceChildren(node("p", "empty-message",
-      "Месячные показания подходят для сравнения расхода. Для проверки ночной нагрузки нужен почасовой профиль."));
+    byId("diagnosis-content").replaceChildren(node("p", "empty-message", electricity
+      ? "Для проверки ночной нагрузки нужен почасовой профиль."
+      : "Месячные показания позволяют сравнить расход. Почасовая диагностика доступна для электроэнергии."));
   } else {
     hourlyChart(report);
     byId("diagnosis-content").replaceChildren(...(cards.length
       ? cards.map((card) => recommendation(card, account?.tariffs || [])) : [node("p", "empty-message", "Устойчивого ночного перерасхода за период не обнаружено.")]));
   }
   const issues = monthly ? account?.missing_exact_boundaries : account?.issues;
-  const message = report.reason === "no_primary_cumulative_meter" ? "Для этого периода нет основного прибора."
+  const message = report.reason === "resource_not_applicable" ? "Выбранный ресурс не учитывается для этого отделения."
+    : report.reason === "no_primary_cumulative_meter" ? "Для этого периода нет основного прибора."
     : (issues?.length && !hasValue(account?.quantity)) ? "В показаниях есть пропуски. Итог за весь период неизвестен." : "";
   notice(message);
 }
@@ -247,15 +265,18 @@ function importStatus(value = "", tone = "") {
   byId("import-status").dataset.tone = tone;
 }
 
-function resetImport() {
+function resetImport(keepManual = false) {
   importRequest++;
   currentPreview = undefined;
+  if (!keepManual) closeManualForm();
   show("import-details", false);
   byId("partial").checked = false;
   byId("confirm").disabled = true;
   const canImport = window.peiCan("energy.import");
   byId("preview-sample").disabled = !canImport;
   byId("upload").disabled = !canImport;
+  byId("manual-entry").disabled = !canImport || mode !== "monthly";
+  byId("manual-preview").disabled = !canImport;
   text("meter-identifiers", "");
   importStatus();
 }
@@ -318,9 +339,9 @@ function encodeFile(file) {
   });
 }
 
-async function previewImport(file) {
+async function previewImport(file, readings) {
   if (!byId("filters").reportValidity()) return;
-  resetImport();
+  resetImport(Boolean(readings));
   if (file && (!file.size || file.size > 6 * 1024 * 1024)) {
     importStatus("Выберите непустой файл размером до 6 МБ.", "error");
     return;
@@ -328,13 +349,17 @@ async function previewImport(file) {
   const stamp = importRequest;
   byId("preview-sample").disabled = true;
   byId("upload").disabled = true;
+  byId("manual-entry").disabled = true;
+  byId("manual-preview").disabled = true;
   importStatus("Проверяем строки…");
   try {
     const payload = selection();
     if (file) payload.file = await encodeFile(file);
+    if (readings) payload.readings = readings;
     const result = await request("/api/preview", payload);
     if (stamp !== importRequest) return;
     renderPreview(result);
+    if (readings && !errorsPresent(result)) closeManualForm();
     importStatus(!result.candidates ? "Строк для подтверждения нет."
       : window.peiCan("energy.approve") ? "Проверьте строки перед подтверждением."
       : "Подтверждение доступно руководителю отделения.");
@@ -342,9 +367,104 @@ async function previewImport(file) {
     if (stamp === importRequest) importStatus(error.message, "error");
   } finally {
     if (stamp === importRequest) {
-      byId("preview-sample").disabled = false;
-      byId("upload").disabled = false;
+      const canImport = window.peiCan("energy.import");
+      byId("preview-sample").disabled = !canImport;
+      byId("upload").disabled = !canImport;
+      byId("manual-entry").disabled = !canImport || mode !== "monthly";
+      byId("manual-preview").disabled = !canImport;
     }
+  }
+}
+
+function closeManualForm() {
+  show("manual-form", false);
+  byId("manual-entry").setAttribute("aria-expanded", "false");
+  byId("manual-rows").replaceChildren();
+  manualMeters = [];
+}
+
+function manualField(label, control) {
+  const field = node("label", "field", label);
+  field.append(control);
+  return field;
+}
+
+function addManualRow() {
+  const container = byId("manual-rows");
+  const row = node("fieldset", "manual-row");
+  const existing = container.children.length;
+  const meter = node("select");
+  meter.name = "meter_id";
+  meter.required = true;
+  if (manualMeters.length > 1) meter.append(new Option("Выберите прибор", ""));
+  for (const option of manualMeters) {
+    meter.append(new Option(option.id + " · " + localUnit(option.unit), option.id));
+  }
+  const time = node("input");
+  time.type = "datetime-local";
+  time.name = "measured_at";
+  time.required = true;
+  const dates = [byId("start").value, byId("end").value, byId("reference-start").value, byId("reference-end").value];
+  if (dates[existing]) time.value = dates[existing] + "T00:00";
+  const amount = node("input");
+  amount.name = "value";
+  amount.inputMode = "decimal";
+  amount.pattern = "[0-9]+([.,][0-9]+)?";
+  amount.required = true;
+
+  const remove = node("button", "button button-subtle", "Убрать");
+  remove.type = "button";
+  remove.setAttribute("aria-label", "Убрать это показание");
+  remove.addEventListener("click", () => {
+    row.remove();
+    updateManualRows();
+  });
+  const legend = node("legend", "visually-hidden", "Показание");
+  row.append(legend, manualField("Прибор", meter), manualField("Местное время", time),
+    manualField("Значение", amount), remove);
+  container.append(row);
+  updateManualRows();
+}
+
+function updateManualRows() {
+  const rows = byId("manual-rows").children;
+  for (let i = 0; i < rows.length; i++) {
+    rows[i].querySelector("legend").textContent = "Показание " + (i + 1);
+    rows[i].querySelector("button").disabled = rows.length <= 1;
+  }
+  byId("manual-add").disabled = rows.length >= maxManualRows;
+}
+
+async function openManualForm() {
+  if (!window.peiCan("energy.import") || mode !== "monthly") return;
+  const wasOpen = !byId("manual-form").hidden;
+  if (!wasOpen && !byId("filters").reportValidity()) return;
+  resetImport();
+  if (wasOpen) return;
+  const stamp = importRequest;
+  const current = selection();
+  byId("manual-entry").disabled = true;
+  importStatus("Загружаем приборы…");
+  try {
+    const data = await request("/api/reading-options?" + new URLSearchParams(current));
+    if (stamp !== importRequest) return;
+    manualMeters = data.meters;
+    if (!manualMeters.length) {
+      importStatus("Для выбранного ресурса и периода нет накопительных приборов.", "error");
+      return;
+    }
+    importStatus();
+    const timezone = offices.find((office) => office.id === current.office_id)?.timezone;
+    text("manual-context", "Время отделения" + (timezone ? " · " + timezone : "")
+      + ". Для сравнения добавьте показания на границах обоих периодов.");
+    addManualRow();
+    show("manual-form", true);
+    byId("manual-entry").setAttribute("aria-expanded", "true");
+    byId("manual-rows").querySelector("select").focus();
+  } catch (error) {
+    if (stamp === importRequest) importStatus(error.message, "error");
+  } finally {
+    if (stamp === importRequest) byId("manual-entry").disabled = !window.peiCan("energy.import");
   }
 }
 
@@ -360,6 +480,7 @@ async function confirmImport() {
       ++reportRequest;
       byId("calculate").disabled = false;
       render(result.report);
+      closeManualForm();
       importStatus("Импорт подтверждён. Сохранено строк: " + result.receipt.applied + ".", "success");
       loadHistory();
     } else {
@@ -382,6 +503,8 @@ function setMode(next) {
   const monthly = mode === "monthly";
   show("reference-fields", monthly);
   show("normalize-field", monthly);
+  show("resource-field", monthly);
+  show("manual-entry", monthly);
   byId("reference-start").required = monthly;
   byId("reference-end").required = monthly;
   [byId("start").value, byId("end").value] = defaults[mode];
@@ -413,6 +536,27 @@ byId("filters").addEventListener("change", () => {
   loadHistory();
   clearReport("Нажмите «Рассчитать», чтобы обновить отчёт.");
 });
+byId("manual-entry").addEventListener("click", openManualForm);
+byId("manual-add").addEventListener("click", () => {
+  if (byId("manual-rows").children.length < maxManualRows) {
+    addManualRow();
+    byId("manual-rows").lastElementChild.querySelector("select").focus();
+  }
+});
+byId("manual-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  if (!form.reportValidity()) return;
+  const readings = Array.from(byId("manual-rows").children, (row) => {
+    const meter = manualMeters.find((entry) => entry.id === row.querySelector('[name="meter_id"]').value);
+    return {
+      meter_id: meter.id, unit: meter.unit,
+      measured_at: row.querySelector('[name="measured_at"]').value,
+      value: row.querySelector('[name="value"]').value.replace(",", "."),
+    };
+  });
+  previewImport(undefined, readings);
+});
 byId("preview-sample").addEventListener("click", () => previewImport());
 byId("upload").addEventListener("change", (event) => {
   const file = event.target.files[0];
@@ -441,6 +585,7 @@ async function openSavedImport(token, trigger) {
     const report = saved.report;
     if (saved.office_id !== byId("office").value) return;
     setMode(report.mode);
+    if (report.mode === "monthly" && report.resource in resourceNames) byId("resource").value = report.resource;
     const period = report.mode === "monthly" ? report.current : report.period;
     if (period) {
       byId("start").value = period.start;
@@ -479,13 +624,23 @@ async function loadHistory() {
       const description = node("div");
       const label = entry.mode === "hourly" ? "Почасовые показания" : "Месячные показания";
       const date = new Date(entry.saved_at).toLocaleString("ru-RU");
-      description.append(node("strong", "", label),
+      const resource = resourceNames[entry.resource];
+      description.append(node("strong", "", resource ? label + " · " + resource : label),
         node("p", "", date + " · строк: " + quantity.format(entry.applied)
-          + (entry.source === "file" ? " · из файла" : " · из демо-архива")));
+          + " · " + originLabel(entry.source).toLocaleLowerCase("ru-RU")));
       const open = node("button", "button button-subtle", "Открыть расчёт");
       open.type = "button";
       open.addEventListener("click", () => openSavedImport(entry.token, open));
-      row.append(description, open);
+      const actions = node("div", "history-actions");
+      actions.append(open);
+      for (const extension of ["csv", "xlsx"]) {
+        const link = node("a", "button button-subtle", extension.toUpperCase());
+        link.href = "/api/imports/" + encodeURIComponent(entry.token) + "/export." + extension;
+        link.download = "energy-report." + extension;
+        link.setAttribute("aria-label", "Скачать расчёт в " + extension.toUpperCase());
+        actions.append(link);
+      }
+      row.append(description, actions);
       return row;
     }));
   } catch (error) {

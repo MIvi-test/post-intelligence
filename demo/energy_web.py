@@ -12,7 +12,7 @@ from collections import OrderedDict
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
-from decimal import DecimalException
+from decimal import Decimal, DecimalException
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -25,6 +25,8 @@ from zoneinfo import ZoneInfo
 
 from backend.analytics.archive import DemoArchive
 from backend.resources.file_import import normalize_readings_file
+from backend.resources.file_export import write_charge_xlsx
+from backend.resources.service import write_charge_csv
 from backend.resources.repository import ResourceStore, utc_text
 from demo.access import AccountConflict, AuthStore, InvalidCredentials
 from demo.energy_workflow import _encode
@@ -59,6 +61,8 @@ REQUEST_ACTOR = ContextVar("request_actor", default=None)
 SESSION_COOKIE = "pei_demo_session"
 PUBLIC_PATHS = {"/login", "/login.js", "/app.css"}
 COLUMNS = ("meter_id", "measured_at", "value", "unit", "interval_start")
+MONTHLY_RESOURCES = {"electricity", "heat", "water", "gas"}
+MAX_MANUAL_READINGS = 48
 
 
 @dataclass
@@ -70,6 +74,7 @@ class Preview:
     uploaded: bool
     batch_id: str
     owner: str
+    source: str
     receipt: dict | None = None
     report: dict | None = None
 
@@ -100,6 +105,48 @@ def _upload_csv(upload, timezone_name):
         path.write_bytes(raw)
         with normalize_readings_file(path, timezone_name=timezone_name) as normalized:
             return normalized.read(), suffix[1:]
+
+
+def _local_time(value, zone):
+    timestamp = datetime.fromisoformat(value)
+    if timestamp.utcoffset() is not None:
+        return timestamp.astimezone(zone)
+    matches = set()
+    for fold in (0, 1):
+        candidate = timestamp.replace(tzinfo=zone, fold=fold).astimezone(timezone.utc)
+        if candidate.astimezone(zone).replace(tzinfo=None) == timestamp:
+            matches.add(candidate)
+    if len(matches) != 1:
+        raise ValueError("Местное время неоднозначно или отсутствует. Укажите смещение UTC.")
+    return matches.pop().astimezone(zone)
+
+
+def _manual_csv(entries, timezone_name):
+    if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_MANUAL_READINGS:
+        raise ValueError("В одной ручной партии должно быть от 1 до 48 показаний.")
+    zone = ZoneInfo(timezone_name)
+    text = StringIO(newline="")
+    writer = csv.writer(text)
+    writer.writerow((*COLUMNS, "format_error", "raw_measured_at", "raw_value", "raw_unit"))
+    for entry in entries:
+        readings = entry if isinstance(entry, dict) else {}
+        meter, measured_at, value, unit = (
+            readings.get(key) for key in ("meter_id", "measured_at", "value", "unit")
+        )
+        try:
+            if any(not isinstance(field, str) or not field.strip() or len(field) > 200
+                   or any(char in field for char in "\r\n") for field in (meter, measured_at, value, unit)):
+                raise ValueError("Заполните прибор, время, показание и единицу.")
+            moment = utc_text(_local_time(measured_at.strip(), zone))
+            normalized_value = Decimal(value.strip().replace(",", "."))
+            if not normalized_value.is_finite():
+                raise ValueError("Показание должно быть конечным числом.")
+        except (TypeError, ValueError, DecimalException) as error:
+            message = "Проверьте числовое показание." if isinstance(error, DecimalException) else str(error)
+            writer.writerow(("", "", "", "", "", message, "", "", ""))
+        else:
+            writer.writerow((meter, moment, str(normalized_value), unit, "", "", measured_at, value, unit))
+    return text.getvalue()
 
 
 def _registry_card(row):
@@ -251,6 +298,39 @@ class WebDemo:
         self._require("energy.read", self.registry.get(result["office_id"]))
         return result
 
+    def export_import(self, token, format_name):
+        saved = self.saved_import(token)
+        report = saved["report"]
+        if report["mode"] == "monthly":
+            entry = report["current"]
+            dates = entry or {}
+            resource, unit = report["resource"], report["unit"]
+        else:
+            entry = report["accounting"]
+            dates = report["period"]
+            resource, unit = entry["resource"], entry["unit"]
+        if entry is None:
+            raise LookupError("Для этой партии нет расчёта выбранного периода.")
+        calculation = {
+            "id": entry["calculation_id"], "office_id": report["office_id"], "start": dates["start"],
+            "end": dates["end_exclusive"], "currency": "RUB",
+            "resources": [{
+                "resource": resource, "unit": unit, "quantity": entry["quantity"],
+                "variable_charge_rub": entry["variable_charge_rub"], "issues": entry["issues"],
+                "estimated": bool(entry.get("estimated_allocation_present")),
+            }],
+        }
+        if format_name == "csv":
+            output = StringIO(newline="")
+            write_charge_csv(calculation, output)
+            return output.getvalue().encode("utf-8-sig"), "text/csv; charset=utf-8"
+        if format_name == "xlsx":
+            with TemporaryDirectory(prefix="pei-export-") as directory:
+                target = Path(directory) / "report.xlsx"
+                write_charge_xlsx(calculation, target)
+                return target.read_bytes(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        raise LookupError("Формат выгрузки недоступен.")
+
     def operations_offices(self):
         offices = []
         offset = 0
@@ -289,25 +369,11 @@ class WebDemo:
         office = self._work_office(row["office_id"])
         return {"work": self._work_rights(row, office), "history": self.operations.history(work_id)}
 
-    @staticmethod
-    def _work_time(value, zone):
-        timestamp = datetime.fromisoformat(value)
-        if timestamp.utcoffset() is not None:
-            return timestamp.astimezone(zone)
-        matches = set()
-        for fold in (0, 1):
-            candidate = timestamp.replace(tzinfo=zone, fold=fold).astimezone(timezone.utc)
-            if candidate.astimezone(zone).replace(tzinfo=None) == timestamp:
-                matches.add(candidate)
-        if len(matches) != 1:
-            raise ValueError("Местное время неоднозначно или отсутствует. Укажите смещение UTC.")
-        return matches.pop().astimezone(zone)
-
     def create_work(self, payload):
         office = self._work_office(payload["office_id"], writing=True, action="operations.create")
         zone = ZoneInfo(office["timezone"])
-        fields = {**payload, "planned_at": self._work_time(payload["planned_at"], zone),
-                  "due_at": self._work_time(payload["due_at"], zone)}
+        fields = {**payload, "planned_at": _local_time(payload["planned_at"], zone),
+                  "due_at": _local_time(payload["due_at"], zone)}
         row = self.operations.create_work(fields, self._actor_name())
         return self.work_card(row["id"])
 
@@ -392,9 +458,14 @@ class WebDemo:
         if not 0 < (end - start).days <= 366:
             raise ValueError("Выберите период положительной длительности до 366 дней.")
         options = {"start": start, "end": end}
+        resource = payload.get("resource", "electricity")
+        if not isinstance(resource, str) or resource not in MONTHLY_RESOURCES:
+            raise ValueError("Выберите один из четырёх ресурсов.")
+        if mode == "hourly" and resource != "electricity":
+            raise ValueError("Почасовое демо доступно для электроэнергии.")
         if mode == "monthly":
             options.update(
-                resource="electricity",
+                resource=resource,
                 reference_start=date.fromisoformat(payload["reference_start"]),
                 reference_end=date.fromisoformat(payload["reference_end"]),
                 normalize_daily=payload.get("normalize_daily") is True,
@@ -406,10 +477,34 @@ class WebDemo:
         run = run_monthly if mode == "monthly" else run_hourly
         return run(self.archive, office, **options)
 
+    def reading_options(self, query):
+        if any(len(values) != 1 for values in query.values()):
+            raise ValueError("У каждого параметра должно быть одно значение.")
+        payload = {key: values[0] for key, values in query.items()}
+        payload["normalize_daily"] = payload.get("normalize_daily") == "true"
+        mode, office, options = self._selection(payload, "energy.import")
+        if mode != "monthly":
+            raise ValueError("Ручной ввод доступен в месячном режиме.")
+        store = ResourceStore(":memory:")
+        try:
+            prepared = prepare_monthly(store, self.archive, office, **options)
+        finally:
+            store.close()
+        meters = [{"id": entry.meter.id, "unit": entry.meter.unit,
+                   "installed_at": utc_text(entry.meter.installed_at),
+                   "removed_at": utc_text(entry.meter.removed_at) if entry.meter.removed_at else None}
+                  for entry in prepared.meters]
+        return {"meters": meters, "resource": options["resource"], "timezone": office.timezone}
+
     def preview(self, payload):
         mode, office, options = self._selection(payload, "energy.import")
         owner = self._actor_name()
-        uploaded = payload.get("file") is not None
+        manual = "readings" in payload
+        file = payload.get("file") is not None
+        if manual and (file or mode != "monthly"):
+            raise ValueError("Ввод вручную доступен для месячных показаний отдельной партией.")
+        source = "manual" if manual else "file" if file else "archive"
+        uploaded = source != "archive"
         store = ResourceStore(":memory:")
         try:
             if mode == "monthly":
@@ -418,7 +513,9 @@ class WebDemo:
                     raise ValueError("Для выбранного ОПС и периода нет основного прибора учёта.")
             else:
                 prepared = prepare_hourly(store, self.archive, office, **options, uploaded=uploaded)
-            if uploaded:
+            if manual:
+                content, origin = _manual_csv(payload["readings"], office.timezone), "manual"
+            elif file:
                 content, origin = _upload_csv(payload["file"], office.timezone)
             else:
                 content, origin = _sample_csv(prepared.records), "csv"
@@ -430,9 +527,9 @@ class WebDemo:
         if len(self.previews) >= MAX_PREVIEWS:
             self.previews.popitem(last=False)[1].store.close()
         token = uuid4().hex
-        self.previews[token] = Preview(store, office, prepared, mode, uploaded, batch, owner)
+        self.previews[token] = Preview(store, office, prepared, mode, uploaded, batch, owner, source)
         result.update(
-            token=token, source="file" if uploaded else "archive", meters=prepared.meter_ids,
+            token=token, source=source, meters=prepared.meter_ids,
             row_count=len(result["rows"]), issue_count=len(result["issues"]),
         )
         result["rows"] = result["rows"][:30]
@@ -481,10 +578,12 @@ class WebDemo:
             preview.store, self.archive, preview.office, preview.prepared,
             imported=metadata, uploaded=preview.uploaded,
         )
+        if preview.source == "manual":
+            report["source"]["readings"] = "manual_cumulative_registers"
         summary = {key: receipt[key] for key in ("status", "applied", "issues")}
         if self.import_history is not None:
             self.import_history.save(
-                token, preview.office.id, preview.mode, "file" if preview.uploaded else "archive",
+                token, preview.office.id, preview.mode, preview.source,
                 preview.store, summary, report,
             )
         preview.receipt, preview.report = summary, report
@@ -583,11 +682,21 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, self.server.app.registry_list(query))
             elif path.startswith("/api/registry/"):
                 self._json(HTTPStatus.OK, self.server.app.office_card(unquote(path.removeprefix("/api/registry/"))))
+            elif path == "/api/reading-options":
+                self._json(HTTPStatus.OK, self.server.app.reading_options(query))
             elif path == "/api/imports":
                 office_id = query.get("office_id", [""])[0]
                 self._json(HTTPStatus.OK, self.server.app.saved_imports(office_id))
             elif path.startswith("/api/imports/"):
-                self._json(HTTPStatus.OK, self.server.app.saved_import(path.removeprefix("/api/imports/")))
+                token, _, export = path.removeprefix("/api/imports/").partition("/")
+                if export in {"export.csv", "export.xlsx"}:
+                    extension = export.split(".")[1]
+                    body, content_type = self.server.app.export_import(token, extension)
+                    self._send(HTTPStatus.OK, body, content_type, attachment=f"energy-report.{extension}")
+                elif not export:
+                    self._json(HTTPStatus.OK, self.server.app.saved_import(token))
+                else:
+                    raise LookupError("Формат выгрузки недоступен.")
             elif path.startswith("/api/sample/"):
                 csv_text = self.server.app.sample(path.removeprefix("/api/sample/"))
                 self._send(HTTPStatus.OK, csv_text.encode("utf-8"), "text/csv; charset=utf-8",

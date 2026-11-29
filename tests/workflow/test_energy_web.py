@@ -1,7 +1,9 @@
 import base64
 import unittest
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
 from backend.analytics.archive import DemoArchive
 from demo.energy_web import WebDemo
@@ -58,5 +60,29 @@ class WebImportTest(unittest.TestCase):
                 self.assertEqual(restored["report"]["current"]["quantity"], "520.126072")
                 self.assertTrue(app.confirm({"token": token})["receipt"]["replayed"])
                 self.assertEqual(app.confirm({"token": token})["report"], restored["report"])
+            finally:
+                app.close()
+
+    def test_manual_monthly_readings_and_scoped_report_export(self):
+        with TemporaryDirectory() as directory, DemoArchive(ARCHIVE) as archive:
+            app = WebDemo(archive, directory)
+            try:
+                data = {**MONTHLY, "resource": "gas", "office_id": "DEMO-OPS-0001"}
+                options = app.reading_options({key: [value] for key, value in data.items()})
+                self.assertEqual(options["resource"], "gas")
+                sample = app.preview(data)
+                self.assertEqual(sample["candidates"], 4)
+                rows = [{key: row[key] for key in ("meter_id", "measured_at", "value", "unit")}
+                        for row in sample["rows"]]
+                token = app.preview({**data, "readings": rows})["token"]
+                result = app.confirm({"token": token})
+                self.assertEqual(result["receipt"]["applied"], 4)
+                self.assertEqual(result["report"]["resource"], "gas")
+                self.assertEqual(result["report"]["source"]["readings"], "manual_cumulative_registers")
+                content, _ = app.export_import(token, "csv")
+                self.assertIn(",gas,m3,RUB,", content.decode("utf-8-sig"))
+                content, _ = app.export_import(token, "xlsx")
+                with ZipFile(BytesIO(content)) as archive_file:
+                    self.assertIn("xl/workbook.xml", archive_file.namelist())
             finally:
                 app.close()

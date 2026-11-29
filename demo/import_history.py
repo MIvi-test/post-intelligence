@@ -82,13 +82,16 @@ class ImportHistory:
                 continue
             with closing(self._readonly(path)) as db:
                 row = db.execute(
-                    """SELECT token, office_id, mode, source, saved_at, receipt
+                    """SELECT token, office_id, mode, source, saved_at, receipt, report
                        FROM published_import WHERE office_id = ?""", (office_id,),
                 ).fetchone()
             if row is not None:
                 summary = dict(row)
                 receipt = json.loads(summary.pop("receipt"))
-                summaries.append({**summary, "applied": receipt["applied"], "status": receipt["status"]})
+                report = json.loads(summary.pop("report"))
+                resource = report.get("resource") or report.get("accounting", {}).get("resource")
+                summaries.append({**summary, "resource": resource,
+                                  "applied": receipt["applied"], "status": receipt["status"]})
             if len(summaries) >= limit:
                 break
         return summaries

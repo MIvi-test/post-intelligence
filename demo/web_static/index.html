@@ -50,6 +50,14 @@
           <label class="field office-field">Отделение
             <select id="office" name="office_id" required disabled><option value="DEMO-OPS-0012">ОПС 0012</option></select>
           </label>
+          <label class="field resource-field" id="resource-field">Ресурс
+            <select id="resource" name="resource" required>
+              <option value="electricity">Электроэнергия</option>
+              <option value="heat">Тепло</option>
+              <option value="water">Вода</option>
+              <option value="gas">Газ</option>
+            </select>
+          </label>
           <fieldset class="date-group">
             <legend>Выбранный период</legend>
             <div class="date-pair">
@@ -113,10 +121,20 @@
         <div class="section-heading import-heading">
           <div><h2 id="import-title">Импорт показаний</h2><p>Проверьте строки перед подтверждением расчёта.</p></div>
           <div class="actions">
+            <button type="button" class="button button-subtle" id="manual-entry" aria-controls="manual-form" aria-expanded="false">Ввести вручную</button>
             <button type="button" class="button button-subtle" id="preview-sample">Подставить пример</button>
             <label class="button button-primary upload-control"><span>Загрузить CSV или XLSX</span><input id="upload" type="file" accept=".csv,.xlsx"></label>
           </div>
         </div>
+        <form id="manual-form" class="manual-form" hidden>
+          <h3>Показания прибора</h3>
+          <p id="manual-context" class="small-note"></p>
+          <div id="manual-rows" class="manual-rows"></div>
+          <div class="manual-actions">
+            <button type="button" class="button button-subtle" id="manual-add">Добавить показание</button>
+            <button type="submit" class="button button-primary" id="manual-preview">Проверить показания</button>
+          </div>
+        </form>
         <p id="import-status" class="import-status" role="status"></p>
         <div id="import-details" hidden>
           <div class="preview-heading"><h3>Предпросмотр</h3><button class="text-button" id="download-preview" type="button" hidden>Скачать CSV из примера</button></div>
