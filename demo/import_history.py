@@ -1,97 +1,83 @@
 """Persist confirmed demo imports together with the exact report and ledger."""
 
 import json
-import os
 import re
-import sqlite3
-from contextlib import closing
-from datetime import datetime, timezone
-from pathlib import Path
-from tempfile import NamedTemporaryFile
+from datetime import timezone
 
+from backend.database import Database, install_schema
 from demo.energy_workflow import _encode
 
 
 TOKEN = re.compile(r"[a-f0-9]{32}\Z")
 _SCHEMA = """
-CREATE TABLE published_import (
+CREATE TABLE IF NOT EXISTS published_import (
     token TEXT PRIMARY KEY,
     office_id TEXT NOT NULL,
     mode TEXT NOT NULL,
     source TEXT NOT NULL,
-    saved_at TEXT NOT NULL,
-    receipt TEXT NOT NULL,
-    report TEXT NOT NULL
-)
+    saved_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    receipt JSONB NOT NULL,
+    report JSONB NOT NULL,
+    ledger JSONB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS published_import_office
+    ON published_import (office_id, saved_at DESC, token DESC);
 """
 
 
 class ImportHistory:
-    def __init__(self, root: Path):
-        self.root = root
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    def __init__(self, database: Database):
+        self._db = database.connect()
+        try:
+            install_schema(self._db, _SCHEMA)
+        except BaseException:
+            self._db.close()
+            raise
 
-    def _file(self, token):
-        if not isinstance(token, str) or not TOKEN.fullmatch(token):
-            raise LookupError("Импорт не найден.")
-        return self.root / f"{token}.sqlite3"
+    def close(self):
+        self._db.close()
 
     @staticmethod
-    def _readonly(path):
-        connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
-        connection.row_factory = sqlite3.Row
-        return connection
+    def _validate_token(token):
+        if not isinstance(token, str) or not TOKEN.fullmatch(token):
+            raise LookupError("Импорт не найден.")
 
     def save(self, token, office_id, mode, source, store, receipt, report):
-        path = self._file(token)
-        if path.exists():
+        self._validate_token(token)
+        row = self._db.execute(
+            """INSERT INTO published_import (token, office_id, mode, source, receipt, report, ledger)
+               VALUES (%s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb)
+               ON CONFLICT (token) DO NOTHING RETURNING token""",
+            (token, office_id, mode, source,
+             json.dumps(receipt, ensure_ascii=False, default=_encode, allow_nan=False),
+             json.dumps(report, ensure_ascii=False, default=_encode, allow_nan=False),
+             json.dumps(store.snapshot(), ensure_ascii=False, allow_nan=False)),
+        ).fetchone()
+        if row is None:
             raise FileExistsError("Импорт с таким идентификатором уже сохранён.")
-        with NamedTemporaryFile(dir=self.root, prefix=".pending-", delete=False) as file:
-            pending = Path(file.name)
-        try:
-            with closing(sqlite3.connect(pending)) as connection:
-                store.db.backup(connection)
-                with connection:
-                    connection.execute(_SCHEMA)
-                    connection.execute(
-                        "INSERT INTO published_import VALUES (?, ?, ?, ?, ?, ?, ?)",
-                        (token, office_id, mode, source, datetime.now(timezone.utc).isoformat(),
-                         json.dumps(receipt, ensure_ascii=False, default=_encode, allow_nan=False),
-                         json.dumps(report, ensure_ascii=False, default=_encode, allow_nan=False)),
-                    )
-            os.replace(pending, path)
-        finally:
-            pending.unlink(missing_ok=True)
 
     def get(self, token):
-        path = self._file(token)
-        if not path.is_file():
+        self._validate_token(token)
+        row = self._db.execute(
+            """SELECT token, office_id, mode, source, saved_at, receipt, report
+               FROM published_import WHERE token = %s""", (token,),
+        ).fetchone()
+        if row is None:
             raise LookupError("Импорт не найден.")
-        with closing(self._readonly(path)) as db:
-            row = db.execute("SELECT * FROM published_import WHERE token = ?", (token,)).fetchone()
-        result = dict(row)
-        result["receipt"] = json.loads(result["receipt"])
-        result["report"] = json.loads(result["report"])
-        return result
+        row["saved_at"] = row["saved_at"].astimezone(timezone.utc).isoformat()
+        return row
 
     def list(self, office_id, *, limit=20):
-        summaries = []
-        files = sorted(self.root.glob("*.sqlite3"), key=lambda entry: entry.stat().st_mtime_ns, reverse=True)
-        for path in files:
-            if TOKEN.fullmatch(path.stem) is None:
-                continue
-            with closing(self._readonly(path)) as db:
-                row = db.execute(
-                    """SELECT token, office_id, mode, source, saved_at, receipt, report
-                       FROM published_import WHERE office_id = ?""", (office_id,),
-                ).fetchone()
-            if row is not None:
-                summary = dict(row)
-                receipt = json.loads(summary.pop("receipt"))
-                report = json.loads(summary.pop("report"))
-                resource = report.get("resource") or report.get("accounting", {}).get("resource")
-                summaries.append({**summary, "resource": resource,
-                                  "applied": receipt["applied"], "status": receipt["status"]})
-            if len(summaries) >= limit:
-                break
-        return summaries
+        rows = self._db.execute(
+            """SELECT token, office_id, mode, source, saved_at,
+                      receipt -> 'applied' AS applied, receipt -> 'status' AS status,
+                      report -> 'resource' AS resource, report #> '{accounting,resource}' AS accounting_resource
+               FROM published_import WHERE office_id = %s
+               ORDER BY saved_at DESC, token DESC LIMIT %s""",
+            (office_id, limit),
+        ).fetchall()
+        for row in rows:
+            row["saved_at"] = row["saved_at"].astimezone(timezone.utc).isoformat()
+            accounting_resource = row.pop("accounting_resource")
+            row["resource"] = row["resource"] or accounting_resource
+        return rows
