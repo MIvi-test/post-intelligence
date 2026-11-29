@@ -19,7 +19,10 @@
   let picker;
 
   function applyTheme() {
-    document.documentElement.dataset.theme = mode === "system" ? (system.matches ? "dark" : "light") : mode;
+    const resolved = mode === "system" ? (system.matches ? "dark" : "light") : mode;
+    document.documentElement.dataset.theme = resolved;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", resolved === "dark" ? "#191229" : "#23183b");
     if (picker) picker.value = mode;
   }
 
@@ -33,6 +36,7 @@
   document.addEventListener("DOMContentLoaded", () => {
     picker = document.querySelector("[data-theme-picker]");
     applyTheme();
+    if (!picker) return;
     picker.addEventListener("change", () => {
       mode = picker.value;
       applyTheme();

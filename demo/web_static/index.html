@@ -97,17 +97,17 @@
 
       <section class="metrics" aria-label="Показатели">
         <article class="card metric">
-          <div class="metric-label"><i class="metric-icon energy-icon" aria-hidden="true">ϟ</i> Потребление</div>
+          <div class="metric-label"><span class="metric-icon energy-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg></span> Потребление</div>
           <div class="metric-number"><strong id="usage-value">—</strong><span id="usage-unit">кВт·ч</span></div>
           <p class="metric-caption" id="usage-caption">Расход за выбранный период</p>
         </article>
         <article class="card metric">
-          <div class="metric-label"><i class="metric-icon currency-icon" aria-hidden="true">₽</i> Начисление</div>
+          <div class="metric-label"><span class="metric-icon currency-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M8 20V5h6a4 4 0 0 1 0 8H6M6 16h8"/></svg></span> Начисление</div>
           <div class="metric-number"><strong id="cost-value">—</strong><span>₽</span></div>
           <p class="metric-caption" id="cost-caption">Переменная часть</p>
         </article>
-        <article class="card metric">
-          <div class="metric-label"><i class="metric-icon variance-icon" aria-hidden="true">≈</i> <span id="signal-label">Изменение расхода</span></div>
+        <article class="card metric" id="signal-card">
+          <div class="metric-label"><span class="metric-icon variance-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></span> <span id="signal-label">Изменение расхода</span></div>
           <div class="metric-number"><strong id="signal-value">—</strong><span id="signal-unit"></span></div>
           <p class="metric-caption" id="signal-caption">Относительно периода сравнения</p>
         </article>

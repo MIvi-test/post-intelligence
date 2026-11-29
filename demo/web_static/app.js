@@ -137,6 +137,7 @@ function hourlyChart(report) {
     const title = displayDay(row.day, shortDate);
     const tooltip = [title, "Расход " + format(row.quantity), "База " + format(row.expected_quantity)].join(" · ");
     const line = node("div", "hour-column");
+    if (row.status === "elevated") line.dataset.elevated = "true";
     line.title = tooltip;
     line.setAttribute("aria-label", tooltip);
     const bars = node("div", "hour-plot");
@@ -150,9 +151,14 @@ function hourlyChart(report) {
     line.append(bars, label);
     plot.append(line);
   }
+  const axis = node("div", "hour-axis");
+  axis.setAttribute("aria-hidden", "true");
+  axis.append(node("span", "", format(peak)), node("span", "", format(peak / 2)), node("span", "", "0"));
   const scroll = node("div", "hour-scroll");
   scroll.append(plot);
-  byId("chart").replaceChildren(scroll);
+  const frame = node("div", "hour-frame");
+  frame.append(axis, scroll);
+  byId("chart").replaceChildren(frame);
   legend([["series-current", "Расход"], ["series-reference", "База"], ["series-elevated", "Расход выше базы"]]);
 }
 
@@ -214,6 +220,12 @@ function render(report) {
   text("cost-caption", costCaption);
   text("signal-value", monthly ? format(change, percent) : format(signal?.observation.excess));
   text("signal-unit", !monthly && signal ? localUnit(signal.unit) : "");
+  const signalCard = byId("signal-card");
+  if (signalCard) {
+    signalCard.dataset.tone = monthly
+      ? (!hasValue(change) ? "" : Number(change) > 0.005 ? "warn" : Number(change) < -0.005 ? "good" : "")
+      : (signal ? "warn" : "good");
+  }
   text("signal-label", monthly ? "Изменение расхода" : "Ночной перерасход");
   text("signal-caption", monthly ? "Относительно периода сравнения" : "Сумма по выявленному эпизоду");
   text("usage-caption", hasValue(account?.quantity) ? "Расход за выбранный период" : "Расход за весь период неизвестен");

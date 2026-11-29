@@ -40,8 +40,20 @@ function labRow(label, values) {
 function labComparisonRows(labels, comparison) {
   return labels.map(([key, label]) => {
     const { baseline, variant, delta, unit } = comparison[key];
-    return labRow(label, [labMetric(baseline.value, unit), labMetric(variant.value, unit),
-      labMetric(delta, unit, true)]);
+    const row = labRow(label, [labMetric(baseline.value, unit), labMetric(variant.value, unit)]);
+    const cell = document.createElement("td");
+    const formatted = labMetric(delta, unit, true);
+    if (delta == null) {
+      cell.textContent = formatted;
+    } else {
+      const badge = document.createElement("span");
+      badge.className = "delta-pill";
+      badge.dataset.dir = delta > 0 ? "up" : delta < 0 ? "down" : "zero";
+      badge.textContent = formatted;
+      cell.append(badge);
+    }
+    row.append(cell);
+    return row;
   });
 }
 
