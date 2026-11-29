@@ -10,7 +10,7 @@ from collections import OrderedDict
 from contextlib import ExitStack
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, DecimalException
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
@@ -25,12 +25,14 @@ from zoneinfo import ZoneInfo
 import segno
 
 from backend.analytics.archive import DemoArchive
+from backend.analytics.anomalies import AnomalyPolicy, analyze_anomalies
 from backend.database import Database, DatabaseError, IntegrityError, write_transaction
 from backend.resources.file_import import normalize_readings_file
 from backend.resources.file_export import write_charge_xlsx
 from backend.resources.service import write_charge_csv
 from backend.resources.repository import ResourceStore, utc_text
 from backend.savings.portfolio import plan_portfolio
+from backend.savings.recommendations import recommend_daily
 from backend.simulation.navigation import compare_routes
 from demo import meter_ocr, office_energy
 from demo.access import AccountConflict, AuthStore, InvalidCredentials
@@ -71,6 +73,8 @@ STATIC_FILES = {
     "/office-energy.js": ("office-energy.js", "text/javascript; charset=utf-8"),
     "/passport": ("passport.html", "text/html; charset=utf-8"),
     "/passport.js": ("passport.js", "text/javascript; charset=utf-8"),
+    "/anomalies": ("anomalies.html", "text/html; charset=utf-8"),
+    "/anomalies.js": ("anomalies.js", "text/javascript; charset=utf-8"),
     "/registry.js": ("registry.js", "text/javascript; charset=utf-8"),
     "/operations": ("operations.html", "text/html; charset=utf-8"),
     "/operations.css": ("operations.css", "text/css; charset=utf-8"),
@@ -745,6 +749,24 @@ class WebDemo:
         run = run_monthly if mode == "monthly" else run_hourly
         return run(self.archive, office, database=self.database, **options)
 
+    def daily_diagnosis(self, payload):
+        office_id = payload["office_id"]
+        self._require_simulation_office(office_id)
+        office = self.archive.offices[office_id]
+        resource = payload.get("resource")
+        if not isinstance(resource, str) or resource not in MONTHLY_RESOURCES:
+            raise ValueError("Выберите один из четырёх ресурсов.")
+        start, end = self._work_range(payload)
+        if not self.archive.start <= start < end <= self.archive.end:
+            raise ValueError("Даты должны находиться внутри архива.")
+        if not self.archive.applicable(resource, [office]):
+            return {"analysis": {"status": "not_applicable"}, "recommendations": []}
+        policy = AnomalyPolicy()
+        history = max(self.archive.start, start - timedelta(days=policy.max_history_days))
+        result = analyze_anomalies(self.archive.daily(resource, [office], history, end), start, end, policy=policy)
+        return {"analysis": result, "source": self.archive.evidence(),
+                "recommendations": recommend_daily(result, dataset_id=self.archive.manifest["dataset_id"])}
+
     def reading_options(self, query):
         if any(len(values) != 1 for values in query.values()):
             raise ValueError("У каждого параметра должно быть одно значение.")
@@ -1067,6 +1089,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/operations/create": app.create_work, "/api/operations/transition": app.transition_work,
                     "/api/operations/savings": app.work_savings,
                     "/api/incidents/register": app.incidents.register, "/api/incidents/work": app.incidents.create_work,
+                    "/api/demo/anomalies": app.daily_diagnosis,
                     "/api/operations/template": app.create_template,
                     "/api/operations/template/update": app.update_template,
                     "/api/operations/generate": app.generate_work, "/api/access/users": app.create_user,

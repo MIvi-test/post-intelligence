@@ -776,6 +776,26 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo/anomalies:
+    post:
+      operationId: analyzeDailyConsumption
+      summary: Найти отклонения в суточном расходе по синтетическому архиву ОПС
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                office_id: {type: string}
+                resource: {type: string, enum: [electricity, heat, water, gas]}
+                start: {type: string, format: date}
+                end: {type: string, format: date, description: Не включается}
+              required: [office_id, resource, start, end]
+      responses:
+        '200': {description: Результат диагностики и карточки рекомендаций}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /api/incidents:
     get:
       operationId: listEnergyIncidents
@@ -798,6 +818,8 @@ paths:
               properties:
                 office_id: {type: string}
                 recommendation_id: {type: string}
+                source_mode: {type: string, enum: [daily], description: Для суточной диагностики}
+                resource: {type: string, enum: [electricity, heat, water, gas]}
                 start: {type: string, format: date}
                 end: {type: string, format: date}
                 import_token: {type: string}

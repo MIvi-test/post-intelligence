@@ -97,6 +97,8 @@ class IncidentService:
             if saved["office_id"] != office["id"]:
                 raise ValueError("Импорт относится к другому отделению.")
             report = saved["report"]
+        elif payload.get("source_mode") == "daily":
+            report = self.app.daily_diagnosis(payload)
         else:
             report = self.app.demo({
                 "mode": "hourly", "office_id": office["id"],

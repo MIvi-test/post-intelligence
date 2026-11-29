@@ -73,6 +73,11 @@ class DemoArchive:
         with self.archive.open(f"{table}.csv") as raw, TextIOWrapper(raw, encoding="utf-8") as source:
             yield from csv.DictReader(source, strict=True)
 
+    def ground_truth(self):
+        """Return scenario labels for evaluation after scoring."""
+        if "ground_truth.csv" in self.archive.namelist():
+            yield from self._rows("ground_truth")
+
     @staticmethod
     def _insert(mapping, key, value):
         if key in mapping:

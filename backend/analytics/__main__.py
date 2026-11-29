@@ -14,12 +14,14 @@ from backend.analytics.anomalies import AnomalyPolicy, analyze_anomalies
 from backend.analytics.archive import DemoArchive
 from backend.analytics.metrics import benchmark, compare_periods, summarize
 from backend.analytics.night import detect_night_overuse
+from backend.analytics.validation import validate_detectors
 
 
 def _args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("validate", help="evaluate detector results against labeled synthetic scenarios")
     for name in ("summary", "compare", "peer", "anomalies", "night"):
         command = commands.add_parser(name)
         command.add_argument("start", type=date.fromisoformat, help="inclusive local date YYYY-MM-DD")
@@ -115,6 +117,8 @@ def _usage_report(archive, args):
 
 
 def evaluate(archive: DemoArchive, args):
+    if args.command == "validate":
+        return {"analysis": args.command, "source": archive.evidence(), "result": validate_detectors(archive)}
     if args.start >= args.end:
         raise ValueError("period must have positive duration")
     if args.command == "night":

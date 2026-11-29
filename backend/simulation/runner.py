@@ -620,6 +620,8 @@ def run(snapshot, overrides, analyze, *, adapters=None, expected_versions=None,
     for key, version in required.items():
         if key not in versions or versions[key] != version:
             raise ValueError(f"versions.{key}: requested version is unavailable")
+    if expected_versions is not None and (extra := versions.keys() - required.keys()):
+        raise ValueError(f"versions.{sorted(extra)[0]}: model was not present in the saved run")
 
     base_result = _evaluate(baseline, analyze, adapters, dates, versions, check, max_nodes, max_events)
     variant_result = _evaluate(variant, analyze, adapters, dates, versions, check, max_nodes, max_events)

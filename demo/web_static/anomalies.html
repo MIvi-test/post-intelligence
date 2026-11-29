@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Суточный перерасход ОПС</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/registry.css">
+  <script defer src="/session.js"></script>
+  <script defer src="/anomalies.js"></script>
+</head>
+<body>
+<main class="office-energy-main content">
+  <header class="topbar">
+    <a href="/">Энергообзор</a>
+    <label class="theme-picker">Тема
+      <select data-theme-picker><option value="system">Системная</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select>
+    </label>
+  </header>
+  <h1>Суточный перерасход ОПС</h1>
+  <section class="card registry-card">
+    <form id="diagnosis-form" class="registry-edit-grid">
+      <label class="field">Отделение<select name="office_id" required></select></label>
+      <label class="field">Ресурс<select name="resource">
+        <option value="electricity">Электричество</option><option value="heat">Тепло</option>
+        <option value="water">Вода</option><option value="gas">Газ</option>
+      </select></label>
+      <label class="field">Начало периода<input type="date" name="start" required></label>
+      <label class="field">Конец периода (не включается)<input type="date" name="end" required></label>
+      <div><button class="button button-primary">Проверить</button></div>
+    </form>
+    <p>Расчёт использует суточные данные синтетического архива и историю до начала выбранного периода.</p>
+    <p id="diagnosis-status" role="status"></p>
+  </section>
+  <div id="diagnosis-results" class="diagnosis-content" aria-live="polite"></div>
+</main>
+</body>
+</html>
