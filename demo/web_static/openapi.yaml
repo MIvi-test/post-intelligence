@@ -1,0 +1,1955 @@
+openapi: 3.1.0
+info:
+  title: Post Energy Intelligence
+  version: 0.1.0
+  description: HTTP API веб-демо. Host и, если передан, Origin должны соответствовать адресу стенда. POST принимает JSON.
+    В локальном запуске без учётных записей маршруты входа и управления пользователями недоступны. Идентификаторы ОПС ограничены
+    текущей ролью. Ответы расчётных модулей могут содержать дополнительные поля модели.
+servers:
+  - url: /
+    description: Тот же сервер, который опубликовал спецификацию
+security:
+  - SessionCookie: []
+tags:
+  - name: Сессии
+  - name: Реестр
+  - name: Учёт
+  - name: Эксплуатация
+  - name: Симуляции
+  - name: Карта
+  - name: Навигатор
+  - name: Экономия
+  - name: Сервис
+paths:
+  /healthz:
+    get:
+      tags:
+        - Сервис
+      operationId: getHealth
+      summary: Проверить готовность PostgreSQL
+      security: []
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {status: {type: string, enum: [ok]}}, required: [status]}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503':
+          description: База недоступна
+          content:
+            application/json: {schema: {type: object, properties: {status: {type: string, enum: [unavailable]}}, required: [
+                  status]}}
+  /api/session:
+    get:
+      tags:
+        - Сессии
+      operationId: getSession
+      summary: Проверить текущую сессию
+      security:
+        - {}
+        - SessionCookie: []
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Session'}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/auth/login:
+    post:
+      tags:
+        - Сессии
+      operationId: login
+      summary: Войти
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Login'}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/AuthResult'}}
+          headers:
+            Set-Cookie:
+              description: Cookie pei_demo_session, HttpOnly и SameSite=Strict. Через HTTPS также Secure.
+              schema: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/auth/logout:
+    post:
+      tags:
+        - Сессии
+      operationId: logout
+      summary: Выйти
+      security:
+        - {}
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+            example: {}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/AuthResult'}}
+          headers:
+            Set-Cookie:
+              description: Cookie pei_demo_session, HttpOnly и SameSite=Strict. Через HTTPS также Secure.
+              schema: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/access/users:
+    post:
+      tags:
+        - Сессии
+      operationId: createUser
+      summary: Создать учётную запись
+      description: Требуется разрешение access.manage.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username: {type: string}
+                password: {type: string, format: password}
+                role: {type: string, enum: [employee, office_manager, operations, regional_manager, admin]}
+                office_id: {type: string}
+                region_id: {type: string}
+              required:
+                - username
+                - password
+                - role
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {username: {type: string}, role: {type: string, enum: [
+                      employee, office_manager, operations, regional_manager, admin]}, office_id: {anyOf: [{type: string},
+                      {type: 'null'}]}, region_id: {anyOf: [{type: string}, {type: 'null'}]}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/registry:
+    get:
+      tags:
+        - Реестр
+      operationId: listOffices
+      summary: Получить страницу реестра
+      parameters:
+        - {name: query, in: query, schema: {type: string}}
+        - {name: region_id, in: query, schema: {type: string}}
+        - {name: kind, in: query, schema: {type: string}}
+        - {name: status, in: query, schema: {type: string, enum: [active, temporarily_closed, archived]}}
+        - {name: include_archived, in: query, description: 'Передайте 1, чтобы включить архивные карточки.', schema: {type: string,
+            enum: ['0', '1']}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/OfficePage'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/registry/{office_id}:
+    get:
+      tags:
+        - Реестр
+      operationId: getOffice
+      summary: Открыть карточку и историю
+      parameters:
+        - {name: office_id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/OfficeCard'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/registry/create:
+    post:
+      tags:
+        - Реестр
+      operationId: createOffice
+      summary: Создать карточку ОПС
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OfficeInput'}
+            example:
+              code: OPS-NEW-01
+              name: Новое отделение
+              region_id: R01
+              type: urban_medium
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/OfficeCard'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/registry/update:
+    post:
+      tags:
+        - Реестр
+      operationId: updateOffice
+      summary: Изменить карточку ОПС
+      description: expected_version берётся из актуальной карточки. В changes передаются изменяемые поля.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OfficeUpdate'}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/OfficeCard'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/registry-configuration:
+    get:
+      tags:
+        - Реестр
+      operationId: getRegistryConfiguration
+      summary: Получить схему полей и справочники
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/RegistryConfiguration'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/registry-configuration/field:
+    post:
+      tags:
+        - Реестр
+      operationId: saveRegistryField
+      summary: Сохранить определение поля
+      description: Требуется registry.configure. Для новой записи expected_version равен 0.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FieldInput'}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/RegistryConfiguration'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/registry-configuration/dictionary:
+    post:
+      tags:
+        - Реестр
+      operationId: saveRegistryDictionary
+      summary: Сохранить справочник
+      description: Требуется registry.configure. Для новой записи expected_version равен 0.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DictionaryInput'}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/RegistryConfiguration'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/offices:
+    get:
+      tags:
+        - Учёт
+      operationId: listArchiveOffices
+      summary: Получить доступные архивные ОПС
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {dataset_id: {type: string}, offices: {type: array, items: {
+                      $ref: '#/components/schemas/OfficeSummary'}}}, required: [dataset_id, offices]}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo:
+    post:
+      tags:
+        - Учёт
+      operationId: calculateArchiveEnergy
+      summary: Рассчитать показатели по архиву
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ArchiveEnergyRequest'}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ArchiveReport'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/preview:
+    post:
+      tags:
+        - Учёт
+      operationId: previewArchiveImport
+      summary: Предпросмотр архивной партии
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ArchivePreviewRequest'}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ImportPreview'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/confirm:
+    post:
+      tags:
+        - Учёт
+      operationId: confirmArchiveImport
+      summary: Подтвердить архивную партию
+      description: Партия с блокирующей ошибкой получает receipt.status=blocked и report=null. Повтор возвращает сохранённый
+        отчёт.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                token: {type: string}
+                partial: {type: boolean, default: false}
+              required:
+                - token
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {receipt: {$ref: '#/components/schemas/ImportReceipt'},
+                  report: {anyOf: [{$ref: '#/components/schemas/ArchiveReport'}, {type: 'null'}]}}, required: [receipt, report]}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '410': {$ref: '#/components/responses/Gone'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/reading-options:
+    get:
+      tags:
+        - Учёт
+      operationId: getReadingOptions
+      summary: Перечислить архивные приборы для ручного ввода
+      parameters:
+        - {name: mode, in: query, required: true, schema: {type: string, enum: [monthly]}}
+        - {$ref: '#/components/parameters/OfficeId'}
+        - {$ref: '#/components/parameters/Start'}
+        - {$ref: '#/components/parameters/End'}
+        - {name: resource, in: query, schema: {type: string, enum: [electricity, heat, water, gas]}}
+        - {name: reference_start, in: query, required: true, schema: {type: string, format: date}}
+        - {name: reference_end, in: query, required: true, schema: {type: string, format: date}}
+        - {name: normalize_daily, in: query, schema: {type: string, enum: ['true', 'false']}}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {meters: {type: array, items: {type: object}}, resource: {
+                    type: string, enum: [electricity, heat, water, gas]}, timezone: {type: string}}, required: [meters, resource,
+                  timezone]}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/imports:
+    get:
+      tags:
+        - Учёт
+      operationId: listImports
+      summary: Получить журнал архивных партий
+      parameters:
+        - {$ref: '#/components/parameters/OfficeId'}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {office_id: {type: string}, imports: {type: array, items: {
+                      type: object}}}, required: [office_id, imports]}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/imports/{token}:
+    get:
+      tags:
+        - Учёт
+      operationId: getImport
+      summary: Открыть подтверждённую архивную партию
+      parameters:
+        - {name: token, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/SavedImport'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/sample/{token}:
+    get:
+      tags:
+        - Учёт
+      operationId: downloadSample
+      summary: Скачать CSV из предпросмотра архивного примера
+      parameters:
+        - {name: token, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            text/csv: {schema: {type: string}}
+          headers:
+            Content-Disposition:
+              description: Загрузка файла отчёта.
+              schema: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '410': {$ref: '#/components/responses/Gone'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/imports/{token}/export.csv:
+    get:
+      tags:
+        - Учёт
+      operationId: exportImportCSV
+      summary: Скачать отчёт CSV
+      parameters:
+        - {name: token, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            text/csv: {schema: {type: string}}
+          headers:
+            Content-Disposition:
+              description: Загрузка файла отчёта.
+              schema: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/imports/{token}/export.xlsx:
+    get:
+      tags:
+        - Учёт
+      operationId: exportImportXLSX
+      summary: Скачать отчёт XLSX
+      parameters:
+        - {name: token, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet: {schema: {type: string, format: binary}}
+          headers:
+            Content-Disposition:
+              description: Загрузка файла отчёта.
+              schema: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/office-energy:
+    get:
+      tags:
+        - Учёт
+      operationId: getOfficeLedger
+      summary: Проверить состояние постоянного учёта нового ОПС
+      parameters:
+        - {$ref: '#/components/parameters/OfficeId'}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/LedgerStatus'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/office-energy/configure:
+    post:
+      tags:
+        - Учёт
+      operationId: configureOfficeLedger
+      summary: Настроить электросчётчик и тариф
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                office_id: {type: string}
+                serial: {type: string}
+                installed_at: {type: string, format: date}
+                tariff_start: {type: string, format: date}
+                tariff_end: {type: string, format: date}
+                rate: {type: string}
+                vat_included: {anyOf: [{type: boolean}, {type: 'null'}]}
+              required:
+                - office_id
+                - serial
+                - installed_at
+                - tariff_start
+                - tariff_end
+                - rate
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/LedgerStatus'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/office-energy/preview:
+    post:
+      tags:
+        - Учёт
+      operationId: previewLedgerImport
+      summary: Проверить показания нового ОПС
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {oneOf: [{type: object, properties: {office_id: {type: string}, file: {$ref: '#/components/schemas/FileUpload'}},
+                  required: [office_id, file]}, {type: object, properties: {office_id: {type: string}, readings: {type: array,
+                      minItems: 1, maxItems: 48, items: {$ref: '#/components/schemas/ManualReading'}}}, required: [office_id,
+                    readings]}]}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ImportPreview'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/office-energy/confirm:
+    post:
+      tags:
+        - Учёт
+      operationId: confirmLedgerImport
+      summary: Подтвердить показания нового ОПС
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                office_id: {type: string}
+                batch_id: {type: string}
+              required:
+                - office_id
+                - batch_id
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ImportReceipt'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/office-energy/calculate:
+    post:
+      tags:
+        - Учёт
+      operationId: calculateOfficeLedger
+      summary: Рассчитать переменное начисление нового ОПС
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                office_id: {type: string}
+                start: {type: string, format: date}
+                end: {type: string, format: date}
+              required:
+                - office_id
+                - start
+                - end
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Calculation'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/operations/offices:
+    get:
+      tags:
+        - Эксплуатация
+      operationId: listOperationsOffices
+      summary: Получить доступные ОПС календаря
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {dataset_id: {type: string}, offices: {type: array, items: {
+                      type: object}}}, required: [dataset_id, offices]}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/operations:
+    get:
+      tags:
+        - Эксплуатация
+      operationId: listWork
+      summary: Получить работы за календарный период
+      parameters:
+        - {$ref: '#/components/parameters/OfficeId'}
+        - {$ref: '#/components/parameters/Start'}
+        - {$ref: '#/components/parameters/End'}
+        - {name: status, in: query, schema: {type: string, enum: [planned, assigned, accepted, in_progress, completed, verified,
+              rejected, cancelled]}}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/WorkCalendar'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/operations/{work_id}:
+    get:
+      tags:
+        - Эксплуатация
+      operationId: getWork
+      summary: Открыть работу и историю
+      parameters:
+        - {name: work_id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/WorkCard'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/operations/create:
+    post:
+      tags:
+        - Эксплуатация
+      operationId: createWork
+      summary: Запланировать работу
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WorkCreate'}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/WorkCard'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/operations/transition:
+    post:
+      tags:
+        - Эксплуатация
+      operationId: transitionWork
+      summary: Изменить статус работы
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WorkTransition'}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/WorkCard'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/operations/templates:
+    get:
+      tags:
+        - Эксплуатация
+      operationId: listWorkTemplates
+      summary: Получить шаблоны работ
+      parameters:
+        - {$ref: '#/components/parameters/OfficeId'}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {templates: {type: array, items: {type: object}}}, required: [
+                  templates]}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/operations/template:
+    post:
+      tags:
+        - Эксплуатация
+      operationId: createWorkTemplate
+      summary: Создать шаблон работ
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WorkTemplateInput'}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {template: {type: object}}, required: [template]}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/operations/template/update:
+    post:
+      tags:
+        - Эксплуатация
+      operationId: updateWorkTemplate
+      summary: Изменить шаблон работ
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                office_id: {type: string}
+                id: {type: string}
+                expected_version: {type: integer, minimum: 1}
+                changes: {type: object}
+              required:
+                - office_id
+                - id
+                - expected_version
+                - changes
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {template: {type: object}}, required: [template]}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/operations/generate:
+    post:
+      tags:
+        - Эксплуатация
+      operationId: generateWork
+      summary: Создать работы по шаблонам
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                office_id: {type: string}
+                start: {type: string, format: date}
+                end: {type: string, format: date}
+              required:
+                - office_id
+                - start
+                - end
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {created: {type: array, items: {$ref: '#/components/schemas/Work'}},
+                  count: {type: integer, minimum: 0}}, required: [created, count]}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/operations/notifications:
+    get:
+      tags:
+        - Эксплуатация
+      operationId: listWorkNotifications
+      summary: Получить непрочитанные уведомления
+      parameters:
+        - {$ref: '#/components/parameters/OfficeId'}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {notifications: {type: array, items: {$ref: '#/components/schemas/DeadlineNotification'}}},
+                required: [notifications]}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/operations/notifications/read:
+    post:
+      tags:
+        - Эксплуатация
+      operationId: readWorkNotification
+      summary: Отметить уведомление прочитанным
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                office_id: {type: string}
+                id: {type: string}
+              required:
+                - office_id
+                - id
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {read: {type: boolean}}, required: [read]}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo/infrastructure-map:
+    get:
+      tags:
+        - Карта
+      operationId: getInfrastructureMap
+      summary: Получить показатели инфраструктуры
+      parameters:
+        - {name: as_of, in: query, schema: {type: string, format: date}}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {dataset_id: {type: string}, as_of: {type: string, format: date},
+                  date_min: {type: string, format: date}, date_max: {type: string, format: date}, horizon_days: {type: integer,
+                    minimum: 1}, offices: {type: array, items: {type: object}}, regions: {type: array, items: {type: object}},
+                  summary: {type: object}}, required: [dataset_id, as_of, date_min, date_max, horizon_days, offices, regions,
+                  summary]}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo/infrastructure-map/office:
+    get:
+      tags:
+        - Карта
+      operationId: getInfrastructureOffice
+      summary: Открыть оборудование ОПС
+      parameters:
+        - {$ref: '#/components/parameters/OfficeId'}
+        - {name: as_of, in: query, schema: {type: string, format: date}}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {office: {type: object}, assets: {type: array, items: {
+                      type: object}}}, required: [office, assets]}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo/navigation/options:
+    get:
+      tags:
+        - Навигатор
+      operationId: getNavigationOptions
+      summary: Проверить доступ к архивному сценарию маршрута
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {archive_available: {type: boolean}}, required: [archive_available]}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo/navigation:
+    post:
+      tags:
+        - Навигатор
+      operationId: compareRoutes
+      summary: Сравнить маршруты на существующем демо-наборе
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                case: {type: string, enum: [reference, archive]}
+                speed_kmh: {type: number}
+                loss_d: {type: number}
+                shift_hours: {anyOf: [{type: number, minimum: 0, maximum: 24}, {type: 'null'}]}
+              required:
+                - case
+            example:
+              case: reference
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo/savings-portfolio/options:
+    get:
+      tags:
+        - Экономия
+      operationId: getPortfolioOptions
+      summary: Получить меры и архивные примеры
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {dataset_id: {type: string}, candidates: {type: array, items: {
+                      type: object}}, evidence: {type: array, items: {type: object}}}, required: [dataset_id, candidates,
+                  evidence]}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo/savings-portfolio:
+    post:
+      tags:
+        - Экономия
+      operationId: calculatePortfolio
+      summary: Подобрать расчётный портфель мер
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                budget_rub: {anyOf: [{type: string}, {type: number}]}
+                horizon_months: {type: integer, minimum: 1, maximum: 60}
+                mode: {type: string, enum: [manual, optimize]}
+                candidate_ids: {type: array, items: {type: string}}
+                required_ids: {type: array, items: {type: string}}
+              required:
+                - budget_rub
+                - horizon_months
+                - mode
+                - candidate_ids
+                - required_ids
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {status: {type: string, enum: [succeeded, infeasible]},
+                  selected: {type: array, items: {type: object}}, excluded: {type: array, items: {type: object}}, warnings: {
+                    type: array, items: {type: string}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo/simulation/office/options:
+    get:
+      tags:
+        - Симуляции
+      operationId: getForecastOptions
+      summary: Получить параметры прогноза по ОПС
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {offices: {type: array, items: {$ref: '#/components/schemas/OfficeSummary'}},
+                  date_min: {type: string, format: date}, date_max: {type: string, format: date}}, required: [offices, date_min,
+                  date_max]}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo/simulation/office/assets:
+    get:
+      tags:
+        - Симуляции
+      operationId: getForecastAssets
+      summary: Получить активы на дату среза
+      parameters:
+        - {$ref: '#/components/parameters/OfficeId'}
+        - {name: as_of, in: query, required: true, schema: {type: string, format: date}}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {office_id: {type: string}, as_of: {type: string, format: date},
+                  assets: {type: array, items: {type: object}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo/simulation/office:
+    post:
+      tags:
+        - Симуляции
+      operationId: forecastOffice
+      summary: Выполнить прогноз по ОПС
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OfficeForecast'}
+            example:
+              office_id: DEMO-OPS-0012
+              as_of: '2026-09-30'
+              save: true
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo/simulation/history:
+    get:
+      tags:
+        - Симуляции
+      operationId: listSimulationHistory
+      summary: Получить историю своих расчётов
+      parameters:
+        - {name: offset, in: query, schema: {type: integer, minimum: 0}}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {runs: {type: array, items: {type: object}}, next_offset: {
+                    anyOf: [{type: integer, minimum: 0}, {type: 'null'}]}}, required: [runs, next_offset]}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo/simulation/history/{run_id}:
+    get:
+      tags:
+        - Симуляции
+      operationId: getSavedSimulation
+      summary: Открыть сохранённый расчёт
+      parameters:
+        - {name: run_id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {run: {type: object}, result: {type: object}}, required: [
+                  run, result]}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo/simulation/history/repeat:
+    post:
+      tags:
+        - Симуляции
+      operationId: repeatSimulation
+      summary: Повторить расчёт на сохранённых входах
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id: {type: string}
+              required:
+                - id
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object, properties: {run: {type: object}, result: {type: object}}, required: [
+                  run, result]}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo/simulation:
+    post:
+      tags:
+        - Симуляции
+      operationId: compareCrews
+      summary: Сравнить число бригад
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                crews: {type: integer, minimum: 1, maximum: 11}
+                budget: {type: number}
+                max_wait_breach: {type: number, minimum: 0, maximum: 1}
+              required:
+                - crews
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo/simulation/aging:
+    post:
+      tags:
+        - Симуляции
+      operationId: compareAging
+      summary: Оценить старение оборудования
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                extra_years: {type: integer, minimum: 0, maximum: 20}
+              required:
+                - extra_years
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo/simulation/closure:
+    post:
+      tags:
+        - Симуляции
+      operationId: compareClosure
+      summary: Оценить закрытие отделения
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                office: {type: string, enum: [A, B, C, D]}
+              required:
+                - office
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo/simulation/crisis:
+    post:
+      tags:
+        - Симуляции
+      operationId: compareCrisis
+      summary: Сравнить сроки поставки в кризисном сценарии
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                delivery_hour: {type: integer}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo/simulation/modernization:
+    post:
+      tags:
+        - Симуляции
+      operationId: compareModernization
+      summary: Сравнить модернизацию оборудования
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                date: {type: string, format: date}
+                capex: {type: number}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo/simulation/monte-carlo:
+    post:
+      tags:
+        - Симуляции
+      operationId: compareMonteCarlo
+      summary: Сравнить пары случайных сценариев
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                seed: {type: integer, minimum: 0, maximum: 2147483647}
+                n: {type: integer, minimum: 1, maximum: 1000}
+                repair_low: {type: number, minimum: 0, maximum: 168}
+                repair_high: {type: number, minimum: 0, maximum: 168}
+                delay: {type: number, minimum: 0, maximum: 168}
+                sla: {type: number, minimum: 0, maximum: 336}
+                loss_rate: {type: number, minimum: 0, maximum: 1000000}
+                budget: {type: number, minimum: 0, maximum: 336000000}
+              required:
+                - seed
+                - n
+                - repair_low
+                - repair_high
+                - delay
+                - sla
+                - loss_rate
+                - budget
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json: {schema: {type: object}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /openapi.yaml:
+    get:
+      tags:
+        - Сервис
+      operationId: getOpenApi
+      summary: Скачать спецификацию OpenAPI
+      security: []
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/yaml: {schema: {type: string}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: pei_demo_session
+      description: Сессию выдаёт POST /api/auth/login. В Compose вход включён.
+  schemas:
+    Error:
+      type: object
+      properties:
+        error: {type: string}
+      required:
+        - error
+    Session:
+      type: object
+      properties:
+        enabled: {type: boolean}
+        username: {anyOf: [{type: string}, {type: 'null'}]}
+        role: {anyOf: [{type: string, enum: [employee, office_manager, operations, regional_manager, admin]}, {type: 'null'}]}
+        permissions: {type: array, items: {type: string}}
+      required:
+        - enabled
+        - username
+        - role
+        - permissions
+    Login:
+      type: object
+      properties:
+        username: {type: string}
+        password: {type: string, format: password}
+      required:
+        - username
+        - password
+    AuthResult:
+      type: object
+      properties:
+        authenticated: {type: boolean}
+      required:
+        - authenticated
+    Office:
+      type: object
+      properties:
+        id: {type: string}
+        version: {type: integer, minimum: 1}
+        dataset_id: {anyOf: [{type: string}, {type: 'null'}]}
+        kind: {type: string}
+        code: {type: string}
+        name: {type: string}
+        region_id: {type: string}
+        type: {type: string}
+        status: {type: string, enum: [active, temporarily_closed, archived]}
+        timezone: {type: string}
+        group_id: {type: string}
+        address_label: {type: string}
+        schedule: {type: string}
+        responsible_role: {type: string}
+        heating_type: {type: string}
+        area_m2: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
+        heated_area_m2: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
+        floors: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
+        lat: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
+        lon: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
+        custom_fields: {type: object, additionalProperties: {anyOf: [{type: string}, {type: number}, {type: boolean}, {type: 'null'}]}}
+      required:
+        - id
+        - version
+        - code
+        - name
+        - region_id
+        - type
+        - status
+        - timezone
+    OfficeCard:
+      type: object
+      properties:
+        office: {$ref: '#/components/schemas/Office'}
+        history: {type: array, items: {type: object}}
+      required:
+        - office
+        - history
+    OfficePage:
+      type: object
+      properties:
+        offices: {type: array, items: {$ref: '#/components/schemas/Office'}}
+        total: {type: integer, minimum: 0}
+      required:
+        - offices
+        - total
+    OfficeSummary:
+      type: object
+      properties:
+        id: {type: string}
+        name: {type: string}
+        region_id: {type: string}
+        timezone: {type: string}
+      required:
+        - id
+        - name
+        - region_id
+        - timezone
+    OfficeInput:
+      type: object
+      properties:
+        id: {type: string}
+        code: {type: string}
+        name: {type: string}
+        region_id: {type: string}
+        type: {type: string}
+        status: {type: string, enum: [active, temporarily_closed, archived]}
+        timezone: {type: string}
+        group_id: {type: string}
+        address_label: {type: string}
+        schedule: {type: string}
+        responsible_role: {type: string}
+        heating_type: {type: string}
+        area_m2: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
+        heated_area_m2: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
+        floors: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
+        lat: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
+        lon: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
+        custom_fields: {type: object, additionalProperties: {anyOf: [{type: string}, {type: number}, {type: boolean}, {type: 'null'}]}}
+      required:
+        - code
+        - name
+        - region_id
+        - type
+    OfficeUpdate:
+      type: object
+      properties:
+        id: {type: string}
+        expected_version: {type: integer, minimum: 1}
+        changes: {$ref: '#/components/schemas/OfficeChanges'}
+      required:
+        - id
+        - expected_version
+        - changes
+    OfficeChanges:
+      type: object
+      properties:
+        code: {type: string}
+        name: {type: string}
+        region_id: {type: string}
+        type: {type: string}
+        status: {type: string, enum: [active, temporarily_closed, archived]}
+        timezone: {type: string}
+        group_id: {type: string}
+        address_label: {type: string}
+        schedule: {type: string}
+        responsible_role: {type: string}
+        heating_type: {type: string}
+        area_m2: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
+        heated_area_m2: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
+        floors: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
+        lat: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
+        lon: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
+        custom_fields: {type: object, additionalProperties: {anyOf: [{type: string}, {type: number}, {type: boolean}, {type: 'null'}]}}
+    RegistryConfiguration:
+      type: object
+      properties:
+        fields: {type: array, items: {$ref: '#/components/schemas/Field'}}
+        dictionaries: {type: array, items: {$ref: '#/components/schemas/Dictionary'}}
+      required:
+        - fields
+        - dictionaries
+    Field:
+      type: object
+      properties:
+        key: {type: string}
+        label: {type: string}
+        type: {type: string, enum: [text, number, date, boolean, dictionary]}
+        dictionary: {type: string}
+        required: {type: boolean}
+        archived: {type: boolean}
+        default: {anyOf: [{type: string}, {type: number}, {type: boolean}, {type: 'null'}]}
+        version: {type: integer, minimum: 1}
+      required:
+        - key
+        - label
+        - type
+        - version
+    FieldInput:
+      type: object
+      properties:
+        key: {type: string}
+        label: {type: string}
+        type: {type: string, enum: [text, number, date, boolean, dictionary]}
+        dictionary: {type: string}
+        required: {type: boolean}
+        archived: {type: boolean}
+        default: {anyOf: [{type: string}, {type: number}, {type: boolean}, {type: 'null'}]}
+        expected_version: {type: integer, minimum: 0}
+      required:
+        - key
+        - label
+        - type
+        - expected_version
+    Dictionary:
+      type: object
+      properties:
+        key: {type: string}
+        label: {type: string}
+        version: {type: integer, minimum: 1}
+        options: {type: object, additionalProperties: {type: string}}
+      required:
+        - key
+        - label
+        - version
+        - options
+    DictionaryInput:
+      type: object
+      properties:
+        key: {type: string}
+        label: {type: string}
+        expected_version: {type: integer, minimum: 0}
+        options: {type: object, additionalProperties: {type: string}}
+      required:
+        - key
+        - label
+        - expected_version
+        - options
+    Work:
+      type: object
+      properties:
+        id: {type: string}
+        office_id: {type: string}
+        work_type: {type: string, enum: [cleaning, maintenance, verification, repair, inspection, diagnosis, modernization]}
+        title: {type: string}
+        description: {anyOf: [{type: string}, {type: 'null'}]}
+        asset_id: {anyOf: [{type: string}, {type: 'null'}]}
+        assignee: {anyOf: [{type: string}, {type: 'null'}]}
+        planned_at: {type: string, format: date-time}
+        planned_day: {type: string, format: date}
+        due_at: {type: string, format: date-time}
+        status: {type: string, enum: [planned, assigned, accepted, in_progress, completed, verified, rejected, cancelled]}
+        version: {type: integer, minimum: 1}
+        overdue: {type: boolean}
+        due_soon: {type: boolean}
+        allowed_transitions: {type: array, items: {type: string, enum: [planned, assigned, accepted, in_progress, completed,
+              verified, rejected, cancelled]}}
+      required:
+        - id
+        - office_id
+        - work_type
+        - title
+        - planned_at
+        - planned_day
+        - due_at
+        - status
+        - version
+    WorkCard:
+      type: object
+      properties:
+        work: {$ref: '#/components/schemas/Work'}
+        history: {type: array, items: {type: object}}
+      required:
+        - work
+        - history
+    WorkCreate:
+      type: object
+      properties:
+        office_id: {type: string}
+        work_type: {type: string, enum: [cleaning, maintenance, verification, repair, inspection, diagnosis, modernization]}
+        title: {type: string}
+        description: {anyOf: [{type: string}, {type: 'null'}]}
+        asset_id: {anyOf: [{type: string}, {type: 'null'}]}
+        assignee: {anyOf: [{type: string}, {type: 'null'}]}
+        planned_at: {type: string, description: ISO 8601 с часовым поясом или местное время ОПС без смещения.}
+        due_at: {type: string, description: ISO 8601 с часовым поясом или местное время ОПС без смещения.}
+      required:
+        - office_id
+        - work_type
+        - title
+        - planned_at
+        - due_at
+    WorkTransition:
+      type: object
+      properties:
+        id: {type: string}
+        status: {type: string, enum: [planned, assigned, accepted, in_progress, completed, verified, rejected, cancelled]}
+        expected_version: {type: integer, minimum: 1}
+        assignee: {anyOf: [{type: string}, {type: 'null'}]}
+        note: {anyOf: [{type: string}, {type: 'null'}]}
+      required:
+        - id
+        - status
+        - expected_version
+    WorkCalendar:
+      type: object
+      properties:
+        works: {type: array, items: {$ref: '#/components/schemas/Work'}}
+        as_of: {type: string, format: date-time}
+        timezone: {type: string}
+      required:
+        - works
+        - as_of
+        - timezone
+    WorkTemplateInput:
+      type: object
+      properties:
+        office_id: {type: string}
+        work_type: {type: string, enum: [cleaning, maintenance, verification, repair, inspection, diagnosis, modernization]}
+        title: {type: string}
+        description: {anyOf: [{type: string}, {type: 'null'}]}
+        asset_id: {anyOf: [{type: string}, {type: 'null'}]}
+        assignee: {anyOf: [{type: string}, {type: 'null'}]}
+        starts_on: {type: string, format: date}
+        frequency: {type: string, enum: [weekly, monthly]}
+        time_of_day: {type: string, example: '09:00'}
+        duration_minutes: {type: integer, minimum: 1}
+        active: {type: boolean}
+      required:
+        - office_id
+        - work_type
+        - title
+        - starts_on
+        - frequency
+        - time_of_day
+        - duration_minutes
+    DeadlineNotification:
+      type: object
+      properties:
+        id: {type: string}
+        kind: {type: string, enum: [reminder, escalation]}
+        created_at: {type: string, format: date-time}
+        work_id: {type: string}
+        title: {type: string}
+        planned_day: {type: string, format: date}
+        due_at: {type: string, format: date-time}
+        assignee: {anyOf: [{type: string}, {type: 'null'}]}
+      required:
+        - id
+        - kind
+        - created_at
+        - work_id
+        - title
+        - planned_day
+        - due_at
+        - assignee
+    FileUpload:
+      type: object
+      properties:
+        name: {type: string}
+        content_base64: {type: string, contentEncoding: base64, description: 'CSV или XLSX в base64, файл до 6 МБ.'}
+      required:
+        - name
+        - content_base64
+    ManualReading:
+      type: object
+      properties:
+        meter_id: {type: string}
+        measured_at: {type: string, description: ISO 8601 с часовым поясом или местное время ОПС без смещения.}
+        value: {type: string}
+        unit: {type: string}
+      required:
+        - meter_id
+        - measured_at
+        - value
+        - unit
+    ArchiveEnergyRequest:
+      oneOf:
+        - type: object
+          properties:
+            mode: {type: string, enum: [monthly]}
+            office_id: {type: string}
+            start: {type: string, format: date}
+            end: {type: string, format: date}
+            resource: {type: string, enum: [electricity, heat, water, gas]}
+            reference_start: {type: string, format: date}
+            reference_end: {type: string, format: date}
+            normalize_daily: {type: boolean}
+          required:
+            - mode
+            - office_id
+            - start
+            - end
+            - reference_start
+            - reference_end
+        - type: object
+          properties:
+            mode: {type: string, enum: [hourly]}
+            office_id: {type: string}
+            start: {type: string, format: date}
+            end: {type: string, format: date}
+            resource: {type: string, enum: [electricity]}
+          required:
+            - mode
+            - office_id
+            - start
+            - end
+    ArchivePreviewRequest:
+      allOf:
+        - {$ref: '#/components/schemas/ArchiveEnergyRequest'}
+        - type: object
+          properties:
+            file: {$ref: '#/components/schemas/FileUpload'}
+            readings: {type: array, minItems: 1, maxItems: 48, items: {$ref: '#/components/schemas/ManualReading'}}
+      description: Для архивного примера опустите file и readings. Ручной ввод доступен в месячном режиме.
+    LedgerStatus:
+      type: object
+      properties:
+        name: {type: string}
+        timezone: {type: string}
+        meters: {type: array, items: {type: object, properties: {id: {type: string}, serial: {type: string}}}}
+        can_configure: {type: boolean}
+        can_import: {type: boolean}
+        can_approve: {type: boolean}
+      required:
+        - name
+        - timezone
+        - meters
+        - can_configure
+        - can_import
+        - can_approve
+    ReadingIssue:
+      type: object
+      properties:
+        line: {type: integer}
+        message: {type: string}
+        severity: {type: string, enum: [warning, error]}
+      required:
+        - line
+        - message
+        - severity
+    ImportReceipt:
+      type: object
+      properties:
+        status: {type: string}
+        applied: {type: integer, minimum: 0}
+        issues: {type: array, items: {$ref: '#/components/schemas/ReadingIssue'}}
+        replayed: {type: boolean}
+      required:
+        - status
+        - applied
+        - issues
+    ImportPreview:
+      type: object
+      properties:
+        status: {type: string}
+        candidates: {type: integer, minimum: 0}
+        applied: {type: integer, minimum: 0}
+        rows: {type: array, items: {type: object}}
+        issues: {type: array, items: {$ref: '#/components/schemas/ReadingIssue'}}
+        token: {type: string}
+        batch_id: {type: string}
+        can_confirm: {type: boolean}
+        row_count: {type: integer, minimum: 0}
+        issue_count: {type: integer, minimum: 0}
+      required:
+        - status
+        - candidates
+        - applied
+        - rows
+        - issues
+    ArchiveReport:
+      type: object
+      properties:
+        office_id: {type: string}
+        mode: {type: string, enum: [monthly, hourly]}
+        status: {type: string}
+        source: {type: object}
+        resource: {type: string, enum: [electricity, heat, water, gas]}
+        unit: {type: string}
+        current: {anyOf: [{type: object}, {type: 'null'}]}
+        reference: {anyOf: [{type: object}, {type: 'null'}]}
+        period: {type: object}
+        accounting: {type: object}
+        recommendations: {type: array, items: {type: object}}
+      required:
+        - office_id
+        - mode
+        - status
+        - source
+    SavedImport:
+      type: object
+      properties:
+        token: {type: string}
+        office_id: {type: string}
+        mode: {type: string, enum: [monthly, hourly]}
+        source: {type: string}
+        saved_at: {type: string, format: date-time}
+        receipt: {$ref: '#/components/schemas/ImportReceipt'}
+        report: {$ref: '#/components/schemas/ArchiveReport'}
+      required:
+        - token
+        - office_id
+        - mode
+        - source
+        - saved_at
+        - receipt
+        - report
+    Charge:
+      type: object
+      properties:
+        resource: {type: string, enum: [electricity, heat, water, gas]}
+        unit: {type: string}
+        quantity: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
+        variable_charge_rub: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
+        estimated: {type: boolean}
+        issues: {type: array, items: {type: string}}
+        reading_versions: {type: array, items: {type: object}}
+        pieces: {type: array, items: {type: object}}
+      required:
+        - resource
+        - unit
+        - quantity
+        - variable_charge_rub
+        - estimated
+        - issues
+        - reading_versions
+        - pieces
+    Calculation:
+      type: object
+      properties:
+        id: {type: string}
+        office_id: {type: string}
+        start: {type: string, format: date-time}
+        end: {type: string, format: date-time}
+        currency: {type: string, enum: [RUB]}
+        resources: {type: array, items: {$ref: '#/components/schemas/Charge'}}
+      required:
+        - id
+        - office_id
+        - start
+        - end
+        - currency
+        - resources
+    OfficeForecast:
+      type: object
+      properties:
+        office_id: {type: string}
+        as_of: {type: string, format: date}
+        asset_id: {type: string}
+        replacement_date: {type: string, format: date}
+        save: {type: boolean, default: false}
+      required:
+        - office_id
+        - as_of
+  responses:
+    BadRequest:
+      description: Ошибка входных данных
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Error'}}
+    Unauthorized:
+      description: Требуется вход или неверные учётные данные
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Error'}}
+    Forbidden:
+      description: Недостаточно прав или указан другой Host/Origin
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Error'}}
+    NotFound:
+      description: Запись или маршрут недоступны
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Error'}}
+    Conflict:
+      description: Конфликт версии, состояния или идентификатора
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Error'}}
+    Gone:
+      description: Предпросмотр устарел или недоступен
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Error'}}
+    BodyTooLarge:
+      description: Пустое или слишком большое тело запроса
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Error'}}
+    Unavailable:
+      description: PostgreSQL недоступен
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Error'}}
+  parameters:
+    OfficeId:
+      name: office_id
+      in: query
+      required: true
+      schema: {type: string}
+    Start:
+      name: start
+      in: query
+      required: true
+      schema: {type: string, format: date}
+    End:
+      name: end
+      in: query
+      required: true
+      description: Правая граница не включается.
+      schema: {type: string, format: date}
