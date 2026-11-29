@@ -126,6 +126,10 @@ docker compose up --build -d --wait
 
 ---
 
+## HTTP API
+
+[Спецификация OpenAPI](demo/web_static/openapi.yaml) доступна на запущенном стенде по адресу [http://localhost:8080/openapi.yaml](http://localhost:8080/openapi.yaml). [Вход и пример запросов](docs/integration/API.md)
+
 ## Веб-интерфейс и ролевая модель
 
 ### Основные страницы

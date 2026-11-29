@@ -58,6 +58,7 @@ MAX_PREVIEWS = 12
 STATIC_ROOT = Path(__file__).resolve().with_name("web_static")
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/openapi.yaml": ("openapi.yaml", "application/yaml; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/registry": ("registry.html", "text/html; charset=utf-8"),
@@ -98,7 +99,7 @@ STATIC_FILES = {
 ACTOR = "demo-operator"
 REQUEST_ACTOR = ContextVar("request_actor", default=None)
 SESSION_COOKIE = "pei_demo_session"
-PUBLIC_PATHS = {"/login", "/login.js", "/app.css", "/theme.js"}
+PUBLIC_PATHS = {"/openapi.yaml", "/login", "/login.js", "/app.css", "/theme.js"}
 COLUMNS = ("meter_id", "measured_at", "value", "unit", "interval_start")
 MONTHLY_RESOURCES = {"electricity", "heat", "water", "gas"}
 MAX_MANUAL_READINGS = 48
