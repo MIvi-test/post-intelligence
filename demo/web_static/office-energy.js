@@ -96,8 +96,8 @@ function onSubmit(id, handler) {
   });
 }
 
-function readUpload(file) {
-  if (file.size > 6 * 1024 * 1024) throw new Error("Файл должен быть не больше 6 МБ.");
+function readUpload(file, maxMb = 6) {
+  if (file.size > maxMb * 1024 * 1024) throw new Error("Файл должен быть не больше " + maxMb + " МБ.");
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result.split(",", 2)[1]);
@@ -105,6 +105,59 @@ function readUpload(file) {
     reader.readAsDataURL(file);
   });
 }
+
+const photo = byId("meter-photo");
+const preview = byId("meter-photo-preview");
+const recognize = byId("recognize");
+const candidates = byId("ocr-candidates");
+let photoUrl;
+photo.addEventListener("change", () => {
+  if (photoUrl) URL.revokeObjectURL(photoUrl);
+  preview.removeAttribute("src");
+  const file = photo.files[0];
+  preview.hidden = !file;
+  recognize.disabled = !file;
+  candidates.replaceChildren();
+  photoUrl = file ? URL.createObjectURL(file) : null;
+  if (photoUrl) preview.src = photoUrl;
+});
+recognize.addEventListener("click", async () => {
+  const file = photo.files[0];
+  const manual = byId("manual");
+  const meterId = manual.elements.meter_id.value;
+  if (!file || !meterId) return;
+  recognize.disabled = true;
+  candidates.replaceChildren();
+  message("Распознаём показание…");
+  try {
+    const data = await request(api + "/ocr", { meter_id: meterId, content_base64: await readUpload(file, 4) });
+    if (photo.files[0] !== file || manual.elements.meter_id.value !== meterId) return;
+    message(data.candidates.length ? "Сверьте число с фото и выберите подходящее." :
+      "Число не распознано. Обрежьте фото до строки показания или введите число вручную.");
+    candidates.replaceChildren(...data.candidates.map((candidate) => {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "button button-subtle";
+      button.textContent = "Использовать " + candidate.value + " · OCR " + candidate.confidence + "%";
+      button.addEventListener("click", () => {
+        if (manual.elements.meter_id.value !== meterId) {
+          message("Счётчик изменился. Сверьте выбранный прибор и повторите распознавание.");
+          return;
+        }
+        manual.elements.value.value = candidate.value;
+        manual.elements.value.focus();
+        message("Проверьте число и дату, затем отправьте показание на проверку партии.");
+      });
+      item.append(button);
+      return item;
+    }));
+  } catch (error) {
+    message(error.message);
+  } finally {
+    recognize.disabled = !photo.files.length;
+  }
+});
 
 onSubmit("configure", async (data) => {
   data.vat_included = data.vat_included === "" ? null : data.vat_included === "true";

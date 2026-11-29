@@ -32,7 +32,7 @@ from backend.resources.service import write_charge_csv
 from backend.resources.repository import ResourceStore, utc_text
 from backend.savings.portfolio import plan_portfolio
 from backend.simulation.navigation import compare_routes
-from demo import office_energy
+from demo import meter_ocr, office_energy
 from demo.access import AccountConflict, AuthStore, InvalidCredentials
 from demo.energy_workflow import _encode
 from demo.import_history import ImportHistory
@@ -466,6 +466,13 @@ class WebDemo:
             handler = {"configure": office_energy.configure, "replace": office_energy.replace_meter,
                        "tariff": office_energy.change_tariff}[command]
             handler(self.ledger, office, payload)
+        elif command == "ocr":
+            if not manager:
+                self._require("energy.import", office)
+            meter_id = payload.get("meter_id")
+            if not any(entry.meter.id == meter_id for entry in self.ledger.meters(office_id)):
+                raise ValueError("Выберите счётчик этого отделения.")
+            return {"candidates": meter_ocr.recognize(payload.get("content_base64"))}
         elif command == "preview":
             if ("readings" in payload) == ("file" in payload):
                 raise ValueError("Передайте показания вручную или загрузите один файл.")
@@ -1072,7 +1079,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/demo/simulation/monte-carlo": compare_recovery,
                     "/api/demo/simulation/history/repeat": app.repeat_simulation,
                     "/api/demo/simulation/office": app.simulate_office}
-        for command in ("configure", "replace", "tariff", "preview", "confirm", "calculate"):
+        for command in ("configure", "replace", "tariff", "ocr", "preview", "confirm", "calculate"):
             commands[f"/api/office-energy/{command}"] = lambda payload, command=command: app.office_ledger(payload, command)
         auth_paths = {"/api/auth/login", "/api/auth/logout"} if app.auth is not None else set()
         if path not in commands.keys() | auth_paths:

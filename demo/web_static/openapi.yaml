@@ -656,6 +656,41 @@ paths:
             application/json: {schema: {$ref: '#/components/schemas/LedgerStatus'}}
         '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
+  /api/office-energy/ocr:
+    post:
+      tags: [Учёт]
+      operationId: recognizeOfficeMeterReading
+      summary: Распознать кандидатов на показание по одному фото JPEG или PNG до 4 МБ
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                office_id: {type: string}
+                meter_id: {type: string}
+                content_base64: {type: string, contentEncoding: base64}
+              required: [office_id, meter_id, content_base64]
+      responses:
+        '200':
+          description: Предложения OCR. Показания в журнал не записываются.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  candidates:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        value: {type: string}
+                        confidence: {type: integer, minimum: 0, maximum: 100}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
   /api/office-energy/preview:
     post:
       tags:
@@ -741,6 +776,90 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/incidents:
+    get:
+      operationId: listEnergyIncidents
+      summary: Получить инциденты в доступной области
+      parameters:
+        - {name: office_id, in: query, schema: {type: string}}
+      responses:
+        '200': {description: Карточки инцидентов и доступные отделения}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/incidents/register:
+    post:
+      operationId: registerEnergyIncident
+      summary: Зарегистрировать или дополнить инцидент по сигналу диагностики
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                office_id: {type: string}
+                recommendation_id: {type: string}
+                start: {type: string, format: date}
+                end: {type: string, format: date}
+                import_token: {type: string}
+              required: [office_id, recommendation_id]
+              anyOf:
+                - {required: [start, end]}
+                - {required: [import_token]}
+      responses:
+        '200': {description: Зарегистрированный инцидент с наблюдениями}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/incidents/work:
+    post:
+      operationId: createIncidentWork
+      summary: Создать работу по инциденту или вернуть ранее созданную
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id: {type: string}
+                planned_at: {type: string, description: Местное время ОПС}
+                due_at: {type: string, description: Местное время ОПС}
+                repair_hours: {type: number, minimum: 0.1, maximum: 24}
+                loss_per_hour: {type: number, minimum: 0, maximum: 1000000}
+                safety_priority: {type: boolean, default: false}
+              required: [id, planned_at, due_at, repair_hours, loss_per_hour]
+      responses:
+        '200': {description: Инцидент со ссылкой на работу}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/operations/savings:
+    post:
+      operationId: assessWorkSavings
+      summary: Сравнить расход по завершённой и проверенной работе
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id: {type: string, description: Идентификатор работы}
+                source: {type: string, enum: [synthetic, approved_import]}
+                resource: {type: string, enum: [electricity, heat, water, gas]}
+                intervention_date: {type: string, format: date}
+                start: {type: string, format: date}
+                end: {type: string, format: date}
+                import_token: {type: string}
+                comparability_note: {type: string, maxLength: 600}
+              required: [id, source, resource, intervention_date]
+              oneOf:
+                - properties: {source: {const: synthetic}}
+                  required: [start, end]
+                - properties: {source: {const: approved_import}}
+                  required: [import_token, comparability_note]
+      responses:
+        '200': {description: Оценка физического и денежного эффекта с происхождением данных}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /api/operations/offices:
     get:
       tags:
@@ -1064,7 +1183,9 @@ paths:
             schema:
               type: object
               properties:
-                case: {type: string, enum: [reference, archive]}
+                case: {type: string, enum: [reference, archive, incidents]}
+                start_office_id: {type: string}
+                incident_ids: {type: array, minItems: 1, maxItems: 8, items: {type: string}}
                 speed_kmh: {type: number}
                 loss_d: {type: number}
                 shift_hours: {anyOf: [{type: number, minimum: 0, maximum: 24}, {type: 'null'}]}
