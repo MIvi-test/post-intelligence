@@ -2,15 +2,19 @@
 
 const navigationForm = document.querySelector("#navigation-form");
 const navigationCase = navigationForm.elements.case;
+const navigationResults = document.querySelector("#navigation-results");
 
-function updateNavigationFields() {
-  const reference = navigationCase.value === "reference";
-  for (const name of ["speed_kmh", "loss_d"]) {
-    navigationForm.elements[name].disabled = !reference;
-    document.querySelector(name === "speed_kmh" ? "#navigation-speed-field" : "#navigation-loss-field").hidden = !reference;
+navigationForm.addEventListener("change", () => {
+  if (!navigationResults.hidden) {
+    navigationResults.hidden = true;
+    document.querySelector("#navigation-status").textContent = "Параметры изменились. Запустите новый расчёт.";
   }
-}
-navigationCase.addEventListener("change", updateNavigationFields);
+  const reference = navigationCase.value === "reference";
+  for (const field of navigationForm.querySelectorAll("[data-reference-field]")) {
+    field.querySelector("input").disabled = !reference;
+    field.hidden = !reference;
+  }
+});
 
 fetch("/api/demo/navigation/options")
   .then((response) => {
@@ -20,7 +24,7 @@ fetch("/api/demo/navigation/options")
   .then((options) => {
     navigationCase.querySelector('[value="archive"]').disabled = !options.archive_available;
     document.querySelector("#navigation-options").textContent = options.archive_available
-      ? "Архивный набор доступен." : "Архивный набор пока недоступен.";
+      ? "" : "Для архивного маршрута нужен доступ ко всем трём ОПС.";
   })
   .catch(() => { document.querySelector("#navigation-options").textContent = "Не удалось проверить доступность архивного набора."; });
 
@@ -35,23 +39,31 @@ function navigationList(selector, items, empty) {
 }
 
 function navigationSteps(selector, plan) {
-  document.querySelector(selector).replaceChildren(...plan.steps.map((step, index) =>
-    labRow(`${index + 1}. ${step.id} · ${step.label}`, [step.node,
+  const rows = plan.steps.map((step, index) => {
+    const deadlines = [
+      ["прибытие", step.arrival_deadline_hours], ["завершение", step.completion_deadline_hours],
+      ["целевое завершение", step.completion_target_hours],
+    ].filter(([, limit]) => limit !== null).map(([label, limit]) => `${label} до ${labMetric(limit, "hour")}`);
+    return labRow(`${index + 1}. ${step.label}`, [step.node,
       labMetric(step.arrival_hours, "hour"), labMetric(step.completion_hours, "hour"),
-      labMetric(step.travel_hours, "hour"), labMetric(step.distance_km),
-      labMetric(step.loss_rub, "RUB"), labMetric(step.penalty_rub, "RUB")]))) ;
+      deadlines.join(" · ") || "—", labMetric(step.travel_hours, "hour"), labMetric(step.distance_km),
+      labMetric(step.loss_rub, "RUB"), labMetric(step.penalty_rub, "RUB")]);
+  });
+  document.querySelector(selector).replaceChildren(...rows);
 }
 
 function renderNavigation(result) {
   const start = result.source.plan_start ? ` Начало планирования: ${result.source.plan_start}.` : "";
-  document.querySelector("#navigation-context").textContent = `Бригада: ${result.crew_id || "не назначена"}. Проверено порядков: ${result.evaluated_orders}; допустимых: ${result.feasible_orders}.${start} Возврат на базу не включён.`;
+  const shiftEnd = result.inputs.crew.shift_end_hours;
+  const shift = shiftEnd == null ? "" : ` Доступность бригады до ${labMetric(shiftEnd, "hour")} ч от начала расчёта.`;
+  document.querySelector("#navigation-context").textContent = `Бригада ${result.crew_id}. Допустимо ${result.feasible_orders} из ${result.evaluated_orders} проверенных порядков.${start}${shift}`;
   navigationList("#navigation-notes", result.source.notes || [], "Дополнительные допущения источника не указаны.");
   navigationList("#navigation-unassigned", result.unassigned.map((job) =>
     `${job.id} · ${job.label}: ${job.reasons.join("; ") || "причина не указана"}`), "Нераспределённых работ нет.");
   const feasible = result.status === "succeeded" && result.plans.shortest && result.plans.economic;
   document.querySelector("#navigation-plans").hidden = !feasible;
   document.querySelector("#navigation-outcome").textContent = feasible
-    ? `Экономия относительно кратчайшего маршрута: ${labMetric(result.savings_rub, "RUB")} ₽.`
+    ? `Разница в пользу маршрута с минимумом затрат — ${labMetric(result.savings_rub, "RUB")} ₽.`
     : "Нет допустимого плана. Проверьте причины ниже и рассмотрите эскалацию или привлечение дополнительной бригады.";
   if (!feasible) return;
   const { shortest, economic } = result.plans;
@@ -71,9 +83,13 @@ bindLabScenario({
   name: "navigation",
   endpoint: "/api/demo/navigation",
   freezeForm: true,
-  read: (form) => form.elements.case.value === "reference"
-    ? { case: "reference", speed_kmh: form.elements.speed_kmh.valueAsNumber, loss_d: form.elements.loss_d.valueAsNumber }
-    : { case: "archive" },
+  read: (form) => {
+    const { case: option, speed_kmh: speed, loss_d: loss, shift_hours: shift } = form.elements;
+    if (option.value === "archive") return { case: "archive" };
+    const payload = { case: "reference", speed_kmh: speed.valueAsNumber, loss_d: loss.valueAsNumber };
+    if (shift.value !== "") payload.shift_hours = shift.valueAsNumber;
+    return payload;
+  },
   render: renderNavigation,
   describe: (result) => `Источник: ${result.source.label} (${result.source.id}) · Модель: ${result.model_version}`,
 });

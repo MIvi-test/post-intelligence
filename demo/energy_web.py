@@ -28,9 +28,12 @@ from backend.resources.file_import import normalize_readings_file
 from backend.resources.file_export import write_charge_xlsx
 from backend.resources.service import write_charge_csv
 from backend.resources.repository import ResourceStore, utc_text
+from backend.simulation.navigation import compare_routes
 from demo.access import AccountConflict, AuthStore, InvalidCredentials
 from demo.energy_workflow import _encode
 from demo.import_history import ImportHistory
+from demo.navigation import reference_case
+from demo.navigation_archive import ARCHIVE_OFFICES, build_archive_case
 from demo.office_registry import OfficeConflict, OfficeRegistry
 from demo.operations import TRANSITIONS, OperationsStore, WorkConflict
 from demo.simulation_closure import compare_closure
@@ -58,6 +61,8 @@ STATIC_FILES = {
     "/operations": ("operations.html", "text/html; charset=utf-8"),
     "/operations.css": ("operations.css", "text/css; charset=utf-8"),
     "/operations.js": ("operations.js", "text/javascript; charset=utf-8"),
+    "/navigation": ("navigation.html", "text/html; charset=utf-8"),
+    "/navigation.js": ("navigation.js", "text/javascript; charset=utf-8"),
     "/simulation": ("simulation.html", "text/html; charset=utf-8"),
     "/simulation/closure": ("simulation-closure.html", "text/html; charset=utf-8"),
     "/simulation/crisis": ("simulation-crisis.html", "text/html; charset=utf-8"),
@@ -381,6 +386,21 @@ class WebDemo:
             offices.extend({key: row[key] for key in ("id", "name", "region_id", "timezone")} for row in rows)
             offset += len(rows)
         return {"dataset_id": self.archive.manifest["dataset_id"], "offices": offices}
+
+    def navigation_options(self):
+        scope_ids = {office["id"] for office in self.operations_offices()["offices"]}
+        return {"archive_available": ARCHIVE_OFFICES <= scope_ids and ARCHIVE_OFFICES <= self.archive.offices.keys()}
+
+    def navigation_compare(self, payload):
+        self._require("operations.read")
+        case = payload.get("case")
+        if case == "reference":
+            return compare_routes(reference_case(payload))
+        if case == "archive":
+            if not self.navigation_options()["archive_available"]:
+                raise PermissionError("Архивный маршрут доступен при наличии доступа ко всем ОПС набора.")
+            return compare_routes(build_archive_case(self.archive))
+        raise ValueError("Выберите эталонный или архивный набор.")
 
     def _work_office(self, office_id, *, writing=False, action="operations.read"):
         office = self.registry.get(office_id)
@@ -716,6 +736,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, self.server.app.simulation_office_options())
             elif path == "/api/demo/simulation/office/assets":
                 self._json(HTTPStatus.OK, self.server.app.simulation_office_assets(query))
+            elif path == "/api/demo/navigation/options":
+                self._json(HTTPStatus.OK, self.server.app.navigation_options())
             elif path == "/api/operations/offices":
                 self._json(HTTPStatus.OK, self.server.app.operations_offices())
             elif path == "/api/operations":
@@ -783,6 +805,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/operations/template": app.create_template,
                     "/api/operations/template/update": app.update_template,
                     "/api/operations/generate": app.generate_work, "/api/access/users": app.create_user,
+                    "/api/demo/navigation": app.navigation_compare,
                     "/api/demo/simulation": compare_crews, "/api/demo/simulation/aging": compare_aging,
                     "/api/demo/simulation/closure": compare_closure,
                     "/api/demo/simulation/crisis": compare_crisis,

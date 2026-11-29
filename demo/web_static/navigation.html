@@ -32,11 +32,12 @@
       <section class="page-header"><div><h1>Маршрут бригады</h1><p>Сравнение кратчайшего маршрута и маршрута с учётом потерь до восстановления.</p></div></section>
       <section class="card lab-card" aria-labelledby="input-title">
         <h2 id="input-title">Параметры расчёта</h2>
-        <p class="lab-details">Одна бригада выполняет работы последовательно; возврат на базу не включён. Эталон использует условные расстояния по прямой, а не дорожную сеть.</p>
+        <p class="lab-details">Расчёт начинается с базы и заканчивается после последней работы. Эталон использует расстояния по прямой на условной плоскости. Результат служит предложением диспетчеру.</p>
         <form class="lab-form" id="navigation-form">
           <label class="field">Набор данных<select name="case"><option value="reference">Эталонный пример</option><option value="archive" disabled>Архивный набор</option></select></label>
-          <label class="field" id="navigation-speed-field">Скорость, км/ч<input name="speed_kmh" type="number" min="1" max="150" step="any" value="30" required></label>
-          <label class="field" id="navigation-loss-field">Потери D, ₽/ч<input name="loss_d" type="number" min="0" max="1000000" step="any" value="5000" required></label>
+          <label class="field" data-reference-field>Скорость, км/ч<input name="speed_kmh" type="number" min="1" max="150" step="any" value="30" required></label>
+          <label class="field" data-reference-field>Потери D, ₽/ч<input name="loss_d" type="number" min="0" max="1000000" step="any" value="5000" required></label>
+          <label class="field" data-reference-field>Лимит смены, ч (необязательно)<input name="shift_hours" type="number" min="0" max="24" step="any"></label>
           <button class="button button-primary" type="submit">Рассчитать</button>
         </form>
         <p id="navigation-options" class="lab-details" role="status">Проверяем доступность архивного набора…</p>
@@ -49,15 +50,15 @@
         <ul id="navigation-notes"></ul>
         <p id="navigation-outcome" role="status"></p>
         <div id="navigation-plans">
-          <h3>Сравнение маршрутов</h3>
-          <div class="table-wrap lab-table" tabindex="0" aria-label="Сравнение маршрутов"><table><thead><tr><th scope="col">Показатель</th><th scope="col">Кратчайший</th><th scope="col">Экономический</th></tr></thead><tbody id="navigation-metrics"></tbody></table></div>
+          <h3 class="lab-subheading">Сравнение маршрутов</h3>
+          <div class="table-wrap lab-table" tabindex="0" aria-label="Сравнение маршрутов"><table><thead><tr><th scope="col">Показатель</th><th scope="col">Кратчайший</th><th scope="col">Минимум затрат</th></tr></thead><tbody id="navigation-metrics"></tbody></table></div>
           <p class="lab-details">Время прибытия и завершения указано в часах от начала планирования; завершение включает ремонт.</p>
-          <h3>Кратчайший маршрут</h3>
-          <div class="table-wrap lab-table" tabindex="0" aria-label="Работы кратчайшего маршрута"><table><thead><tr><th scope="col">Порядок и работа</th><th scope="col">Узел</th><th scope="col">Прибытие, ч</th><th scope="col">Завершение, ч</th><th scope="col">Поездка, ч</th><th scope="col">Расстояние, км</th><th scope="col">Потери, ₽</th><th scope="col">Штраф, ₽</th></tr></thead><tbody id="navigation-shortest"></tbody></table></div>
-          <h3>Экономический маршрут</h3>
-          <div class="table-wrap lab-table" tabindex="0" aria-label="Работы экономического маршрута"><table><thead><tr><th scope="col">Порядок и работа</th><th scope="col">Узел</th><th scope="col">Прибытие, ч</th><th scope="col">Завершение, ч</th><th scope="col">Поездка, ч</th><th scope="col">Расстояние, км</th><th scope="col">Потери, ₽</th><th scope="col">Штраф, ₽</th></tr></thead><tbody id="navigation-economic"></tbody></table></div>
+          <h3 class="lab-subheading">Кратчайший маршрут</h3>
+          <div class="table-wrap lab-table" tabindex="0" aria-label="Работы кратчайшего маршрута"><table><thead><tr><th scope="col">Порядок и работа</th><th scope="col">Узел</th><th scope="col">Прибытие, ч</th><th scope="col">Завершение, ч</th><th scope="col">Сроки, ч</th><th scope="col">Поездка, ч</th><th scope="col">Расстояние, км</th><th scope="col">Потери, ₽</th><th scope="col">Штраф, ₽</th></tr></thead><tbody id="navigation-shortest"></tbody></table></div>
+          <h3 class="lab-subheading">Маршрут с минимумом затрат</h3>
+          <div class="table-wrap lab-table" tabindex="0" aria-label="Работы экономического маршрута"><table><thead><tr><th scope="col">Порядок и работа</th><th scope="col">Узел</th><th scope="col">Прибытие, ч</th><th scope="col">Завершение, ч</th><th scope="col">Сроки, ч</th><th scope="col">Поездка, ч</th><th scope="col">Расстояние, км</th><th scope="col">Потери, ₽</th><th scope="col">Штраф, ₽</th></tr></thead><tbody id="navigation-economic"></tbody></table></div>
         </div>
-        <h3>Нераспределённые работы и причины</h3><ul id="navigation-unassigned"></ul>
+        <h3 class="lab-subheading">Нераспределённые работы и причины</h3><ul id="navigation-unassigned"></ul>
         <div class="lab-actions"><button id="navigation-export" class="button button-subtle" type="button">Скачать входы и результаты (JSON)</button></div>
       </section>
     </div>
