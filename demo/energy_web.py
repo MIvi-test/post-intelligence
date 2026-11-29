@@ -33,7 +33,9 @@ from demo.energy_workflow import _encode
 from demo.import_history import ImportHistory
 from demo.office_registry import OfficeConflict, OfficeRegistry
 from demo.operations import TRANSITIONS, OperationsStore, WorkConflict
+from demo.simulation_closure import compare_closure
 from demo.simulation_lab import compare_aging, compare_crews
+from demo.simulation_modernization import compare_modernization
 from demo.workflow_bridge import archive_rows
 from demo.workflow_hourly import prepare_hourly, report_hourly, run_hourly
 from demo.workflow_monthly import prepare_monthly, report_monthly, run_monthly
@@ -54,7 +56,12 @@ STATIC_FILES = {
     "/operations.css": ("operations.css", "text/css; charset=utf-8"),
     "/operations.js": ("operations.js", "text/javascript; charset=utf-8"),
     "/simulation": ("simulation.html", "text/html; charset=utf-8"),
+    "/simulation/closure": ("simulation-closure.html", "text/html; charset=utf-8"),
+    "/simulation/modernization": ("simulation-modernization.html", "text/html; charset=utf-8"),
     "/simulation.js": ("simulation.js", "text/javascript; charset=utf-8"),
+    "/simulation-closure.js": ("simulation-closure.js", "text/javascript; charset=utf-8"),
+    "/simulation-modernization.js": ("simulation-modernization.js", "text/javascript; charset=utf-8"),
+    "/scenario-form.js": ("scenario-form.js", "text/javascript; charset=utf-8"),
     "/login": ("login.html", "text/html; charset=utf-8"),
     "/login.js": ("login.js", "text/javascript; charset=utf-8"),
     "/session.js": ("session.js", "text/javascript; charset=utf-8"),
@@ -653,7 +660,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.SEE_OTHER, b"", "text/plain", location="/")
             return
         if auth is not None and actor is None and path not in PUBLIC_PATHS | {"/api/session"}:
-            if path in {"/", "/registry", "/operations", "/simulation"}:
+            if path in STATIC_FILES and STATIC_FILES[path][0].endswith(".html"):
                 self._send(HTTPStatus.SEE_OTHER, b"", "text/plain", location="/login")
             else:
                 self._json(HTTPStatus.UNAUTHORIZED, {"error": "Войдите в учётную запись."})
@@ -741,7 +748,9 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/operations/template": app.create_template,
                     "/api/operations/template/update": app.update_template,
                     "/api/operations/generate": app.generate_work, "/api/access/users": app.create_user,
-                    "/api/demo/simulation": compare_crews, "/api/demo/simulation/aging": compare_aging}
+                    "/api/demo/simulation": compare_crews, "/api/demo/simulation/aging": compare_aging,
+                    "/api/demo/simulation/closure": compare_closure,
+                    "/api/demo/simulation/modernization": compare_modernization}
         auth_paths = {"/api/auth/login", "/api/auth/logout"} if app.auth is not None else set()
         if path not in commands.keys() | auth_paths:
             self._json(HTTPStatus.NOT_FOUND, {"error": "Команда не найдена."})

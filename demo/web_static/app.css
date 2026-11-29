@@ -376,6 +376,7 @@ td { font-variant-numeric: tabular-nums; }
 .lab-status { margin-top: .8rem; }
 .lab-table { margin-top: .8rem; }
 .lab-table th[scope="row"] { position: static; }
+.lab-subheading { margin-top: 1.1rem; }
 .lab-overload { margin: .8rem 0 0; background: var(--amber-tint); color: var(--amber-dark); border-color: var(--source-border); }
 .lab-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; margin-top: .85rem; }
 @media (max-width: 46rem) {

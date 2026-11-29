@@ -19,19 +19,25 @@
       <a href="/"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Обзор</a>
       <a href="/registry"><i class="nav-symbol nav-registry" aria-hidden="true"></i> Реестр ОПС</a>
       <a href="/operations"><i class="nav-symbol nav-calendar" aria-hidden="true"></i> Календарь работ</a>
-      <a href="/simulation" class="rail-current" aria-current="page"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Симуляция</a>
+      <a href="/simulation" class="rail-current"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Симуляция</a>
     </nav>
   </aside>
   <main id="main">
-    <header class="topbar"><div class="topbar-location"><span>Почтовая сеть</span><span aria-hidden="true">/</span><a href="/simulation">Симуляция</a><span aria-hidden="true">/</span><strong>Закрытие ОПС</strong></div>
-      <label class="theme-picker">Тема<select data-theme-picker><option value="system">Системная</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select></label>
+    <header class="topbar">
+      <div class="topbar-location"><a href="/simulation">Симуляция</a><span aria-hidden="true">/</span><strong>Закрытие ОПС</strong></div>
+      <label class="theme-picker">Тема
+        <select data-theme-picker>
+          <option value="system">Системная</option>
+          <option value="light">Светлая</option>
+          <option value="dark">Тёмная</option>
+        </select>
+      </label>
     </header>
     <div class="content">
       <section class="page-header"><div><h1>Закрытие отделения</h1><p>Оценка перераспределения посетителей и очередей соседних ОПС.</p></div><span class="source-pill"><span aria-hidden="true"></span>Синтетические данные</span></section>
-      <nav class="lab-nav" aria-label="Лаборатория"><a class="button button-subtle" href="/simulation">Все сценарии</a></nav>
       <section class="card lab-card" aria-labelledby="closure-input-title">
         <h2 id="closure-input-title">Параметры сценария</h2>
-        <p class="lab-details">База — четыре открытых ОПС. Выберите одно для закрытия на год: его поток однократно распределяется по заданным долям. Для A доли в B, C и D составляют 50%, 30% и 20%; для остальных отделений 10% потока остаётся потерянным или отложенным.</p>
+        <p class="lab-details">В базе открыты четыре ОПС. Сценарий закрывает одно из них на год и распределяет его поток по заданным долям. При закрытии A отделения B, C и D получают 50%, 30% и 20% потока соответственно. При выборе B, C или D 10% потока остаётся потерянным или отложенным.</p>
         <form id="closure-form" class="lab-form"><label class="field">Закрываемое ОПС<select name="office"><option value="A">ОПС A</option><option value="B">ОПС B</option><option value="C">ОПС C</option><option value="D">ОПС D</option></select></label><button class="button button-primary" type="submit">Сравнить</button></form>
         <p id="closure-status" class="import-status lab-status" role="status">Ещё не запускалось</p>
       </section>
@@ -39,10 +45,9 @@
         <h2 id="closure-title">Поток и очереди</h2>
         <p id="closure-versions" class="lab-details"></p>
         <p id="closure-summary"></p>
-        <p class="lab-details">Посещения — модельный годовой спрос, а не число обслуженных клиентов. Очередь M/M/c усредняет поток за часы работы; загрузка от 100% означает неустойчивую очередь без конечной стационарной оценки ожидания. Закрытое отделение не обслуживает клиентов.</p>
-        <div class="table-wrap lab-table" tabindex="0" aria-label="Спрос и очередь по отделениям"><table><thead><tr><th scope="col">ОПС</th><th scope="col">Спрос в базе, посещений/год</th><th scope="col">Спрос в сценарии, посещений/год</th><th scope="col">Мощность, посещений/час</th><th scope="col">Загрузка базы</th><th scope="col">Загрузка сценария</th><th scope="col">Ожидание базы, мин</th><th scope="col">Ожидание сценария, мин</th></tr></thead><tbody id="closure-offices"></tbody></table></div>
-        <h3>Переводы спроса</h3><p id="closure-transfers"></p>
-        <p class="lab-details">Доли и мощности заданы для демонстрации, не отражают фактическое поведение клиентов. Потребление энергии, доступность отдельных услуг и экономические потери не оценены: соответствующие данные и адаптеры не подключены.</p>
+        <p class="lab-details">Таблица показывает годовой спрос. Модель M/M/c усредняет поток за часы работы. При загрузке от 100% очередь неустойчива, и стационарная оценка ожидания недоступна.</p>
+        <div class="table-wrap lab-table" tabindex="0" aria-label="Спрос и очередь по отделениям"><table><thead><tr><th scope="col">ОПС</th><th scope="col">Спрос в базе, посещений/год</th><th scope="col">Спрос в сценарии, посещений/год</th><th scope="col">Мощность открытого ОПС, посещений/час</th><th scope="col">Загрузка базы</th><th scope="col">Загрузка сценария</th><th scope="col">Ожидание базы, мин</th><th scope="col">Ожидание сценария, мин</th></tr></thead><tbody id="closure-offices"></tbody></table></div>
+        <h3 class="lab-subheading">Переводы спроса</h3><p id="closure-transfers"></p>
         <div class="lab-actions"><button id="closure-export" class="button button-subtle" type="button">Скачать входы и результаты (JSON)</button></div>
       </section>
     </div>
