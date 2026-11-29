@@ -14,13 +14,17 @@ from backend.resources.accounting import Meter, Reading, validate_reading
 class ImportIssue:
     line: int
     message: str
+    severity: str = "error"
 
 
 def preview_csv(
     source: TextIO,
     meters: dict[str, Meter],
     existing: list[Reading],
+    *, max_increase: Decimal | None = None,
 ) -> tuple[list[Reading], list[ImportIssue]]:
+    if max_increase is not None and (not max_increase.is_finite() or max_increase < 0):
+        raise ValueError("maximum increase must be finite and nonnegative")
     reader = csv.DictReader(source, strict=True)
     required = {"meter_id", "measured_at", "value", "unit"}
     headers = reader.fieldnames or []
@@ -46,6 +50,8 @@ def preview_csv(
         try:
             if None in row or any(row[field] is None for field in required):
                 raise ValueError("unexpected number of columns")
+            if row.get("format_error"):
+                raise ValueError(row["format_error"])
             meter_id = row["meter_id"].strip()
             if meter_id not in meters:
                 raise ValueError("unknown meter_id")
@@ -77,7 +83,7 @@ def preview_csv(
         if previous is None:
             candidates_by_meter[first.meter_id][first.measured_at] = candidates[0]
             candidates = candidates[1:]
-        issues.extend(ImportIssue(line, "duplicate reading") for line, _ in candidates)
+        issues.extend(ImportIssue(line, "duplicate reading", "warning") for line, _ in candidates)
     saved_by_meter = defaultdict(dict)
     for (meter_id, instant), reading in saved.items():
         saved_by_meter[meter_id][instant] = reading
@@ -105,6 +111,10 @@ def preview_csv(
             ):
                 issues.append(ImportIssue(line, "negative delta against neighboring reading"))
                 continue
+            if previous is not None and max_increase is not None:
+                increase = (reading.value - previous.value) * meters[meter_id].multiplier
+                if increase > max_increase:
+                    issues.append(ImportIssue(line, "increase exceeds the configured limit", "warning"))
             accepted.append(reading)
             previous = reading
     return accepted, sorted(issues, key=lambda issue: issue.line)
