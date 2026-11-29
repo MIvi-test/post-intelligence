@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Инциденты · Энергообзор</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/session.js"></script>
+  <script defer src="/incidents.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">К основному содержанию</a>
+  <aside class="rail">
+    <div class="identity"><div class="identity-mark" aria-hidden="true"><span></span><span></span><span></span></div><div><strong>Энергообзор</strong><span>Почтовая сеть</span></div></div>
+    <nav class="rail-nav" aria-label="Разделы">
+      <a href="/">Обзор</a>
+      <a href="/operations">Календарь работ</a>
+      <a href="/incidents" class="rail-current" aria-current="page">Инциденты</a>
+      <a href="/navigation">Маршрут бригады</a>
+    </nav>
+  </aside>
+  <main id="main">
+    <header class="topbar">
+      <div class="topbar-location"><strong>Инциденты</strong></div>
+      <label class="theme-picker">Тема<select data-theme-picker><option value="system">Системная</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select></label>
+    </header>
+    <div class="content">
+      <section class="page-header"><div><h1>Инциденты</h1><p>Сигналы перерасхода, выездная диагностика и маршрут бригады.</p></div></section>
+      <section class="card lab-card" aria-label="Подбор маршрута">
+        <form id="dispatch" class="lab-form">
+          <label class="field">Стартовое отделение бригады<select name="start_office_id" required></select></label>
+          <button class="button button-primary" type="submit" disabled>Сравнить маршруты</button>
+        </form>
+        <p class="lab-details">Отметьте до восьми выездов в списке.</p>
+        <p id="incidents-status" class="lab-status" role="status">Загрузка…</p>
+      </section>
+      <div id="incidents-list"></div>
+      <template id="incident-template">
+        <article class="card lab-card">
+          <h2></h2><p class="incident-details"></p>
+          <div class="incident-observations"></div>
+          <form class="lab-form incident-work" hidden>
+            <label class="field">Начало работ, местное время<input type="datetime-local" name="planned_at" required></label>
+            <label class="field">Срок завершения, местное время<input type="datetime-local" name="due_at" required></label>
+            <label class="field">Длительность работ, ч<input type="number" name="repair_hours" min="0.1" max="24" step="0.1" value="1" required></label>
+            <label class="field">Оценка потерь, ₽/ч<input type="number" name="loss_per_hour" min="0" max="1000000" step="any" required></label>
+            <label><input type="checkbox" name="safety_priority"> Аварийный приоритет</label>
+            <button class="button button-primary" type="submit">Создать выездную работу</button>
+          </form>
+          <p class="incident-linked" hidden><a class="button button-subtle">Открыть работу</a></p>
+          <label class="incident-select" hidden><input type="checkbox"> Включить выезд в маршрут</label>
+        </article>
+      </template>
+    </div>
+  </main>
+</body>
+</html>

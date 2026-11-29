@@ -205,6 +205,170 @@ function buildHistory(work) {
   return panel;
 }
 
+const savingsResources = {electricity: "Электричество", heat: "Тепло", water: "Вода", gas: "Газ"};
+
+function savingsNumber(number) {
+  return number === null || number === undefined
+    ? "нет данных"
+    : new Intl.NumberFormat("ru-RU", {maximumFractionDigits: 6}).format(number);
+}
+
+function savingsPeriod(start, end) {
+  return start && end ? start + " — " + end + " (конец не включён)" : "нет данных";
+}
+
+function renderSavingsResult(node, result) {
+  const model = result.baseline;
+  const synthetic = result.source === "synthetic";
+  const rows = [
+    ["Постпериод", savingsPeriod(result.start, result.end)],
+    ["Период базовой линии", synthetic
+      ? savingsPeriod(model.training.start, model.training.end)
+      : savingsPeriod(model.start, model.end)],
+    ["База / факт", savingsNumber(result.baseline_quantity) + " / " + savingsNumber(result.actual_quantity) + " " + result.unit],
+    ["Изменение расхода относительно базы", savingsNumber(result.quantity_savings) + " " + result.unit + " (база − факт)"],
+    ["Эффект объёма по тарифу постпериода", savingsNumber(result.variable_savings_rub) + " ₽"],
+    ["Эффект изменения ставки", savingsNumber(result.tariff_effect_rub) + " ₽"],
+    ["Изменение переменной части счёта", savingsNumber(result.bill_change_rub) + " ₽ (факт − база)"],
+  ];
+  if (synthetic) {
+    rows.push(["История модели", model.model_version + " · " + model.training.count + " дней"]);
+    rows.push(["Средняя ошибка на исторической проверке", savingsNumber(model.validation.mae) + " " + result.unit + "/сутки"]);
+    rows.push(["Покрытие постпериода", result.coverage.paired_days + " из " + result.coverage.expected_days + " дней"]);
+    rows.push(["Источник", result.source_detail.dataset_id]);
+  } else {
+    rows.push(["Описание сопоставимости", model.comparability_note]);
+    rows.push(["Подтверждённая партия импорта", result.source_detail.import_token]);
+    rows.push(["Расчёты учёта", model.calculation_id + " / " + result.actual_calculation_id]);
+  }
+  rows.push(["Дата вмешательства", result.intervention_date]);
+  const status = result.status === "insufficient_data" ? "Недостаточно данных, оценка не сохранена."
+    : synthetic ? "Демонстрация по синтетическим данным"
+      : "Оценка по подтверждённому импорту показаний";
+  const data = element("dl", "operations-history");
+  for (const [key, value] of rows) data.append(element("dt", "", key), element("dd", "", value));
+  node.replaceChildren(element("strong", "", status), data, element(
+    "p", "operations-hint", "Оценка в рублях использует модельные переменные ставки. Сравнение не устанавливает причинность.",
+  ));
+}
+
+function savingsField(tag, name, title, setup) {
+  const label = element("label", "field", title);
+  const input = element(tag);
+  input.name = name;
+  input.required = true;
+  setup(input);
+  label.append(input);
+  return {label, input};
+}
+
+function savingsForm(work, history, container) {
+  const form = element("form");
+  const grid = element("div", "operations-form-grid");
+  const source = savingsField("select", "source", "Источник", (input) => options(input, {
+    approved_import: "Подтверждённый импорт показаний", synthetic: "Синтетический архив",
+  }));
+  const resource = savingsField("select", "resource", "Ресурс", (input) => options(input, savingsResources));
+  const completion = history.filter((event) => event.status === "completed").at(-1);
+  const intervention = savingsField("input", "intervention_date", "Дата вмешательства", (input) => {
+    input.type = "date";
+    if (completion) {
+      const parts = new Intl.DateTimeFormat("sv-SE", {timeZone: zone, dateStyle: "short"});
+      input.max = parts.format(new Date(completion.recorded_at));
+      input.value = input.max;
+    }
+  });
+  const importToken = savingsField("select", "import_token", "Партия импорта", (input) => options(input, {"": "Выберите партию"}));
+  const context = savingsField("textarea", "comparability_note", "Погода, режим, посещаемость и другие изменения", (input) => {
+    input.maxLength = 600;
+    input.rows = 3;
+  });
+  const start = savingsField("input", "start", "Начало постпериода", (input) => {input.type = "date";});
+  const end = savingsField("input", "end", "Конец постпериода без этого дня", (input) => {input.type = "date";});
+  const submit = element("button", "button button-primary", "Рассчитать и сохранить");
+  submit.type = "submit";
+  const message = element("p", "operations-hint");
+  message.setAttribute("aria-live", "polite");
+  const evidence = element("div", "operations-history");
+  const available = [];
+  function updateFields() {
+    const synthetic = source.input.value === "synthetic";
+    for (const field of [importToken, context]) field.label.hidden = field.input.disabled = synthetic;
+    for (const field of [start, end]) field.label.hidden = field.input.disabled = !synthetic;
+    options(importToken.input, {
+      "": "Выберите партию",
+      ...Object.fromEntries(available.filter((item) => item.resource === resource.input.value)
+        .map((item) => [item.token, localTime(item.saved_at, {date: true}) + " · " + item.token.slice(0, 8)])),
+    });
+    submit.textContent = synthetic ? "Рассчитать демонстрацию" : "Рассчитать и сохранить";
+    message.textContent = synthetic
+      ? "Суточная база обучается на истории до вмешательства с учётом режима и доступных погодных факторов."
+      : "Выберите загруженную вручную или из файла партию с полным сравнением одного календарного месяца в обоих годах.";
+  }
+  source.input.addEventListener("change", updateFields);
+  resource.input.addEventListener("change", updateFields);
+  importToken.input.addEventListener("change", async () => {
+    const token = importToken.input.value;
+    if (!token) return;
+    try {
+      const {report} = await request("/api/imports/" + encodeURIComponent(token));
+      if (importToken.input.value !== token || source.input.value === "synthetic") return;
+      message.textContent = "База " + savingsPeriod(report.reference?.start, report.reference?.end_exclusive)
+        + ". Постпериод " + savingsPeriod(report.current?.start, report.current?.end_exclusive) + ".";
+    } catch (error) {
+      message.textContent = error.message;
+    }
+  });
+  request("/api/imports?office_id=" + encodeURIComponent(work.office_id)).then(({imports}) => {
+    available.push(...imports.filter((item) => item.mode === "monthly" && item.source !== "archive" && item.applied > 0));
+    updateFields();
+  }).catch((error) => {
+    message.textContent = error.message;
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    submit.disabled = true;
+    try {
+      const {savings} = await request("/api/operations/savings", {
+        id: work.id, ...Object.fromEntries(new FormData(form)),
+      });
+      renderSavingsResult(evidence, savings);
+      if (savings.status === "assessed") form.remove();
+    } catch (error) {
+      message.textContent = error.message;
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  grid.append(...[source, resource, intervention, importToken, context, start, end].map((field) => field.label));
+  form.append(grid, message, submit);
+  container.append(form, evidence);
+  updateFields();
+}
+
+function buildSavings(work) {
+  const panel = element("details", "operations-transition");
+  const content = element("div", "operations-history");
+  let loaded = false;
+  panel.append(element("summary", "", "Подтверждение экономии"), content);
+  panel.addEventListener("toggle", async () => {
+    if (!panel.open || loaded) return;
+    loaded = true;
+    content.textContent = "Загружаем оценку…";
+    try {
+      const {savings, history} = await request("/api/operations/" + encodeURIComponent(work.id));
+      content.replaceChildren();
+      if (savings) renderSavingsResult(content, savings);
+      else if (window.peiCan("operations.verify")) savingsForm(work, history, content);
+      else content.textContent = "Оценка пока не сохранена.";
+    } catch (error) {
+      content.textContent = error.message;
+      loaded = false;
+    }
+  });
+  return panel;
+}
+
 function renderWork(work) {
   const row = element("article", "operations-work");
   row.id = "work-" + work.id;
@@ -226,6 +390,7 @@ function renderWork(work) {
   const lower = element("div", "operations-work-actions");
   if (transition) lower.append(transition);
   lower.append(buildHistory(work));
+  if (work.status === "verified") lower.append(buildSavings(work));
   row.append(lower);
   return row;
 }
@@ -487,8 +652,24 @@ async function initialize() {
   $("new-work").disabled = !window.peiCan("operations.create");
   templateForm.closest("details").hidden = !window.peiCan("operations.template");
   periods("7");
+  const workId = requested.get("work_id");
+  const plannedDay = requested.get("planned_day");
+  const linkedWork = selectedId === officeSelect.value && workId && /^\d{4}-\d{2}-\d{2}$/.test(plannedDay || "");
+  if (linkedWork && Number.isFinite(new Date(plannedDay + "T12:00:00Z").getTime())) {
+    $("operations-start").value = plannedDay;
+    $("operations-end").value = addDays(plannedDay, 1);
+  }
   templateForm.elements.starts_on.value = $("operations-start").value;
   await refresh();
+  if (linkedWork) {
+    const card = $("work-" + workId);
+    if (card) {
+      card.focus({preventScroll: true});
+      card.scrollIntoView({block: "center"});
+      const details = card.querySelector("details");
+      if (details) details.open = true;
+    } else report("Работа отсутствует в календаре выбранного отделения.", true);
+  }
   const recommendation = requested.get("recommendation");
   if (selectedId === officeSelect.value && recommendation && window.peiCan("operations.create")) openEditor(recommendation.slice(0, 350));
 }
