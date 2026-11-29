@@ -148,6 +148,35 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/office-passport:
+    get:
+      tags: [Реестр]
+      operationId: getOfficePassport
+      summary: Получить мобильную карточку ОПС и открытые работы
+      parameters:
+        - {$ref: '#/components/parameters/OfficeId'}
+      responses:
+        '200':
+          description: Сведения об отделении и до десяти открытых работ
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/office-passport/qr:
+    get:
+      tags: [Реестр]
+      operationId: getOfficePassportQr
+      summary: Получить PNG со ссылкой на паспорт ОПС
+      parameters:
+        - {$ref: '#/components/parameters/OfficeId'}
+      responses:
+        '200':
+          description: QR-код в формате PNG
+          content:
+            image/png:
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/registry:
     get:
       tags:

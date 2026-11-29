@@ -15,12 +15,14 @@ from decimal import Decimal, DecimalException
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo
+
+import segno
 
 from backend.analytics.archive import DemoArchive
 from backend.database import Database, DatabaseError, IntegrityError, write_transaction
@@ -39,7 +41,7 @@ from demo.infrastructure_map import InfrastructureMap
 from demo.navigation import reference_case
 from demo.navigation_archive import ARCHIVE_OFFICES, build_archive_case
 from demo.office_registry import OfficeConflict, OfficeRegistry
-from demo.operations import TRANSITIONS, OperationsStore, WorkConflict
+from demo.operations import SCHEDULED, TRANSITIONS, OperationsStore, WorkConflict
 from demo.savings_portfolio_data import portfolio_candidates, portfolio_evidence
 from demo.savings_verification import SavingsVerification
 from demo.simulation_closure import compare_closure
@@ -67,6 +69,8 @@ STATIC_FILES = {
     "/registry.css": ("registry.css", "text/css; charset=utf-8"),
     "/office-energy": ("office-energy.html", "text/html; charset=utf-8"),
     "/office-energy.js": ("office-energy.js", "text/javascript; charset=utf-8"),
+    "/passport": ("passport.html", "text/html; charset=utf-8"),
+    "/passport.js": ("passport.js", "text/javascript; charset=utf-8"),
     "/registry.js": ("registry.js", "text/javascript; charset=utf-8"),
     "/operations": ("operations.html", "text/html; charset=utf-8"),
     "/operations.css": ("operations.css", "text/css; charset=utf-8"),
@@ -413,6 +417,18 @@ class WebDemo:
         office = self.registry.get(office_id)
         self._require("registry.read", office)
         return {"office": _registry_card(office), "history": self.registry.history(office_id)}
+
+    def office_passport(self, office_id):
+        office = self.registry.get(office_id)
+        self._require("registry.read", office)
+        self._require("operations.read", office)
+        items = self.operations.list_work(office_id=office_id)
+        active = sorted((item for item in items if item["status"] in SCHEDULED), key=lambda item: item["due_at"])
+        fields = ("id", "code", "name", "address_label", "status", "schedule", "timezone", "responsible_role")
+        return {"office": {key: office[key] for key in fields},
+                "open_work_count": len(active),
+                "works": [{key: item[key] for key in ("id", "title", "status", "due_at", "planned_day")}
+                          for item in active[:10]]}
 
     def create_office(self, payload):
         self._require("registry.create", payload)
@@ -902,18 +918,24 @@ class Handler(BaseHTTPRequestHandler):
         except DatabaseError:
             self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Хранилище PostgreSQL недоступно."})
             return
+        query = parse_qs(url.query, keep_blank_values=True)
         if path == "/login" and (auth is None or actor is not None):
-            self._send(HTTPStatus.SEE_OTHER, b"", "text/plain", location="/")
+            passport = query.get("passport", [""])[0]
+            location = "/passport?" + urlencode({"office_id": passport}) if passport else "/"
+            self._send(HTTPStatus.SEE_OTHER, b"", "text/plain", location=location)
             return
         if auth is not None and actor is None and path not in PUBLIC_PATHS | {"/api/session"}:
             if path in STATIC_FILES and STATIC_FILES[path][0].endswith(".html"):
-                self._send(HTTPStatus.SEE_OTHER, b"", "text/plain", location="/login")
+                destination = "/login"
+                if path == "/passport" and query.get("office_id"):
+                    destination += "?" + urlencode({"passport": query["office_id"][0]})
+                self._send(HTTPStatus.SEE_OTHER, b"", "text/plain", location=destination)
             else:
                 self._json(HTTPStatus.UNAUTHORIZED, {"error": "Войдите в учётную запись."})
             return
         context = REQUEST_ACTOR.set(actor)
         try:
-            self._get(path, parse_qs(url.query, keep_blank_values=True))
+            self._get(path, query)
         finally:
             REQUEST_ACTOR.reset(context)
 
@@ -924,6 +946,17 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(HTTPStatus.OK, (STATIC_ROOT / filename).read_bytes(), content_type)
             elif path == "/api/session":
                 self._json(HTTPStatus.OK, self.server.app.session())
+            elif path == "/api/office-passport":
+                self._json(HTTPStatus.OK, self.server.app.office_passport(query["office_id"][0]))
+            elif path == "/api/office-passport/qr":
+                office_id = query["office_id"][0]
+                office = self.server.app.registry.get(office_id)
+                self.server.app._require("registry.read", office)
+                origin = self.server.public_origin or "http://" + self.headers["Host"]
+                target = origin.rstrip("/") + "/passport?" + urlencode({"office_id": office_id})
+                image = BytesIO()
+                segno.make_qr(target).save(image, kind="png", scale=7, light="white")
+                self._send(HTTPStatus.OK, image.getvalue(), "image/png")
             elif path == "/api/offices":
                 self._json(HTTPStatus.OK, {"dataset_id": self.server.app.archive.manifest["dataset_id"],
                                            "offices": self.server.app.offices})
