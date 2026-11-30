@@ -30,6 +30,7 @@ type Plan = {
 type Result = {
   status: string;
   assignment_plan_id?: string;
+  assignment_unavailable?: string;
   model_version: string;
   crew_id: string;
   feasible_orders: number;
@@ -86,7 +87,7 @@ function StepsTable({ id, label, steps }: { id: string; label: string; steps: St
   </table></div>;
 }
 
-type Assignment = { assignee: string; works: { id: string; office_id: string; title: string }[] };
+type Assignment = { assignee: string; works: { id: string; office_id: string; title: string; planned_day: string }[] };
 
 function ConfirmAssignment({ planId }: { planId: string }) {
   const [pending, setPending] = useState(false);
@@ -97,34 +98,34 @@ function ConfirmAssignment({ planId }: { planId: string }) {
     if (pending) return;
     const fields = new FormData(event.currentTarget);
     setPending(true);
-    setMessage("???????????? ???????????");
+    setMessage("Подтверждаем назначение…");
     try {
       const response = await fetch("/api/demo/navigation/assign", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ plan_id: planId, choice: fields.get("choice"), assignee: fields.get("assignee") }),
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data?.error || "?? ??????? ????????? ??????.");
+      if (!response.ok) throw new Error(data?.error || "Не удалось назначить работы.");
       setAssignment(data);
-      setMessage("?????????? ????????????.");
+      setMessage("Назначение подтверждено.");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "?? ??????? ???????? ?????. ????????? ????????????? ? ???? ?? ???????.");
+      setMessage(error instanceof Error ? error.message : "Не удалось получить ответ. Повторите подтверждение с теми же данными.");
     } finally { setPending(false); }
   }
-  return <section aria-label="?????????? ????????">
-    <h3 className="lab-subheading">????????????? ??????????</h3>
+  return <section aria-label="Назначение маршрута">
+    <h3 className="lab-subheading">Подтверждение назначения</h3>
     {!assignment && <form className="lab-form" onSubmit={confirm}>
-      <label className="field">????????? ????<select name="choice" disabled={pending}>
-        <option value="shortest">?????????? ???????</option>
-        <option value="economic">??????? ??????</option>
+      <label className="field">Выбранный план<select name="choice" disabled={pending}>
+        <option value="shortest">Кратчайший маршрут</option>
+        <option value="economic">Минимум затрат</option>
       </select></label>
-      <label className="field">??????????? (??? ????????????)<input name="assignee" required maxLength={120} disabled={pending} /></label>
-      <p className="lab-details">????????????? ???????? ??? ?????? ?????????? ????? ?????? ???????????. ?????? ???????????? 15 ?????; ???????????? ??? ??? ??????????? ?????? ??????? ?????? ???????.</p>
-      <button className="button button-primary" type="submit" disabled={pending}>??????????? ??????????</button>
+      <label className="field">Исполнитель (имя пользователя)<input name="assignee" required maxLength={120} disabled={pending} /></label>
+      <p className="lab-details">Подтверждение назначит все работы выбранного плана одному исполнителю. Расчёт действителен 15 минут; изменившиеся или уже назначенные работы требуют нового расчёта.</p>
+      <button className="button button-primary" type="submit" disabled={pending}>Подтвердить назначение</button>
     </form>}
     <p role="status">{message}</p>
-    {assignment && <><p>???????????: {assignment.assignee}</p><ol>{assignment.works.map((work) =>
-      <li key={work.id}><a href={`/operations?${new URLSearchParams({ office_id: work.office_id, work_id: work.id })}`}>{work.title}</a></li>
+    {assignment && <><p>Исполнитель: {assignment.assignee}</p><ol>{assignment.works.map((work) =>
+      <li key={work.id}><a href={`/operations?${new URLSearchParams({ office_id: work.office_id, work_id: work.id, planned_day: work.planned_day })}`}>{work.title}</a></li>
     )}</ol></>}
   </section>;
 }
@@ -171,6 +172,9 @@ function NavigationResult({ result }: { result: Result }) {
         <StepsTable id="navigation-economic" label="Работы экономического маршрута" steps={economic.steps} />
       </>}
     </div>
+    {feasible && result.assignment_plan_id && /^[a-f0-9]{32}$/.test(result.assignment_plan_id) &&
+      <ConfirmAssignment key={result.assignment_plan_id} planId={result.assignment_plan_id} />}
+    {feasible && result.assignment_unavailable && <p role="status">{result.assignment_unavailable}</p>}
     <h3 className="lab-subheading">Нераспределённые работы и причины</h3>
     <ul id="navigation-unassigned">{(unassigned.length ? unassigned : ["Нераспределённых работ нет."]).map((work) => <li key={work}>{work}</li>)}</ul>
     <div className="lab-actions"><button id="navigation-export" className="button button-subtle" type="button" onClick={download}>

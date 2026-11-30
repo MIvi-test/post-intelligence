@@ -39,12 +39,22 @@ class IncidentTests(unittest.TestCase):
                 result = service.compare_routes(route_request)
                 self.assertEqual(result["status"], "succeeded")
                 self.assertEqual(result["inputs"]["jobs"][0]["id"], created["work_id"])
+                with patch.object(app, "_work_rights", return_value={"allowed_transitions": []}):
+                    restricted = service.compare_routes(route_request)
+                self.assertEqual(restricted["status"], "succeeded")
+                self.assertNotIn("assignment_plan_id", restricted)
+                self.assertIn("assignment_unavailable", restricted)
                 stale = service.compare_routes(route_request)
                 request = {"plan_id": result["assignment_plan_id"], "choice": "economic", "assignee": "crew-1"}
                 assigned = service.assign_route(request)
                 self.assertEqual(assigned["works"][0]["id"], created["work_id"])
                 self.assertEqual(service.assign_route(request), assigned)
                 self.assertEqual(app.operations.get_work(created["work_id"])["assignee"], "crew-1")
+                self.assertEqual(assigned["works"][0]["planned_day"], created["planned_day"])
+                already_assigned = service.compare_routes(route_request)
+                self.assertEqual(already_assigned["status"], "succeeded")
+                self.assertNotIn("assignment_plan_id", already_assigned)
+                self.assertIn("assignment_unavailable", already_assigned)
                 with self.assertRaises(WorkConflict):
                     service.assign_route({**request, "assignee": "crew-2"})
                 with self.assertRaises(WorkConflict):
@@ -63,7 +73,7 @@ class IncidentTests(unittest.TestCase):
             app = WebDemo(archive, database=database)
             try:
                 office = "DEMO-OPS-0012"
-                fields = {"office_id": office, "work_type": "repair", "title": "????????",
+                fields = {"office_id": office, "work_type": "repair", "title": "Проверка",
                           "planned_at": "2026-12-01T09:00:00+03:00", "due_at": "2026-12-01T12:00:00+03:00"}
                 works = [app.operations.create_work(fields, "operator") for _ in range(2)]
                 ids = [work["id"] for work in works]

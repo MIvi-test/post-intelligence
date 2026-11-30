@@ -250,9 +250,16 @@ class IncidentService:
         })
         if result["status"] == "succeeded":
             versions = {}
+            assignable = True
             for job in jobs:
                 work = self.app.operations.get_work(job["id"])
+                office = self.app._work_office(work["office_id"])
+                if "assigned" not in self.app._work_rights(work, office)["allowed_transitions"]:
+                    assignable = False
                 versions[job["id"]] = {"version": work["version"], "office_id": work["office_id"]}
+            if not assignable:
+                result["assignment_unavailable"] = "Назначение недоступно: проверьте статус работ и право назначения во всех отделениях."
+                return result
             snapshot = {"versions": versions, "plans": {
                 choice: [step["id"] for step in result["plans"][choice]["steps"]]
                 for choice in ("shortest", "economic")
@@ -268,19 +275,19 @@ class IncidentService:
     def assign_route(self, payload):
         """Confirm one saved plan atomically; identical retries return its assignment."""
         if not isinstance(payload, dict):
-            raise ValueError("??????? ????????? ??????????.")
+            raise ValueError("Укажите параметры назначения.")
         plan_id, choice, assignee = (payload.get(key) for key in ("plan_id", "choice", "assignee"))
         if not isinstance(plan_id, str) or len(plan_id) != 32 or choice not in ("shortest", "economic"):
-            raise ValueError("???????? ???????????? ????.")
+            raise ValueError("Выберите рассчитанный план.")
         if (not isinstance(assignee, str) or not assignee.strip() or len(assignee.strip()) > 120
                 or any(ord(c) < 32 or ord(c) == 127 for c in assignee)):
-            raise ValueError("??????? ??????????? ?????? ?? 120 ????????.")
+            raise ValueError("Укажите исполнителя длиной до 120 символов.")
         assignee = assignee.strip()
         actor = self.app._actor_name()
         with write_transaction(self.db):
             plan = self.db.execute("SELECT * FROM navigation_assignment_plan WHERE id=%s", (plan_id,)).fetchone()
             if plan is None or plan["actor"] != actor:
-                raise LookupError("?????? ?? ??????. ????????? ?????? ??????.")
+                raise LookupError("Расчёт не найден. Выполните расчёт заново.")
             snapshot = plan["snapshot"]
             # Recheck authority even on a retry, including archived-office checks.
             for entry in snapshot["versions"].values():
@@ -288,26 +295,27 @@ class IncidentService:
             previous = plan["assignment"]
             if previous is not None:
                 if previous["choice"] != choice or previous["assignee"] != assignee:
-                    raise WorkConflict("???? ?????? ??? ??????????? ? ??????? ???????????.")
+                    raise WorkConflict("Этот расчёт уже подтверждён с другими параметрами.")
                 return previous
             if datetime.now(timezone.utc) - plan["created_at"] > timedelta(minutes=15):
-                raise WorkConflict("?????? ???????. ????????? ??? ??????.")
+                raise WorkConflict("Расчёт устарел. Выполните его заново.")
             works = []
             for work_id in snapshot["plans"][choice]:
                 work = self.app.operations.get_work(work_id)
                 saved = snapshot["versions"][work_id]
                 if (work["version"] != saved["version"] or work["office_id"] != saved["office_id"]
                         or work["status"] not in ("planned", "rejected")):
-                    raise WorkConflict("?????? ?????????? ??? ??? ?????????. ????????? ?????? ??????.")
+                    raise WorkConflict("Работа изменилась или уже назначена. Выполните расчёт заново.")
                 works.append(work)
             assigned = []
             for index, work in enumerate(works, 1):
                 updated = self.app.operations.transition(
                     work["id"], "assigned", work["version"], actor, assignee=assignee,
-                    note=f"??????? {plan_id}, {choice}, ????????? {index} ?? {len(works)}",
+                    note=f"Маршрут {plan_id}, {choice}, остановка {index} из {len(works)}",
                 )
                 assigned.append({"id": updated["id"], "office_id": updated["office_id"],
-                                 "title": updated["title"], "version": updated["version"]})
+                                 "title": updated["title"], "planned_day": updated["planned_day"],
+                                 "version": updated["version"]})
             assignment = {"plan_id": plan_id, "choice": choice, "assignee": assignee, "works": assigned}
             self.db.execute("UPDATE navigation_assignment_plan SET assignment=%s::jsonb WHERE id=%s",
                             (json.dumps(assignment, ensure_ascii=False), plan_id))
