@@ -40,7 +40,7 @@ class CopilotHistory:
     def save(self, payload, answer, *, expected_identity=None):
         owner, scope = self.identity()
         if expected_identity is not None and (owner, scope) != expected_identity:
-            raise PermissionError("????? ??????? ??????????. ????????? ??????.")
+            raise PermissionError("Права доступа изменились. Повторите вопрос.")
         entry = {"id": uuid4().hex, "question": payload["question"].strip(), "answer": answer}
         with self.web.database.connect() as db, write_transaction(db):
             db.execute("INSERT INTO copilot_history (id, owner, scope, question, answer) VALUES (%s, %s, %s, %s, %s::jsonb)",

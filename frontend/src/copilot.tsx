@@ -146,7 +146,12 @@ function Fact({ row }: { row: Evidence }) {
   );
 }
 
-function WorkDraft({ action, office }: { action: string; office: string }) {
+function WorkDraft({ action, office, offices, listId }: {
+  action: string;
+  office: string;
+  offices: Office[];
+  listId: string;
+}) {
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -158,36 +163,77 @@ function WorkDraft({ action, office }: { action: string; office: string }) {
     if (creating.current || !form.current?.reportValidity()) return;
     creating.current = true;
     const data: Record<string, FormDataEntryValue> = {};
-    new FormData(form.current).forEach((value, key) => { data[key] = value; });
-    setBusy(true); setError("");
+    new FormData(form.current).forEach((value, key) => {
+      data[key] = value;
+    });
+    setBusy(true);
+    setError("");
     try {
-      const result = await request<{ work: { id: string; office_id: string; planned_day: string } }>(
-        "/api/operations/create", new AbortController().signal, data);
-      const params = new URLSearchParams({ office_id: result.work.office_id, work_id: result.work.id, planned_day: result.work.planned_day });
-      setLink(`/operations?${params}`); setConfirming(false);
-    } catch (err) { setError(err instanceof Error ? err.message : "?? ??????? ??????? ??????."); }
-    finally { creating.current = false; setBusy(false); }
+      const result = await request<{
+        work: { id: string; office_id: string; planned_day: string };
+      }>("/api/operations/create", new AbortController().signal, data);
+      const params = new URLSearchParams({
+        office_id: result.work.office_id,
+        work_id: result.work.id,
+        planned_day: result.work.planned_day,
+      });
+      setLink(`/operations?${params}`);
+      setConfirming(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось создать работу.");
+    } finally {
+      creating.current = false;
+      setBusy(false);
+    }
   }
-  if (link) return <p>?????? ???????. <a href={link}>??????? ??????</a></p>;
-  if (!editing) return <button type="button" className="button button-subtle" onClick={() => setEditing(true)}>??????????? ??????</button>;
-  return <section className="copilot-notes"><h4>???????? ??????</h4>
-    <form ref={form} onChange={() => setConfirming(false)} onSubmit={(event) => { event.preventDefault(); if (event.currentTarget.reportValidity()) setConfirming(true); }}>
-      <div className="copilot-fields">
-        <label className="field">?????????<input name="office_id" required defaultValue={office} /></label>
-        <label className="field">??? ??????<select name="work_type" defaultValue="diagnosis"><option value="diagnosis">???????????</option><option value="inspection">??????</option><option value="maintenance">????????????</option><option value="repair">??????</option><option value="verification">????????</option><option value="cleaning">??????</option><option value="modernization">????????????</option></select></label>
-        <label className="field">????????<input name="title" required maxLength={160} defaultValue={action.slice(0, 160)} /></label>
-        <label className="field">????????<input name="description" maxLength={400} defaultValue={action.slice(0, 400)} /></label>
-        <label className="field">??????<input name="planned_at" type="datetime-local" required /></label>
-        <label className="field">????<input name="due_at" type="datetime-local" required /></label>
-        <label className="field">???????????<input name="assignee" maxLength={120} /></label>
-      </div>
-      {!confirming && <button className="button button-primary" type="submit">????????? ? ??????????</button>}
-      {confirming && <div><p>??????????? ???????? ?????? ? ?????????? ??????.</p><button className="button button-primary" type="button" disabled={busy} onClick={() => void create()}>{busy ? "?????????" : "??????????? ????????"}</button> <button className="button button-subtle" type="button" disabled={busy} onClick={() => setConfirming(false)}>????????</button></div>}
-      {error && <p role="alert">{error}</p>}
-    </form></section>;
+  if (link) return <p>Работа создана. <a href={link}>Открыть работу</a></p>;
+  if (!editing) return <button type="button" className="button button-subtle" onClick={() => setEditing(true)}>Подготовить работу</button>;
+  return (
+    <section className="copilot-notes">
+      <h4>Черновик работы</h4>
+      <form ref={form} onChange={() => setConfirming(false)} onSubmit={(event) => {
+        event.preventDefault();
+        if (event.currentTarget.reportValidity()) setConfirming(true);
+      }}>
+        <div className="copilot-fields">
+          <label className="field">Отделение
+            <input name="office_id" list={listId} required defaultValue={office} />
+            <datalist id={listId}>
+              {offices.map((row) => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}
+            </datalist>
+          </label>
+          <label className="field">Вид работы
+            <select name="work_type" defaultValue="diagnosis">
+              <option value="diagnosis">Диагностика</option>
+              <option value="inspection">Осмотр</option>
+              <option value="maintenance">Обслуживание</option>
+              <option value="repair">Ремонт</option>
+              <option value="verification">Проверка</option>
+              <option value="cleaning">Уборка</option>
+              <option value="modernization">Модернизация</option>
+            </select>
+          </label>
+          <label className="field">Название<input name="title" required maxLength={160} defaultValue={action.slice(0, 160)} /></label>
+          <label className="field">Описание<input name="description" maxLength={400} defaultValue={action.slice(0, 400)} /></label>
+          <label className="field">Начало<input name="planned_at" type="datetime-local" required /></label>
+          <label className="field">Срок<input name="due_at" type="datetime-local" required /></label>
+          <label className="field">Исполнитель<input name="assignee" maxLength={120} /></label>
+        </div>
+        {!confirming && <button className="button button-primary" type="submit">Проверить и продолжить</button>}
+        {confirming && <div>
+          <p>Подтвердите создание работы с указанными полями.</p>
+          <button className="button button-primary" type="button" disabled={busy} onClick={() => void create()}>
+            {busy ? "Создание…" : "Подтвердить создание"}
+          </button>{" "}
+          <button className="button button-subtle" type="button" disabled={busy} onClick={() => setConfirming(false)}>Изменить</button>
+        </div>}
+        {error && <p role="alert">{error}</p>}
+      </form>
+    </section>
+  );
 }
 
-function AnswerCard({ entry }: { entry: Exchange }) {
+function AnswerCard({ entry, offices }: { entry: Exchange; offices: Office[] }) {
   const answer = entry.answer;
   const byId = new Map(answer.facts.map((row) => [row.evidence_id, row]));
   const highlights = answer.highlights.flatMap((id) => byId.get(id) ?? []);
@@ -237,8 +283,18 @@ function AnswerCard({ entry }: { entry: Exchange }) {
           </ul>
         </details>
       )}
-      {answer.facts.length > 0 && <details><summary>????????? ??????</summary><ul>{answer.facts.map((fact) => <li key={fact.evidence_id}><a href={fact.source.href}>{fact.source.label}</a> ? {showPeriod(fact.source.period)} {fact.source.dataset_id} {fact.source.version}</li>)}</ul></details>}
-      {answer.facts.length > 0 && <details><summary>?????????? ????????</summary><ul>{answer.facts.map((fact) => <li key={fact.evidence_id}>{fact.label}: {showValue(fact.value)} {fact.unit}</li>)}</ul></details>}
+      {answer.facts.length > 0 && <details>
+        <summary>Источники данных</summary>
+        <ul>{answer.facts.map((fact) => <li key={fact.evidence_id}>
+          <a href={fact.source.href}>{fact.source.label}</a> · {showPeriod(fact.source.period)} {fact.source.dataset_id} {fact.source.version}
+        </li>)}</ul>
+      </details>}
+      {answer.facts.length > 0 && <details>
+        <summary>Результаты расчётов</summary>
+        <ul>{answer.facts.map((fact) => <li key={fact.evidence_id}>
+          {fact.label}: {showValue(fact.value)} {fact.unit}
+        </li>)}</ul>
+      </details>}
       {answer.hypotheses.length > 0 && (
         <section className="copilot-notes">
           <h3>Что проверить</h3>
@@ -266,7 +322,12 @@ function AnswerCard({ entry }: { entry: Exchange }) {
                   <small>{item.constraints.join(" ")}</small>
                 )}
                 <div className="copilot-evidence">{reference(item.calculation_id)}</div>
-                {window.peiCan("operations.create") && <WorkDraft action={item.action} office={byId.get(item.calculation_id)?.office_id || answer.context?.parameters.office_id as string || ""} />}
+                {window.peiCan("operations.create") && <WorkDraft
+                  action={item.action}
+                  office={byId.get(item.calculation_id)?.office_id || (answer.context?.parameters.office_id as string) || ""}
+                  offices={offices}
+                  listId={`work-offices-${entry.id}-${index}`}
+                />}
               </li>
             ))}
           </ul>
@@ -663,12 +724,18 @@ function App() {
               className="button button-subtle"
               type="button"
               onClick={async () => {
+                if (!window.confirm("Удалить сохранённую историю ответов? Это действие нельзя отменить.")) return;
                 setBusy(true);
                 try {
                   await request("/api/copilot/history/clear", new AbortController().signal, {});
-                  setEntries([]); setLastContext(null); setStatus("??????? ???????.");
-                } catch (error) { setStatus(error instanceof Error ? error.message : "?? ??????? ???????? ???????."); }
-                finally { setBusy(false); }
+                  setEntries([]);
+                  setLastContext(null);
+                  setStatus("История очищена.");
+                } catch (error) {
+                  setStatus(error instanceof Error ? error.message : "Не удалось очистить историю.");
+                } finally {
+                  setBusy(false);
+                }
               }}
             >
               Очистить ответы
@@ -679,7 +746,7 @@ function App() {
       </form>
       <div className="copilot-thread">
         {entries.map((entry) => (
-          <AnswerCard key={entry.id} entry={entry} />
+          <AnswerCard key={entry.id} entry={entry} offices={offices} />
         ))}
       </div>
     </>
