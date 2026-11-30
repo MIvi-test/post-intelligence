@@ -47,13 +47,47 @@ def _inputs(payload):
         raise ValueError("Укажите источник значений квитанции.")
     if payload.get("confirmed") is not True:
         raise ValueError("Подтвердите ручную сверку с квитанцией.")
+    supplier = payload.get("supplier", "")
+    if not isinstance(supplier, str) or len(supplier.strip()) > 160 or any(ord(c) < 32 for c in supplier):
+        raise ValueError("Название поставщика должно содержать не более 160 символов.")
+    vat = payload.get("vat_basis", "unknown")
+    if vat not in ("included", "excluded", "unknown"):
+        raise ValueError("Укажите основу НДС квитанции.")
+    fixed = payload.get("fixed_charge_rub", "")
+    if not isinstance(fixed, str):
+        raise ValueError("Введите постоянное начисление в рублях.")
     return {"resource": resource, "start": payload["start"], "end": payload["end"], "amount_basis": basis,
             "quantity": _amount(payload["quantity"], "объём", 6), "source": source,
-            "amount_rub": _amount(payload["amount_rub"], "сумму в рублях", 2)}
+            "amount_rub": _amount(payload["amount_rub"], "сумму в рублях", 2),
+            "supplier": supplier.strip(), "vat_basis": vat,
+            "fixed_charge_rub": _amount(fixed, "постоянное начисление", 2) if fixed else None}
 
 
 def _delta(reported, computed):
     return format(Decimal(reported) - Decimal(computed), "f") if computed is not None else None
+
+
+def _comparison(inputs, charge):
+    variable = charge["variable_charge_rub"]
+    bases = {piece["vat_included"] for piece in charge["pieces"] if piece["amount"] is not None}
+    calculated_vat = {True: "included", False: "excluded", None: "unknown"}.get(next(iter(bases)), "unknown") if len(bases) == 1 else "unknown"
+    if inputs["amount_basis"] != "variable":
+        reason = "total_amount"
+    elif variable is None:
+        reason = "calculation_unavailable"
+    elif inputs["vat_basis"] == "unknown" or calculated_vat == "unknown":
+        reason = "vat_unknown"
+    elif inputs["vat_basis"] != calculated_vat:
+        reason = "vat_mismatch"
+    else:
+        reason = None
+    delta = _delta(inputs["amount_rub"], variable) if reason is None else None
+    percent = (format((Decimal(delta) / Decimal(variable) * 100).quantize(Decimal("0.01")), "f")
+               if delta is not None and Decimal(variable) != 0 else None)
+    return {"unit": charge["unit"], "quantity": charge["quantity"], "variable_charge_rub": variable,
+            "estimated": charge["estimated"], "quantity_delta": _delta(inputs["quantity"], charge["quantity"]),
+            "amount_delta_rub": delta, "amount_delta_percent": percent,
+            "calculated_vat_basis": calculated_vat, "amount_comparison_unavailable": reason}
 
 
 class ReceiptComparisons:
@@ -80,19 +114,15 @@ class ReceiptComparisons:
                 (office_id, request_id),
             ).fetchone()
             if prior is not None:
-                if prior["inputs"] != inputs:
+                previous = {"supplier": "", "vat_basis": "unknown", "fixed_charge_rub": None, **prior["inputs"]}
+                if previous != inputs:
                     raise ReceiptConflict("Этот запрос уже использован для другой сверки.")
                 return prior
             snapshot = calculate(self.ledger, office, inputs)
             charge = next((row for row in snapshot["resources"] if row["resource"] == inputs["resource"]), None)
             if charge is None:
                 raise ValueError("Сначала настройте прибор выбранного ресурса.")
-            variable = charge["variable_charge_rub"]
-            result = {
-                "unit": charge["unit"], "quantity": charge["quantity"], "variable_charge_rub": variable,
-                "estimated": charge["estimated"], "quantity_delta": _delta(inputs["quantity"], charge["quantity"]),
-                "amount_delta_rub": _delta(inputs["amount_rub"], variable) if inputs["amount_basis"] == "variable" else None,
-            }
+            result = _comparison(inputs, charge)
             return self.ledger.db.execute(
                 f"""INSERT INTO receipt_comparison (office_id, request_id, calculation_id, actor, inputs, comparison)
                     VALUES (%s, %s, %s, %s, %s::jsonb, %s::jsonb) RETURNING {_RESULT_COLUMNS}""",

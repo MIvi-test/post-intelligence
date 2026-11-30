@@ -54,6 +54,9 @@ type Receipt = {
     quantity: string;
     amount_rub: string;
     amount_basis: string;
+    supplier?: string;
+    vat_basis?: string;
+    fixed_charge_rub?: string | null;
   };
   comparison: {
     unit: string;
@@ -61,6 +64,9 @@ type Receipt = {
     quantity_delta: string | null;
     variable_charge_rub: string | null;
     amount_delta_rub: string | null;
+    amount_delta_percent?: string | null;
+    calculated_vat_basis?: string;
+    amount_comparison_unavailable?: string | null;
     estimated: boolean;
   };
 };
@@ -72,6 +78,9 @@ type ReceiptFields = {
   end: string;
   amount_rub: string;
   amount_basis: string;
+  supplier: string;
+  vat_basis: string;
+  fixed_charge_rub: string;
 };
 async function request<T>(
   path: string,
@@ -299,6 +308,9 @@ function App() {
     end: "",
     amount_rub: "",
     amount_basis: "",
+    supplier: "",
+    vat_basis: "unknown",
+    fixed_charge_rub: "",
   });
   const receiptVersion = useRef(0),
     receiptRequestId = useRef<string | undefined>(undefined),
@@ -979,10 +991,21 @@ function App() {
                       <option value="total">Общая сумма к оплате</option>
                     </select>
                   </label>
+                  <label className="field">Поставщик (необязательно)
+                    <input maxLength={160} value={receipt.supplier} onChange={(e) => updateReceipt("supplier", e.target.value)} />
+                  </label>
+                  <label className="field">НДС в сумме квитанции
+                    <select value={receipt.vat_basis} onChange={(e) => updateReceipt("vat_basis", e.target.value)}>
+                      <option value="unknown">Неизвестно</option><option value="included">Включён</option><option value="excluded">Без НДС</option>
+                    </select>
+                  </label>
+                  <label className="field">Постоянное начисление, ₽ (справочно)
+                    <input type="number" min="0" max="999999999999" step="0.01" value={receipt.fixed_charge_rub} onChange={(e) => updateReceipt("fixed_charge_rub", e.target.value)} />
+                  </label>
                   <p className="registry-span">
                     Для сравнения в рублях используйте начисление за тот же
                     ресурс и по той же основе НДС. Общая сумма к оплате
-                    сохраняется справочно.
+                    сохраняется справочно. Постоянное начисление не добавляется к расчётной переменной сумме. Для разницы в рублях основы НДС должны быть известны и совпадать.
                   </p>
                   {ledger.can_approve && (
                     <>
@@ -1016,6 +1039,8 @@ function App() {
                   <strong>
                     {resources[inputs.resource]} · {inputs.start} — {inputs.end}
                   </strong>
+                  {inputs.supplier && <p>Поставщик: {inputs.supplier}</p>}
+                  {inputs.fixed_charge_rub != null && <p>Постоянное начисление по квитанции: {number(inputs.fixed_charge_rub, "₽")} (справочно)</p>}
                   <p>
                     Объём по квитанции{" "}
                     {number(inputs.quantity, units[comparison.unit])} · расчёт{" "}
@@ -1028,10 +1053,9 @@ function App() {
                     переменное начисление{" "}
                     {number(comparison.variable_charge_rub, "₽")}
                     {comparison.estimated ? " (оценка)" : ""} ·{" "}
-                    {inputs.amount_basis === "total"
-                      ? "общая сумма сохранена справочно"
-                      : `разница ${number(comparison.amount_delta_rub, "₽")}`}
+                    {comparison.amount_comparison_unavailable ? ({ total_amount: "общая сумма сохранена справочно", calculation_unavailable: "нет полного расчёта", vat_unknown: "основа НДС неизвестна", vat_mismatch: "основы НДС различаются" } as Record<string, string>)[comparison.amount_comparison_unavailable] : `разница ${number(comparison.amount_delta_rub, "₽")}${comparison.amount_delta_percent != null ? ` (${comparison.amount_delta_percent}% от расчёта)` : ""}`}
                   </p>
+                  {inputs.vat_basis && <p>НДС квитанции: {({ included: "включён", excluded: "без НДС", unknown: "неизвестно" } as Record<string, string>)[inputs.vat_basis]} · НДС тарифа: {({ included: "включён", excluded: "без НДС", unknown: "неизвестно" } as Record<string, string>)[comparison.calculated_vat_basis ?? "unknown"]}</p>}
                 </li>
               ))}
             </ul>
