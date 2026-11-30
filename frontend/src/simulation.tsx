@@ -394,7 +394,7 @@ function Lab() {
             >
               <label className="field">Область
                 <select disabled={staffBusy} value={staffRegion} onChange={event => { setStaffRegion(event.target.value); setStaffGroup(""); setStaffing(null); }}>
-                  <option value="">Демонстрационный пример</option>
+                  <option value="">Все доступные области</option>
                   {[...new Set(scopeOffices.map(office => office.region_id))].sort().map(region => <option key={region} value={region}>{region}</option>)}
                 </select>
               </label>
@@ -404,7 +404,8 @@ function Lab() {
                   {[...new Set(scopeOffices.filter(office => !staffRegion || office.region_id === staffRegion).map(office => office.group_id).filter((group): group is string => !!group))].sort().map(group => <option key={group} value={group}>{group}</option>)}
                 </select>
               </label>
-              {(staffRegion || staffGroup) && <p>К заданному потоку добавляется прогноз отказов активных архивных позиций выбранных ОПС; параметры бригад условные.</p>}
+              {(staffRegion || staffGroup) ? <p>К заданному потоку добавляется прогноз отказов активных архивных позиций выбранных ОПС; параметры бригад условные.</p>
+                : <p>Без выбора области или группы используется демонстрационный пример.</p>}
               <label className="field">
                 Число бригад в сценарии (1–11)
                 <input
@@ -541,7 +542,7 @@ function Lab() {
             >
               <label className="field">Область
                 <select disabled={agingBusy} value={scopeRegion} onChange={event => { setScopeRegion(event.target.value); setScopeGroup(""); setAging(null); }}>
-                  <option value="">Демонстрационный пример</option>
+                  <option value="">Все доступные области</option>
                   {[...new Set(scopeOffices.map(office => office.region_id))].sort().map(region => <option key={region} value={region}>{region}</option>)}
                 </select>
               </label>

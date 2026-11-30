@@ -425,6 +425,7 @@ function App() {
 
   async function searchAddress() {
     const revision = ++addressRevision.current;
+    setManualCoordinates(true);
     setAddressBusy(true);
     setAddressResults([]);
     setCoordinateStatus("Ищем адрес…");
