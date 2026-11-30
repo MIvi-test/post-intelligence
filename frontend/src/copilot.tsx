@@ -12,6 +12,10 @@ const topics = {
   works: "История работ",
 };
 type Topic = keyof typeof topics;
+type DialogueContext = {
+  topic: Exclude<Topic, "auto">;
+  parameters: Record<string, string | number>;
+};
 type Office = { id: string; name: string; code: string };
 type Evidence = {
   evidence_id: string;
@@ -29,6 +33,7 @@ type Evidence = {
 };
 type Answer = {
   topic: Exclude<Topic, "auto"> | null;
+  context?: DialogueContext | null;
   summary: string;
   facts: Evidence[];
   highlights: string[];
@@ -260,6 +265,11 @@ function App() {
   const [horizon, setHorizon] = useState("");
   const [arrival, setArrival] = useState("");
   const [entries, setEntries] = useState<Exchange[]>([]);
+  const [lastContext, setLastContext] = useState<{
+    question: string;
+    context: DialogueContext;
+  } | null>(null);
+  const [useContext, setUseContext] = useState(false);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const pending = useRef<AbortController>();
@@ -306,6 +316,7 @@ function App() {
         {
           question: message,
           topic,
+          ...(useContext && lastContext ? { context: lastContext.context } : {}),
           ...(officeId ? { office_id: officeId } : {}),
           ...(officeDate ? { as_of: officeDate } : {}),
           ...(start ? { start } : {}),
@@ -319,6 +330,10 @@ function App() {
       if (pending.current !== controller) return;
       const entry = { id: ++number.current, question: message, answer };
       setEntries((current) => [entry, ...current].slice(0, 8));
+      if (answer.context) {
+        setLastContext({ question: message, context: answer.context });
+        setUseContext(false);
+      }
       setStatus("Ответ готов.");
     } catch (error) {
       if (pending.current === controller)
@@ -340,6 +355,22 @@ function App() {
     setStatus("Запрос отменён.");
   }
 
+  function resetDraft() {
+    setQuestion("");
+    setTopic("auto");
+    setOfficeId("");
+    setOfficeSearch("");
+    setOfficeDate("");
+    setStart("");
+    setEnd("");
+    setResource("");
+    setBudget("");
+    setHorizon("");
+    setArrival("");
+    setStatus("");
+    input.current?.focus();
+  }
+
   return (
     <>
       <section className="page-header">
@@ -352,6 +383,43 @@ function App() {
         </div>
       </section>
       <form className="card copilot-form" onSubmit={submit}>
+        {lastContext && (
+          <div className="copilot-context">
+            <div>
+              <p>{useContext ? "Контекст уточнения" : "Последний ответ"}</p>
+              <p className="copilot-caption">
+                {topics[lastContext.context.topic]} · {lastContext.question}
+              </p>
+            </div>
+            <div className="copilot-actions">
+              {!useContext && (
+                <button
+                  className="button button-subtle"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    resetDraft();
+                    setUseContext(true);
+                  }}
+                >
+                  Задать уточнение
+                </button>
+              )}
+              <button
+                className="button button-subtle"
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  resetDraft();
+                  setUseContext(false);
+                  setLastContext(null);
+                }}
+              >
+                Новый вопрос
+              </button>
+            </div>
+          </div>
+        )}
         <label className="field">
           Вопрос
           <textarea
@@ -371,17 +439,12 @@ function App() {
               type="button"
               disabled={busy}
               onClick={() => {
+                resetDraft();
+                setUseContext(false);
                 setTopic(example.topic);
                 setQuestion(example.question);
-                setOfficeId("");
-                setResource("");
                 setStart(example.topic === "anomaly" ? "2026-08-03" : "");
                 setEnd(example.topic === "anomaly" ? "2026-08-16" : "");
-                setBudget("");
-                setHorizon("");
-                setOfficeDate("");
-                setArrival("");
-                input.current?.focus();
               }}
             >
               {example.question}
@@ -531,7 +594,7 @@ function App() {
             type="submit"
             disabled={!question.trim() || busy}
           >
-            Спросить
+            {useContext ? "Спросить с контекстом" : "Спросить"}
           </button>
           {busy && (
             <button
@@ -548,6 +611,8 @@ function App() {
               type="button"
               onClick={() => {
                 setEntries([]);
+                setUseContext(false);
+                setLastContext(null);
                 setStatus("");
               }}
             >
