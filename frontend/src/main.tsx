@@ -5,6 +5,7 @@ import { AnalyticMap, MapLegend } from "./analytic-map";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import "./style.css";
+import { SearchableSelect } from "./entity-search";
 
 type Item = {
   id: string;
@@ -80,6 +81,14 @@ type RoadOffice = {
   lon: number;
   geography_source: { label: string; url: string; as_of: string } | null;
 };
+type RegistryOffice = Pick<
+  RoadOffice,
+  "id" | "code" | "name" | "region_id" | "address_label"
+> & {
+  group_id?: string;
+  status: string;
+  dataset_id: string | null;
+};
 type Roads = {
   offices: RoadOffice[];
   routing_enabled: boolean;
@@ -119,15 +128,15 @@ const critical: Record<string, string> = {
   low: "Низкая",
 };
 const markerLabels: Record<string, [string, string | null, string, string]> = {
-  novelty: ["Новизна от 65", "От 35 до 65", "Ниже 35", "Нет оценки"],
-  risk: ["Риск ниже 10%", "От 10% до 25%", "От 25%", "Нет оценки"],
-  incidents: ["Нет инцидентов", "1–2", "3 или более", "Нет оценки"],
+  novelty: ["65% и выше", "От 35% до 65%", "Ниже 35%", "Нет данных"],
+  risk: ["Ниже 10%", "От 10% до 25%", "25% и выше", "Нет данных"],
+  incidents: ["0", "1–2", "3 и более", "Нет данных"],
   scenario: ["Риск снизился", "Без изменения", "Риск вырос", "Вне сценария"],
-  overuse: ["Эпизоды не обнаружены", null, "Есть эпизоды", "Нет оценки"],
+  overuse: ["0 эпизодов", null, "1 эпизод или больше", "Нет данных"],
 };
 const units: Record<string, string> = { kWh: "кВт·ч", Gcal: "Гкал", m3: "м³" };
 const n = (v: number | string | null | undefined, d = 1) =>
-  v == null
+  v == null || v === "" || !Number.isFinite(Number(v))
     ? "Нет данных"
     : Number(v).toLocaleString("ru-RU", { maximumFractionDigits: d });
 const pct = (v: number | null | undefined, scale = 1) =>
@@ -141,6 +150,33 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
     throw new Error(body.error || body.detail || `HTTP ${response.status}`);
   return body as T;
 }
+async function registryOffices(signal: AbortSignal) {
+  const offices: RegistryOffice[] = [];
+  let total: number;
+  do {
+    const page = await json<{ offices: RegistryOffice[]; total: number }>(
+      `/api/registry?limit=500&offset=${offices.length}`,
+      { signal },
+    );
+    offices.push(...page.offices);
+    total = page.total;
+    if (!page.offices.length) break;
+  } while (offices.length < total);
+  return offices;
+}
+const params = new URLSearchParams(location.search);
+const officeId = params.get("office_id") || params.get("id");
+const runId = params.get("run_id");
+const regionName = (id: string, regions?: Item[]) =>
+  regions?.find((region) => region.id === id)?.name ??
+  (id === "RU-NGR" ? "Новгородская область" : id);
+const layerTitles: Record<string, string> = {
+  novelty: "Остаток ресурса по возрасту, %",
+  risk: "Максимальная вероятность отказа, %",
+  overuse: "Эпизоды перерасхода",
+  incidents: "Открытые инциденты",
+  scenario: "Изменение ожидаемых первых отказов",
+};
 function Chart({
   items,
   layer,
@@ -182,7 +218,12 @@ function Chart({
       .map((i) => ({ name: i.name, value: value(i) ?? null, id: i.id }))
       .sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity));
     chart.setOption({
-      tooltip: { trigger: "axis", renderMode: "richText" },
+      tooltip: {
+        trigger: "axis",
+        renderMode: "richText",
+        valueFormatter: (value: unknown) =>
+          value == null ? "Нет данных" : n(Number(value), 3),
+      },
       grid: { left: 160, right: 35, top: 20, bottom: 35, containLabel: false },
       xAxis: {
         type: "value",
@@ -204,7 +245,11 @@ function Chart({
           type: "bar",
           data: rows.map((x) => x.value),
           itemStyle: { color: "#8060bc" },
-          label: { show: true, position: "right" },
+          label: {
+            show: true,
+            position: "right",
+            formatter: (entry: { value: unknown }) => n(Number(entry.value), 3),
+          },
           barMaxWidth: 24,
         },
       ],
@@ -213,10 +258,10 @@ function Chart({
       const item = items.find((i) => i.id === rows[p.dataIndex]?.id);
       if (item) onChoose(item);
     });
-    const resize = () => chart.resize();
-    window.addEventListener("resize", resize);
+    const resize = new ResizeObserver(() => chart.resize());
+    resize.observe(el.current);
     return () => {
-      window.removeEventListener("resize", resize);
+      resize.disconnect();
       chart.dispose();
     };
   }, [items, layer, overuse, scenario, scenarioRegion, onChoose]);
@@ -229,45 +274,152 @@ function Chart({
     />
   );
 }
-function RoadMap({ roads, route }: { roads: Roads; route: Route | null }) {
+function RoadMap({
+  roads,
+  route,
+  active,
+  selected,
+  onChoose,
+}: {
+  roads: Roads;
+  route: Route | null;
+  active: string;
+  selected: string[];
+  onChoose: (id: string) => void;
+}) {
   const el = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const points = useRef<L.LayerGroup | null>(null);
+  const [tileError, setTileError] = useState(false);
   useEffect(() => {
-    if (!el.current || !roads.offices.length) return;
-    const map = L.map(el.current);
-    if (roads.tile_url)
-      L.tileLayer(roads.tile_url, {
-        attribution:
-          '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-        maxZoom: 19,
-      }).addTo(map);
-    else
-      map.attributionControl.addAttribution(
+    if (!el.current) return;
+    const map = L.map(el.current, { scrollWheelZoom: false });
+    mapRef.current = map;
+    points.current = L.layerGroup().addTo(map);
+    const resize = new ResizeObserver(() => map.invalidateSize());
+    resize.observe(el.current);
+    return () => {
+      resize.disconnect();
+      map.remove();
+      mapRef.current = null;
+      points.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !roads.tile_url) return;
+    setTileError(false);
+    const tiles = L.tileLayer(roads.tile_url, {
+      attribution:
         '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      maxZoom: 19,
+    })
+      .on("tileerror", () => setTileError(true))
+      .addTo(map);
+    return () => {
+      tiles.remove();
+    };
+  }, [roads.tile_url]);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const bounds = L.latLngBounds(
+      roads.offices.map((o) => [o.lat, o.lon] as L.LatLngTuple),
+    );
+    if (route)
+      route.geometry.coordinates.forEach(([lon, lat]) =>
+        bounds.extend([lat, lon]),
       );
-    const bounds: L.LatLngExpression[] = [];
+    if (bounds.isValid())
+      map.fitBounds(bounds, { padding: [25, 25], maxZoom: 13 });
+  }, [roads, route]);
+  useEffect(() => {
+    const map = mapRef.current;
+    const group = points.current;
+    if (!map || !group) return;
+    group.clearLayers();
     roads.offices.forEach((o) => {
-      const point: L.LatLngExpression = [o.lat, o.lon];
-      bounds.push(point);
+      const order = selected.indexOf(o.id);
       const label = document.createElement("span");
       label.textContent = [o.name, o.address_label].filter(Boolean).join(" · ");
-      L.circleMarker(point, { radius: 7, color: "#68429a" })
-        .addTo(map)
-        .bindTooltip(label);
+      const icon = L.divIcon({
+        className: `road-pin${active === o.id ? " is-selected" : ""}`,
+        html: order < 0 ? "●" : String(order + 1),
+        iconSize: [28, 28],
+      });
+      L.marker([o.lat, o.lon], {
+        icon,
+        title: label.textContent,
+        alt: label.textContent,
+      })
+        .addTo(group)
+        .bindTooltip(label)
+        .on("click", () => onChoose(o.id));
     });
     if (route) {
-      const points = route.geometry.coordinates.map(
-        ([lon, lat]) => [lat, lon] as L.LatLngExpression,
-      );
-      L.polyline(points, { color: "#e6613b", weight: 5 }).addTo(map);
-      bounds.push(...points);
+      L.polyline(
+        route.geometry.coordinates.map(([lon, lat]) => [lat, lon]),
+        { color: "#e6613b", weight: 5 },
+      ).addTo(group);
     }
-    map.fitBounds(L.latLngBounds(bounds), { padding: [25, 25], maxZoom: 13 });
-    return () => {
-      map.remove();
-    };
-  }, [roads, route]);
+  }, [roads, route, active, selected, onChoose]);
+  useEffect(() => {
+    const office = roads.offices.find((o) => o.id === active);
+    if (office && !route) mapRef.current?.panTo([office.lat, office.lon]);
+  }, [active, roads, route]);
   return (
-    <div ref={el} className="road-map" aria-label="Дорожная карта отделений" />
+    <>
+      <div
+        ref={el}
+        className="road-map"
+        aria-label="Дорожная карта отделений"
+      />
+      <p className="map-note">
+        {!roads.tile_url || tileError
+          ? "Подложка недоступна. Показана схема координат; список отделений доступен ниже."
+          : "Масштаб меняется кнопками + и −. Колёсико прокручивает страницу."}
+      </p>
+    </>
+  );
+}
+function MapFrame({
+  label,
+  children,
+  controls,
+}: {
+  label: string;
+  children: React.ReactNode;
+  controls?: React.ReactNode;
+}) {
+  const frame = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => {
+    const update = () =>
+      setExpanded(document.fullscreenElement === frame.current);
+    document.addEventListener("fullscreenchange", update);
+    return () => document.removeEventListener("fullscreenchange", update);
+  }, []);
+  return (
+    <div className="map-frame" ref={frame} aria-label={label}>
+      <div className="map-tools">
+        {controls}
+        {document.fullscreenEnabled && (
+          <button
+            type="button"
+            className="button button-subtle"
+            onClick={() => {
+              const change = expanded
+                ? document.exitFullscreen()
+                : frame.current?.requestFullscreen();
+              void change?.catch(() => setExpanded(false));
+            }}
+          >
+            {expanded ? "Выйти из полноэкранного режима" : "Развернуть карту"}
+          </button>
+        )}
+      </div>
+      {children}
+    </div>
   );
 }
 function App() {
@@ -283,17 +435,34 @@ function App() {
     [asset, setAsset] = useState<Asset | null>(null),
     [overuse, setOveruse] = useState<Overuse | null>(null),
     [status, setStatus] = useState("Загрузка карты…"),
+    [mode, setMode] = useState(
+      params.get("mode") === "road" ? "road" : "analytics",
+    ),
+    [overviewRetry, setOverviewRetry] = useState(0),
+    [roadRetry, setRoadRetry] = useState(0),
+    [detailStatus, setDetailStatus] = useState(""),
+    [zoom, setZoom] = useState(1),
+    [showComparison, setShowComparison] = useState(false),
     [roads, setRoads] = useState<Roads | null>(null),
     [roadRegion, setRoadRegion] = useState(""),
+    [roadGroup, setRoadGroup] = useState(""),
+    [roadAvailability, setRoadAvailability] = useState(""),
+    [roadOfficeStatus, setRoadOfficeStatus] = useState(""),
+    [assetType, setAssetType] = useState(""),
+    [registry, setRegistry] = useState<RegistryOffice[] | null>(null),
+    [roadOffice, setRoadOffice] = useState(officeId || ""),
     [roadStatus, setRoadStatus] = useState("Загрузка дорожных данных…"),
     [selected, setSelected] = useState<string[]>([]),
     [route, setRoute] = useState<Route | null>(null),
     [routing, setRouting] = useState(false);
   const officeRequest = useRef(0);
-  const runId = new URLSearchParams(location.search).get("run_id");
+  const analyticViewport = useRef<HTMLDivElement>(null);
+  const initialSelection = useRef(true);
+  const [overviewFailed, setOverviewFailed] = useState(false);
   useEffect(() => {
     let active = true;
     officeRequest.current++;
+    setOverviewFailed(false);
     setStatus("Загрузка карты…");
     setData(null);
     setRegion(null);
@@ -306,18 +475,35 @@ function App() {
         if (!active) return;
         setData(d);
         if (d.scenario) setLayer("scenario");
-        setStatus(
-          d.regions.length ? "Выберите регион." : "Нет доступных регионов.",
-        );
+        setStatus(d.regions.length ? "" : "В архиве нет доступных регионов.");
+        if (initialSelection.current) {
+          initialSelection.current = false;
+          const id = officeId || d.scenario?.office_id;
+          const initialOffice = d.offices.find((entry) => entry.id === id);
+          const initialRegion = d.regions.find(
+            (entry) => entry.id === initialOffice?.region_id,
+          );
+          if (initialRegion && initialOffice) {
+            setRegion(initialRegion);
+            loadOffice(initialOffice, d.as_of);
+          }
+        }
       })
-      .catch((e) => active && setStatus(String(e.message)));
+      .catch(() => {
+        if (!active) return;
+        setOverviewFailed(true);
+        setStatus(
+          "Не удалось загрузить аналитическую карту. Попробуйте ещё раз.",
+        );
+      });
     return () => {
       active = false;
     };
-  }, [date, runId]);
+  }, [date, overviewRetry]);
   useEffect(() => {
     if (!data || layer !== "overuse") {
       setOveruse(null);
+      if (data?.regions.length) setStatus("");
       return;
     }
     let active = true;
@@ -330,50 +516,70 @@ function App() {
           setOveruse(d);
           setStatus(
             d.summary.assessed_offices
-              ? "Выберите объект."
+              ? ""
               : "На этот период сопоставимых данных нет.",
           );
         }
       })
-      .catch((e) => active && setStatus(e.message));
+      .catch(
+        () =>
+          active &&
+          setStatus(
+            "Не удалось загрузить данные о перерасходе. Выберите ресурс заново или откройте другой слой.",
+          ),
+      );
     return () => {
       active = false;
     };
   }, [data, layer, resource]);
   useEffect(() => {
-    let active = true;
-    json<Roads>("/api/map/road-offices")
+    if (mode !== "road") return;
+    const request = new AbortController();
+    setRoadStatus("Загрузка дорожных данных…");
+    json<Roads>("/api/map/road-offices", { signal: request.signal })
       .then((d) => {
-        if (active) {
+        if (!request.signal.aborted) {
           setRoads(d);
           setRoadStatus(
             !d.offices.length
               ? "Реальные координаты отделений не загружены."
               : !d.routing_enabled
-                ? "Дорожный граф недоступен; построение маршрута отключено."
-                : "Выберите от двух до восьми отделений по порядку. Первое и последнее останутся началом и концом маршрута.",
+                ? "Дорожные маршруты сейчас недоступны. Можно выбрать отделения в списке или на карте."
+                : "",
           );
         }
       })
-      .catch(() => active && setRoadStatus("Дорожные данные недоступны."));
-    return () => {
-      active = false;
-    };
-  }, []);
-  const choose = (i: Item) => {
-    if (!region) {
-      officeRequest.current++;
-      setRegion(i);
-      setOffice(null);
-      setStatus("Выберите отделение.");
-      return;
-    }
+      .catch(() => {
+        if (!request.signal.aborted)
+          setRoadStatus(
+            "Не удалось загрузить дорожную карту. Попробуйте ещё раз.",
+          );
+      });
+    registryOffices(request.signal)
+      .then((entries) => {
+        if (!request.signal.aborted) setRegistry(entries);
+      })
+      .catch(() => {
+        if (!request.signal.aborted) setRegistry(null);
+      });
+    return () => request.abort();
+  }, [mode, roadRetry]);
+
+  const selectRegion = (entry: Item | null) => {
+    officeRequest.current++;
+    setRegion(entry);
+    setOffice(null);
+    setDetailStatus("");
+    setZoom(1);
+  };
+  const loadOffice = (i: Item, asOf: string) => {
     const request = ++officeRequest.current;
     setOffice(i);
     setAssets([]);
     setAsset(null);
-    setStatus("Загрузка оборудования…");
-    const p = new URLSearchParams({ office_id: i.id, as_of: data!.as_of });
+    setAssetType("");
+    setDetailStatus("Загрузка оборудования…");
+    const p = new URLSearchParams({ office_id: i.id, as_of: asOf });
     json<{ office: Item; assets: Asset[] }>(
       `/api/demo/infrastructure-map/office?${p}`,
     )
@@ -381,12 +587,35 @@ function App() {
         if (request !== officeRequest.current) return;
         setOffice({ ...d.office, open_incidents: i.open_incidents });
         setAssets(d.assets);
-        setStatus("");
+        setDetailStatus(
+          d.assets.length
+            ? ""
+            : "На дату снимка в архиве нет оборудования этого отделения.",
+        );
       })
-      .catch((e) => {
-        if (request === officeRequest.current) setStatus(e.message);
+      .catch(() => {
+        if (request === officeRequest.current)
+          setDetailStatus(
+            "Не удалось загрузить оборудование. Выберите отделение повторно.",
+          );
       });
   };
+  const choose = (i: Item) => {
+    if (!data) return;
+    if (region) loadOffice(i, data.as_of);
+    else selectRegion(i);
+  };
+  useEffect(() => {
+    const viewport = analyticViewport.current;
+    const selectedMarker = viewport?.querySelector<HTMLButtonElement>(
+      ".map-marker.is-selected",
+    );
+    if (!viewport || !selectedMarker) return;
+    viewport.scrollTo(
+      selectedMarker.offsetLeft - viewport.clientWidth / 2,
+      selectedMarker.offsetTop - viewport.clientHeight / 2,
+    );
+  }, [office?.id, zoom]);
   const items = data
     ? region
       ? data.offices.filter((i) => i.region_id === region.id)
@@ -405,7 +634,9 @@ function App() {
       const excess = metric(item);
       return label(
         !excess?.comparable_days ? 3 : excess.episode_count ? 2 : 0,
-        `перерасход ${n(excess?.excess, 2)}`,
+        excess?.excess == null
+          ? "нет данных"
+          : `перерасход ${n(excess.excess, 2)} ${units[overuse?.unit || ""] || overuse?.unit || ""}`,
       );
     }
     if (layer === "incidents") {
@@ -439,29 +670,113 @@ function App() {
   const overValues = (m?: Metric) =>
     m
       ? [
-          `${n(m.excess, 2)} ${units[overuse?.unit || ""] || overuse?.unit || ""}`,
+          m.excess == null
+            ? "Нет данных"
+            : `${n(m.excess, 2)} ${units[overuse?.unit || ""] || overuse?.unit || ""}`,
           m.comparable_days ? n(m.episode_count, 0) : "—",
           m.eligible_days
             ? `${m.comparable_days} / ${m.eligible_days}`
             : "Ресурс неприменим",
-          `${n(m.estimated_cost_rub, 2)} ₽`,
+          m.estimated_cost_rub == null
+            ? "Нет данных"
+            : `${n(m.estimated_cost_rub, 2)} ₽`,
         ]
       : ["Нет данных", "Нет данных", "Нет данных", "Нет данных"];
+  const roadEntries = useMemo(() => {
+    const entries = new Map<string, RegistryOffice>(
+      (registry ?? [])
+        .filter((o) => !o.dataset_id && o.status !== "archived")
+        .map((o) => [o.id, o]),
+    );
+    for (const o of roads?.offices ?? []) {
+      if (!entries.has(o.id))
+        entries.set(o.id, { ...o, status: "", dataset_id: null });
+    }
+    return Array.from(entries.values());
+  }, [registry, roads]);
   const roadRegions = Array.from(
-    new Set(roads?.offices.map((office) => office.region_id)),
+    new Set(roadEntries.map((o) => o.region_id)),
   ).sort();
-  const localRoads = useMemo(
-    () =>
-      roads && roadRegion
-        ? {
-            ...roads,
-            offices: roads.offices.filter(
-              (office) => office.region_id === roadRegion,
-            ),
-          }
-        : roads,
-    [roads, roadRegion],
+  const roadGroups = Array.from(
+    new Set(
+      roadEntries
+        .filter((o) => !roadRegion || o.region_id === roadRegion)
+        .flatMap((o) => (o.group_id ? [o.group_id] : [])),
+    ),
+  ).sort();
+  const roadCoordinates = useMemo(
+    () => new Set(roads?.offices.map((o) => o.id)),
+    [roads],
   );
+  const filteredRoads = useMemo(
+    () =>
+      roadEntries.filter(
+        (o) =>
+          (!roadRegion || o.region_id === roadRegion) &&
+          (!roadGroup || o.group_id === roadGroup) &&
+          (!roadOfficeStatus || o.status === roadOfficeStatus) &&
+          (!roadAvailability ||
+            roadCoordinates.has(o.id) === (roadAvailability === "present")),
+      ),
+    [
+      roadEntries,
+      roadRegion,
+      roadGroup,
+      roadOfficeStatus,
+      roadAvailability,
+      roadCoordinates,
+    ],
+  );
+  const localRoads = useMemo(() => {
+    if (!roads) return null;
+    const ids = new Set(filteredRoads.map((o) => o.id));
+    return { ...roads, offices: roads.offices.filter((o) => ids.has(o.id)) };
+  }, [roads, filteredRoads]);
+  const activeRoad = filteredRoads.find((o) => o.id === roadOffice);
+  const activeRoadPoint = localRoads?.offices.find((o) => o.id === roadOffice);
+  const [roadReset, setRoadReset] = useState(0);
+  const clearRoute = () => {
+    setSelected([]);
+    setRoute(null);
+    setRoadStatus("");
+  };
+  const changeRoadFilter =
+    (update: (value: string) => void) => (value: string) => {
+      update(value);
+      setRoadOffice("");
+      clearRoute();
+    };
+  const resetRoadRegion = changeRoadFilter((value) => {
+    setRoadRegion(value);
+    setRoadGroup("");
+  });
+  const exportRoads = () => {
+    const cell = (value: string) => {
+      const safe = /^[=+@-]/.test(value.trimStart()) ? "'" + value : value;
+      return '"' + safe.replaceAll('"', '""') + '"';
+    };
+    const rows = (
+      selected.length
+        ? selected.flatMap((id) => filteredRoads.find((o) => o.id === id) ?? [])
+        : filteredRoads
+    ).map((o) => [
+      o.code,
+      o.name,
+      regionName(o.region_id, data?.regions),
+      o.address_label ?? "",
+    ]);
+    const csv = [["Код ОПС", "Отделение", "Регион", "Адрес"], ...rows]
+      .map((row) => row.map(cell).join(";"))
+      .join("\r\n");
+    const url = URL.createObjectURL(
+      new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" }),
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "Отделения.csv";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  };
   const routeRequest = async () => {
     setRouting(true);
     setRoadStatus("Построение маршрута…");
@@ -473,484 +788,863 @@ function App() {
       });
       setRoute(r);
       setRoadStatus("Маршрут построен.");
-    } catch (e) {
+    } catch {
       setRoute(null);
-      setRoadStatus(e instanceof Error ? e.message : "Ошибка маршрута");
+      setRoadStatus(
+        "Не удалось построить дорожный маршрут. Попробуйте ещё раз или выгрузите список отделений.",
+      );
     } finally {
       setRouting(false);
     }
   };
   return (
     <>
-      <section className="page-header">
-        <div>
-          <h1>Карта инфраструктуры</h1>
-          <p>Показатели по регионам, оборудование и дорожные маршруты.</p>
-        </div>
-        <span className="source-pill">Синтетические данные</span>
-      </section>
-      <section className="card map-controls" aria-label="Настройки карты">
-        <label className="field">
-          Дата снимка
-          <input
-            type="date"
-            min={data?.date_min}
-            max={data?.date_max}
-            value={date || data?.as_of || ""}
-            disabled={!!data?.scenario}
-            onChange={(e) => setDate(e.target.value)}
-          />
-        </label>
-        <label className="field">
-          Слой
-          <select value={layer} onChange={(e) => setLayer(e.target.value)}>
-            <option value="novelty">Новизна</option>
-            <option value="risk">Максимальный риск отказа</option>
-            <option value="overuse">Перерасход</option>
-            <option value="incidents">Открытые инциденты</option>
-            {data?.scenario && (
-              <option value="scenario">Сравнение сценария</option>
-            )}
-          </select>
-        </label>
-        {layer === "overuse" && (
-          <label className="field">
-            Ресурс
-            <select
-              value={resource}
-              onChange={(e) => setResource(e.target.value)}
-            >
-              <option value="electricity">Электричество</option>
-              <option value="heat">Тепло</option>
-              <option value="water">Вода</option>
-              <option value="gas">Газ</option>
-            </select>
-          </label>
-        )}
-        <p className="map-note">
-          {data?.dataset_id}{" "}
-          {data && `· горизонт риска ${data.horizon_days} дней`}
+      <header className="map-page-header">
+        <h1>Карта инфраструктуры</h1>
+        <p>
+          {mode === "analytics"
+            ? "Синтетический архив · условная схема сети"
+            : "Реальные координаты из реестра отделений"}
         </p>
-        {data?.scenario && (
-          <p className="map-note">
-            {data.scenario.office_id} · ожидаемые первые отказы: база{" "}
-            {n(data.scenario.expected_failures?.baseline?.value, 3)} · вариант{" "}
-            {n(data.scenario.expected_failures?.variant?.value, 3)} · изменение{" "}
-            {n(data.scenario.expected_failures?.delta, 3)} ·{" "}
-            <a href="/infrastructure-map">К общей карте</a>
-          </p>
-        )}
-      </section>
-      <p role="status" className="map-status">
-        {status}
-      </p>
-      {data && (
-        <section className="card map-card">
-          <div className="map-heading">
-            <h2>{region?.name || "Регионы"}</h2>
-            {region && (
-              <button
-                className="button button-subtle"
-                onClick={() => {
-                  officeRequest.current++;
-                  setRegion(null);
-                  setOffice(null);
-                  setStatus("Выберите регион.");
-                }}
-              >
-                ← Все регионы
-              </button>
-            )}
-          </div>
-          <p className="map-note">
-            Аналитическое сравнение по демо-архиву. Выберите столбец или строку
-            таблицы. Координаты архива условные и не используются для дорожной
-            карты.
-          </p>
-          <AnalyticMap
-            items={items}
-            marker={marker}
-            onChoose={choose}
-            active={office?.id}
-            showHeat={layer === "overuse"}
-            heat={
-              overuse && layer === "overuse"
-                ? data.offices
-                    .filter((point) => !region || point.region_id === region.id)
-                    .map((point) => ({
-                      ...point,
-                      weight: Number(metric(point)?.excess ?? 0),
-                    }))
-                : []
-            }
-          />
-          <MapLegend labels={markerLabels[layer]} />
-          <Chart
-            items={items}
-            layer={layer}
-            overuse={overuse}
-            scenario={data.scenario}
-            scenarioRegion={scenarioRegion}
-            onChoose={choose}
-          />
-          {layer === "overuse" && (
-            <p className="map-note">
-              Яркость показывает плотность перерасхода. Максимум рассчитан
-              отдельно для текущего вида. Столбцы показывают суммы по объектам.{" "}
-              {overuse &&
-                `${overuse.start} — ${overuse.end_exclusive} (конец не включается).`}
-            </p>
-          )}
-          <p className="map-summary">
-            {layer === "overuse"
-              ? overuse
-                ? `Оценено ОПС ${(region ? overuse.regions[region.id] : overuse.summary)?.assessed_offices ?? 0} · ${overValues(region ? overuse.regions[region.id] : overuse.summary).join(" · ")}`
-                : "Данные о перерасходе ещё не загружены."
-              : `ОПС ${region ? items.length : data.offices.length} · ${summarize(region || data.summary)}`}
-          </p>
-          <div className="table-wrap" tabIndex={0}>
-            <table>
-              <thead>
-                <tr>
-                  {(layer === "overuse"
-                    ? [
-                        "Название",
-                        "Перерасход",
-                        "Эпизоды",
-                        "Сопоставимые дни",
-                        "Оценка стоимости",
-                        "Переход",
-                      ]
-                    : [
-                        "Название",
-                        "Новизна",
-                        "Макс. риск",
-                        "Покрытие",
-                        "Критичных с новизной <35",
-                        "Инциденты",
-                        "Переход",
-                      ]
-                  ).map((h) => (
-                    <th key={h} scope="col">
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((i) => (
-                  <tr
-                    key={i.id}
-                    className={office?.id === i.id ? "is-selected" : ""}
-                  >
-                    <th scope="row">{i.name}</th>
-                    {(layer === "overuse"
-                      ? overValues(metric(i))
-                      : [
-                          pct(i.novelty_pct),
-                          pct(i.max_asset_probability, 100),
-                          pct(i.coverage, 100),
-                          n(i.critical_under_35, 0),
-                          n(i.open_incidents, 0),
-                        ]
-                    ).map((v, k) => (
-                      <td key={k}>{v}</td>
-                    ))}
-                    <td>
-                      <button
-                        onClick={() => choose(i)}
-                        aria-label={`Открыть: ${i.name}`}
-                      >
-                        Открыть
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-      {office && data && (
-        <section className="card map-card">
-          <div className="map-heading">
-            <h2>{office.name}</h2>
-            <div className="map-links">
-              <a
-                className="button button-subtle"
-                href={`/registry?${new URLSearchParams({ id: office.id })}`}
-              >
-                Открыть в реестре
-              </a>
-              {layer === "overuse" && overuse && metric(office)?.applicable && (
-                <a
-                  className="button button-subtle"
-                  href={`/anomalies?${new URLSearchParams({ office_id: office.id, resource: overuse.resource, start: overuse.start, end: overuse.end_exclusive })}`}
-                >
-                  Диагностика перерасхода
-                </a>
-              )}
-              <a
-                className="button button-subtle"
-                href={`/incidents?${new URLSearchParams({ office_id: office.id })}`}
-              >
-                Инциденты ОПС
-              </a>
-              <a
-                className="button button-primary"
-                href={`/simulation/office?${new URLSearchParams({ office_id: office.id, as_of: data.as_of })}`}
-              >
-                Прогноз по ОПС
-              </a>
-            </div>
-          </div>
-          <p className="map-summary">{summarize(office)}</p>
-          {layer === "overuse" && overuse && (
-            <p className="map-note">
-              {metric(office)?.applicable
-                ? overValues(metric(office)).join(" · ")
-                : "Для этого ОПС выбранный ресурс отсутствует в архиве."}
-            </p>
-          )}
-          <p className="map-note">
-            Выберите оборудование, чтобы увидеть параметры модели.
-          </p>
-          <div className="table-wrap" tabIndex={0}>
-            <table>
-              <thead>
-                <tr>
-                  {[
-                    "Оборудование",
-                    "Количество",
-                    "Критичность",
-                    "Новизна",
-                    "Риск отказа",
-                    "Подробности",
-                  ].map((h) => (
-                    <th key={h}>{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {assets.map((a) => (
-                  <tr key={a.id}>
-                    <th scope="row">{labels[a.type] || a.type}</th>
-                    <td>{n(a.quantity, 0)}</td>
-                    <td>{critical[a.criticality] || "Нет данных"}</td>
-                    <td>{pct(a.novelty_pct)}</td>
-                    <td>{pct(a.failure_probability, 100)}</td>
-                    <td>
-                      <button onClick={() => setAsset(a)}>Подробнее</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {!assets.length && (
-            <p className="map-note">
-              На эту дату оборудование не загружено или отсутствует.
-            </p>
-          )}
-          {asset && (
-            <div className="asset-detail">
-              <h3>
-                {labels[asset.type] || asset.type} · {asset.id}
-              </h3>
-              <p>
-                Ввод {asset.installed_at || "нет данных"} · Возраст{" "}
-                {n(asset.age_years)} лет · Срок службы {n(asset.life_years)} лет
-              </p>
-              <p>
-                Новизна {pct(asset.novelty_pct)} · Риск за {data.horizon_days}{" "}
-                дней {pct(asset.failure_probability, 100)} · Критичность{" "}
-                {critical[asset.criticality] || "Нет данных"}
-              </p>
-            </div>
-          )}
-        </section>
-      )}
-      <section className="card map-card">
-        <div className="map-heading">
-          <h2>Дорожная карта и маршрут</h2>
-          {roads?.can_import && (
-            <a className="button button-subtle" href="/geography/import">
-              Импорт географии ОПС
-            </a>
-          )}
-        </div>
-        <p className="map-note">
-          Реальные координаты и дорожный граф загружаются отдельно от
-          синтетического архива. {roads?.dataset && `Набор: ${roads.dataset}.`}
-        </p>
-        <p role="status" className="map-note">
-          {roadStatus}
-        </p>
-        {roads && roads.offices.length > 0 && (
-          <>
-            {roadRegions.length > 1 && (
+      </header>
+      <div className="map-modes" role="group" aria-label="Режим карты">
+        <button
+          type="button"
+          className={
+            mode === "analytics"
+              ? "button button-primary"
+              : "button button-subtle"
+          }
+          aria-pressed={mode === "analytics"}
+          onClick={() => setMode("analytics")}
+        >
+          Аналитика сети
+        </button>
+        <button
+          type="button"
+          className={
+            mode === "road" ? "button button-primary" : "button button-subtle"
+          }
+          aria-pressed={mode === "road"}
+          onClick={() => setMode("road")}
+        >
+          Отделения на карте
+        </button>
+      </div>
+      {mode === "analytics" && (
+        <>
+          <section
+            className="card map-controls"
+            aria-label="Настройки аналитической карты"
+          >
+            <SearchableSelect
+              label="Регион"
+              value={region?.id || ""}
+              onChange={(value) =>
+                selectRegion(
+                  data?.regions.find((entry) => entry.id === value) || null,
+                )
+              }
+              disabled={!data}
+              options={[
+                { value: "", label: "Вся сеть" },
+                ...(data?.regions ?? []).map((o) => ({
+                  value: o.id,
+                  label: o.name,
+                  search: o.id,
+                })),
+              ]}
+            />
+            <SearchableSelect
+              label="Отделение"
+              value={office?.id || ""}
+              onChange={(value) => {
+                const entry = data?.offices.find((item) => item.id === value);
+                if (!entry || !data) {
+                  selectRegion(region);
+                  return;
+                }
+                if (entry.region_id !== region?.id)
+                  selectRegion(
+                    data.regions.find((item) => item.id === entry.region_id) ||
+                      null,
+                  );
+                loadOffice(entry, data.as_of);
+              }}
+              disabled={!data}
+              options={[
+                { value: "", label: "Все отделения" },
+                ...(region ? items : (data?.offices ?? [])).map((o) => ({
+                  value: o.id,
+                  label: o.name,
+                  search: `${o.id} ${o.region_id || ""}`,
+                })),
+              ]}
+            />
+            <label className="field">
+              Дата снимка
+              <input
+                type="date"
+                min={data?.date_min}
+                max={data?.date_max}
+                value={date || data?.as_of || ""}
+                disabled={!!data?.scenario}
+                onChange={(e) => setDate(e.target.value)}
+              />
+            </label>
+            <label className="field">
+              Слой
+              <select value={layer} onChange={(e) => setLayer(e.target.value)}>
+                <option value="novelty">Возраст и остаток ресурса</option>
+                <option value="risk">Максимальный риск отказа</option>
+                <option value="overuse">Перерасход</option>
+                <option value="incidents">Открытые инциденты</option>
+                <option value="condition" disabled>
+                  Техническое состояние · нет данных
+                </option>
+                <option value="maintenance" disabled>
+                  Просроченное обслуживание · нет данных
+                </option>
+                {data?.scenario && (
+                  <option value="scenario">Сравнение сценария</option>
+                )}
+              </select>
+            </label>
+            {layer === "overuse" && (
               <label className="field">
-                Регион дорожной карты
+                Ресурс
                 <select
-                  value={roadRegion}
-                  disabled={routing}
-                  onChange={(event) => {
-                    setRoadRegion(event.target.value);
-                    setSelected([]);
-                    setRoute(null);
-                  }}
+                  value={resource}
+                  onChange={(e) => setResource(e.target.value)}
                 >
-                  <option value="">Все доступные</option>
-                  {roadRegions.map((region) => (
-                    <option key={region}>{region}</option>
-                  ))}
+                  <option value="electricity">Электричество</option>
+                  <option value="heat">Тепло</option>
+                  <option value="water">Вода</option>
+                  <option value="gas">Газ</option>
                 </select>
               </label>
             )}
-            {localRoads && <RoadMap roads={localRoads} route={route} />}
-            {localRoads && (
-              <details>
-                <summary>
-                  Координаты и источники ({localRoads.offices.length})
-                </summary>
+            <p className="map-note">
+              {data &&
+                `Снимок демо-архива от ${data.as_of} · горизонт риска ${n(data.horizon_days, 0)} дней`}
+            </p>
+            {data?.scenario && (
+              <p className="map-note">
+                {data.scenario.office_id} · ожидаемые первые отказы: база{" "}
+                {n(data.scenario.expected_failures?.baseline?.value, 3)} ·
+                вариант {n(data.scenario.expected_failures?.variant?.value, 3)}{" "}
+                · изменение {n(data.scenario.expected_failures?.delta, 3)} ·{" "}
+                <a href="/infrastructure-map">К общей карте</a>
+              </p>
+            )}
+          </section>
+          {status && (
+            <p role="status" className="map-status">
+              {status}
+            </p>
+          )}
+          {overviewFailed && (
+            <button
+              type="button"
+              className="button button-subtle map-retry"
+              onClick={() => setOverviewRetry((value) => value + 1)}
+            >
+              Повторить загрузку
+            </button>
+          )}
+          {data && (
+            <section className="card map-card">
+              <div className="map-heading">
+                <h2>{region?.name || "Регионы"}</h2>
+                {region && (
+                  <button
+                    className="button button-subtle"
+                    onClick={() => selectRegion(null)}
+                  >
+                    ← Все регионы
+                  </button>
+                )}
+              </div>
+              <MapFrame
+                label="Аналитическая схема"
+                controls={
+                  <>
+                    <button
+                      type="button"
+                      className="button button-subtle"
+                      aria-label="Уменьшить схему"
+                      disabled={zoom === 1}
+                      onClick={() => setZoom((value) => value - 0.5)}
+                    >
+                      −
+                    </button>
+                    <button
+                      type="button"
+                      className="button button-subtle"
+                      aria-label="Увеличить схему"
+                      disabled={zoom === 2.5}
+                      onClick={() => setZoom((value) => value + 0.5)}
+                    >
+                      +
+                    </button>
+                    <button
+                      type="button"
+                      className="button button-subtle"
+                      onClick={() => {
+                        setZoom(1);
+                        analyticViewport.current?.scrollTo(0, 0);
+                      }}
+                    >
+                      Сбросить масштаб
+                    </button>
+                  </>
+                }
+              >
+                <div
+                  className="analytic-viewport"
+                  data-zoomed={zoom > 1}
+                  ref={analyticViewport}
+                  tabIndex={0}
+                  aria-label="Схема сети. При увеличении перемещайтесь клавишами со стрелками."
+                >
+                  <div
+                    style={{
+                      width: `${zoom * 100}%`,
+                      height: `${zoom * 100}%`,
+                    }}
+                  >
+                    <AnalyticMap
+                      items={items}
+                      marker={marker}
+                      onChoose={choose}
+                      active={office?.id}
+                      showHeat={layer === "overuse"}
+                      heat={
+                        overuse && layer === "overuse"
+                          ? data.offices
+                              .filter(
+                                (point) =>
+                                  !region || point.region_id === region.id,
+                              )
+                              .map((point) => ({
+                                ...point,
+                                weight: Number(metric(point)?.excess ?? 0),
+                              }))
+                          : []
+                      }
+                    />
+                  </div>
+                </div>
+              </MapFrame>
+              <div className="map-legend-panel">
+                <h3>
+                  {layerTitles[layer]}
+                  {layer === "overuse" && overuse
+                    ? ` · объём за период, ${units[overuse.unit] || overuse.unit}`
+                    : ""}
+                </h3>
+                <MapLegend labels={markerLabels[layer]} />
+              </div>
+              {layer === "overuse" && (
+                <p className="map-note">
+                  Яркость показывает плотность перерасхода. Максимум рассчитан
+                  отдельно для текущего вида. Столбцы показывают суммы по
+                  объектам.{" "}
+                  {overuse &&
+                    `${overuse.start} — ${overuse.end_exclusive} (конец не включается).`}
+                </p>
+              )}
+              <p className="map-summary">
+                {layer === "overuse"
+                  ? overuse
+                    ? `Оценено ОПС ${(region ? overuse.regions[region.id] : overuse.summary)?.assessed_offices ?? 0} · ${overValues(region ? overuse.regions[region.id] : overuse.summary).join(" · ")}`
+                    : "Данные о перерасходе ещё не загружены."
+                  : `ОПС ${region ? items.length : data.offices.length} · ${summarize(region || data.summary)}`}
+              </p>
+              {items.length ? (
                 <div className="table-wrap" tabIndex={0}>
                   <table>
                     <thead>
                       <tr>
-                        <th>Отделение</th>
-                        <th>Регион</th>
-                        <th>Широта и долгота</th>
-                        <th>Источник</th>
+                        {(layer === "overuse"
+                          ? [
+                              "Название",
+                              "Перерасход",
+                              "Эпизоды",
+                              "Сопоставимые дни",
+                              "Оценка стоимости",
+                              "Переход",
+                            ]
+                          : [
+                              "Название",
+                              "Новизна",
+                              "Макс. риск",
+                              "Покрытие",
+                              "Критичных с новизной <35",
+                              "Инциденты",
+                              "Переход",
+                            ]
+                        ).map((h) => (
+                          <th key={h} scope="col">
+                            {h}
+                          </th>
+                        ))}
                       </tr>
                     </thead>
                     <tbody>
-                      {localRoads.offices.map((office) => (
-                        <tr key={office.id}>
-                          <th scope="row">
-                            <a
-                              href={`/registry?${new URLSearchParams({ id: office.id })}`}
+                      {items.map((i) => (
+                        <tr
+                          key={i.id}
+                          className={office?.id === i.id ? "is-selected" : ""}
+                        >
+                          <th scope="row">{i.name}</th>
+                          {(layer === "overuse"
+                            ? overValues(metric(i))
+                            : [
+                                pct(i.novelty_pct),
+                                pct(i.max_asset_probability, 100),
+                                pct(i.coverage, 100),
+                                n(i.critical_under_35, 0),
+                                n(i.open_incidents, 0),
+                              ]
+                          ).map((v, k) => (
+                            <td key={k}>{v}</td>
+                          ))}
+                          <td>
+                            <button
+                              onClick={() => choose(i)}
+                              aria-label={`Открыть: ${i.name}`}
                             >
-                              {office.name} · {office.code}
-                            </a>
-                            <br />
-                            <small>{office.address_label}</small>
-                          </th>
-                          <td>{office.region_id}</td>
-                          <td>
-                            {office.lat}, {office.lon}
-                          </td>
-                          <td>
-                            {office.geography_source ? (
-                              <>
-                                <a
-                                  href={office.geography_source.url}
-                                  rel="noreferrer"
-                                >
-                                  {office.geography_source.label}
-                                </a>{" "}
-                                · {office.geography_source.as_of}
-                              </>
-                            ) : (
-                              "Координаты из карточки"
-                            )}
+                              Открыть
+                            </button>
                           </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
-              </details>
-            )}
-            {!roads.tile_url && (
-              <p className="map-note">
-                Подложка карты не настроена; показаны только координаты
-                отделений и геометрия маршрута.
-              </p>
-            )}
-            <div className="road-selection">
-              <label className="field">
-                Добавить отделение
-                <select
-                  value=""
-                  disabled={routing}
-                  onChange={(e) => {
-                    if (e.target.value) {
-                      setSelected([...selected, e.target.value]);
-                      setRoute(null);
-                    }
-                  }}
+              ) : (
+                <p className="map-note">В выбранной области нет объектов.</p>
+              )}
+              {items.length > 0 && (
+                <details
+                  className="map-comparison"
+                  onToggle={(event) =>
+                    setShowComparison(event.currentTarget.open)
+                  }
                 >
-                  <option value="">Выберите отделение</option>
-                  {localRoads?.offices
-                    .filter((o) => !selected.includes(o.id))
-                    .map((o) => (
-                      <option
-                        key={o.id}
-                        value={o.id}
-                        disabled={selected.length >= 8}
+                  <summary>Сравнить на диаграмме</summary>
+                  {showComparison && (
+                    <Chart
+                      items={items}
+                      layer={layer}
+                      overuse={overuse}
+                      scenario={data.scenario}
+                      scenarioRegion={scenarioRegion}
+                      onChoose={choose}
+                    />
+                  )}
+                </details>
+              )}
+            </section>
+          )}
+          {office && data && (
+            <section className="card map-card">
+              <div className="map-heading">
+                <h2>{office.name}</h2>
+                <div className="map-links">
+                  <a
+                    className="button button-subtle"
+                    href={`/registry?${new URLSearchParams({ id: office.id })}`}
+                  >
+                    Открыть в реестре
+                  </a>
+                  {layer === "overuse" &&
+                    overuse &&
+                    metric(office)?.applicable && (
+                      <a
+                        className="button button-subtle"
+                        href={`/anomalies?${new URLSearchParams({ office_id: office.id, resource: overuse.resource, start: overuse.start, end: overuse.end_exclusive })}`}
                       >
-                        {o.name} · {o.code}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <ol>
-                {selected.map((id) => (
-                  <li key={id}>
-                    {roads.offices.find((o) => o.id === id)?.name || id}{" "}
-                    <button
-                      disabled={routing}
-                      onClick={() => {
-                        setSelected(selected.filter((x) => x !== id));
-                        setRoute(null);
-                      }}
-                    >
-                      Удалить
-                    </button>
-                  </li>
-                ))}
-              </ol>
-              <button
-                className="button button-primary"
-                disabled={
-                  !roads.routing_enabled || selected.length < 2 || routing
-                }
-                onClick={routeRequest}
-              >
-                Построить маршрут
-              </button>
-              {route && (
-                <p>
-                  {n(route.distance_km, 2)} км · {n(route.minutes, 1)} мин ·{" "}
-                  {route.source.label}
-                  <br />
-                  Порядок:{" "}
-                  {route.office_ids
-                    .map(
-                      (id) =>
-                        roads.offices.find((o) => o.id === id)?.name || id,
-                    )
-                    .join(" → ")}
+                        Диагностика перерасхода
+                      </a>
+                    )}
+                  <a
+                    className="button button-subtle"
+                    href={`/incidents?${new URLSearchParams({ office_id: office.id })}`}
+                  >
+                    Инциденты ОПС
+                  </a>
+                  <a
+                    className="button button-primary"
+                    href={`/simulation/office?${new URLSearchParams({ office_id: office.id, as_of: data.as_of })}`}
+                  >
+                    Прогноз по ОПС
+                  </a>
+                </div>
+              </div>
+              <p className="map-summary">{summarize(office)}</p>
+              {layer === "overuse" && overuse && (
+                <p className="map-note">
+                  {metric(office)?.applicable
+                    ? overValues(metric(office)).join(" · ")
+                    : "Для этого ОПС выбранный ресурс отсутствует в архиве."}
                 </p>
               )}
+              {detailStatus && (
+                <p role="status" className="map-note">
+                  {detailStatus}
+                </p>
+              )}
+              {assets.length > 0 && (
+                <SearchableSelect
+                  label="Тип оборудования"
+                  value={assetType}
+                  onChange={(value) => {
+                    setAssetType(value);
+                    setAsset(null);
+                  }}
+                  options={[
+                    { value: "", label: "Все типы" },
+                    ...Array.from(new Set(assets.map((a) => a.type))).map(
+                      (type) => ({ value: type, label: labels[type] || type }),
+                    ),
+                  ]}
+                />
+              )}
+              {assets.length > 0 && (
+                <div className="table-wrap" tabIndex={0}>
+                  <table>
+                    <thead>
+                      <tr>
+                        {[
+                          "Оборудование",
+                          "Количество",
+                          "Критичность",
+                          "Новизна",
+                          "Риск отказа",
+                          "Подробности",
+                        ].map((h) => (
+                          <th key={h}>{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {assets
+                        .filter((a) => !assetType || a.type === assetType)
+                        .map((a) => (
+                          <tr key={a.id}>
+                            <th scope="row">{labels[a.type] || a.type}</th>
+                            <td>{n(a.quantity, 0)}</td>
+                            <td>{critical[a.criticality] || "Нет данных"}</td>
+                            <td>{pct(a.novelty_pct)}</td>
+                            <td>{pct(a.failure_probability, 100)}</td>
+                            <td>
+                              <button onClick={() => setAsset(a)}>
+                                Подробнее
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {asset && (
+                <div className="asset-detail">
+                  <h3>
+                    {labels[asset.type] || asset.type} · {asset.id}
+                  </h3>
+                  <p>
+                    Ввод {asset.installed_at || "нет данных"} · Возраст{" "}
+                    {n(asset.age_years)} лет · Срок службы {n(asset.life_years)}{" "}
+                    лет
+                  </p>
+                  <p>
+                    Новизна {pct(asset.novelty_pct)} · Риск за{" "}
+                    {data.horizon_days} дней{" "}
+                    {pct(asset.failure_probability, 100)} · Критичность{" "}
+                    {critical[asset.criticality] || "Нет данных"}
+                  </p>
+                </div>
+              )}
+            </section>
+          )}
+          <section className="card map-card map-note">
+            <h2>Как читать показатели</h2>
+            <p>
+              Новизна — возрастной индекс от 0 до 100. Веса позиций по
+              критичности: 3 для высокой, 2 для средней, 1 для остальных.
+              Покрытие — доля веса с оценкой. Критичные позиции с новизной ниже
+              35 учитываются отдельно.
+            </p>
+            <p>
+              Риск — максимальная вероятность первого отказа одной позиции;
+              сумма вероятностей даёт ожидаемое число первых отказов. Модель
+              Вейбулла использует β = 2 и срок службы из архива в качестве η.
+              Пороги демонстрационные.
+            </p>
+          </section>
+        </>
+      )}
+      {mode === "road" && (
+        <>
+          <section
+            className="card map-controls"
+            aria-label="Настройки дорожной карты"
+          >
+            <SearchableSelect
+              label="Регион"
+              value={roadRegion}
+              onChange={resetRoadRegion}
+              disabled={routing}
+              options={[
+                { value: "", label: "Все регионы" },
+                ...roadRegions.map((id) => ({
+                  value: id,
+                  label: regionName(id, data?.regions),
+                  search: id,
+                })),
+              ]}
+            />
+            {roadGroups.length > 0 && (
+              <SearchableSelect
+                label="Группа"
+                value={roadGroup}
+                disabled={routing}
+                onChange={changeRoadFilter(setRoadGroup)}
+                options={[
+                  { value: "", label: "Все группы" },
+                  ...roadGroups.map((id) => ({ value: id, label: id })),
+                ]}
+              />
+            )}
+            <SearchableSelect
+              label="Отделение"
+              value={activeRoad?.id || ""}
+              onChange={setRoadOffice}
+              options={[
+                { value: "", label: "Все отделения" },
+                ...filteredRoads.map((o) => ({
+                  value: o.id,
+                  label: `${o.name} · ${o.code}`,
+                  search: `${o.id} ${o.address_label || ""}`,
+                })),
+              ]}
+            />
+            {registry && (
+              <>
+                <label className="field">
+                  Координаты
+                  <select
+                    value={roadAvailability}
+                    disabled={routing}
+                    onChange={(event) =>
+                      changeRoadFilter(setRoadAvailability)(event.target.value)
+                    }
+                  >
+                    <option value="">Любые</option>
+                    <option value="present">Есть координаты</option>
+                    <option value="missing">Без координат</option>
+                  </select>
+                </label>
+                <label className="field">
+                  Статус отделения
+                  <select
+                    value={roadOfficeStatus}
+                    disabled={routing}
+                    onChange={(event) =>
+                      changeRoadFilter(setRoadOfficeStatus)(event.target.value)
+                    }
+                  >
+                    <option value="">Все статусы</option>
+                    <option value="active">Работает</option>
+                    <option value="temporarily_closed">Временно закрыто</option>
+                  </select>
+                </label>
+              </>
+            )}
+          </section>
+          <section className="card map-card">
+            <div className="map-heading">
+              <h2>Расположение отделений</h2>
+              {roads?.can_import && (
+                <a className="button button-subtle" href="/geography/import">
+                  Импорт координат ОПС
+                </a>
+              )}
             </div>
-          </>
-        )}
-      </section>
-      <section className="card map-card map-note">
-        <h2>Как читать показатели</h2>
-        <p>
-          Новизна — возрастной индекс от 0 до 100. Веса позиций по критичности:
-          3 для высокой, 2 для средней, 1 для остальных. Покрытие — доля веса с
-          оценкой. Критичные позиции с новизной ниже 35 учитываются отдельно.
-        </p>
-        <p>
-          Риск — максимальная вероятность первого отказа одной позиции; сумма
-          вероятностей даёт ожидаемое число первых отказов. Модель Вейбулла
-          использует β = 2 и срок службы из архива в качестве η. Пороги
-          демонстрационные.
-        </p>
-      </section>
+            {!roads && roadStatus && (
+              <p role="status" className="map-note">
+                {roadStatus}
+              </p>
+            )}
+            {!roads && roadStatus.startsWith("Не удалось") && (
+              <button
+                type="button"
+                className="button button-subtle map-retry"
+                onClick={() => setRoadRetry((value) => value + 1)}
+              >
+                Повторить загрузку
+              </button>
+            )}
+            {(localRoads?.offices.length ?? 0) > 0 && localRoads ? (
+              <>
+                <MapFrame
+                  label="Дорожная карта"
+                  controls={
+                    <button
+                      type="button"
+                      className="button button-subtle"
+                      onClick={() => {
+                        setRoadOffice("");
+                        setRoadReset((value) => value + 1);
+                      }}
+                    >
+                      Сбросить масштаб
+                    </button>
+                  }
+                >
+                  <RoadMap
+                    key={roadReset}
+                    roads={localRoads}
+                    route={route}
+                    active={roadOffice}
+                    selected={selected}
+                    onChoose={setRoadOffice}
+                  />
+                </MapFrame>
+                <ul
+                  className="map-legend"
+                  aria-label="Обозначения дорожной карты"
+                >
+                  <li>● Отделение</li>
+                  <li>◎ Выбранное отделение</li>
+                  <li>① Порядок остановок</li>
+                  {route && <li>━ Дорожный маршрут</li>}
+                </ul>
+              </>
+            ) : (
+              roads && (
+                <div className="map-empty" role="status">
+                  {roads.offices.length
+                    ? "У отделений по выбранным фильтрам нет точек на карте."
+                    : "Реальные координаты отделений не загружены."}
+                </div>
+              )
+            )}
+            {localRoads && (
+              <p className="map-summary">
+                {registry
+                  ? `На карте ${n(localRoads.offices.length, 0)} из ${n(filteredRoads.length, 0)} отделений`
+                  : `На карте отделений с координатами — ${n(localRoads.offices.length, 0)}`}
+              </p>
+            )}
+            {activeRoad && (
+              <div className="asset-detail">
+                <h3>
+                  {activeRoad.name} · {activeRoad.code}
+                </h3>
+                <p>
+                  {activeRoad.address_label || "Адрес отсутствует"} ·{" "}
+                  {regionName(activeRoad.region_id, data?.regions)}
+                </p>
+                <p>
+                  {activeRoadPoint ? (
+                    activeRoadPoint.geography_source ? (
+                      <>
+                        <a
+                          href={activeRoadPoint.geography_source.url}
+                          rel="noreferrer"
+                        >
+                          {activeRoadPoint.geography_source.label}
+                        </a>{" "}
+                        · {activeRoadPoint.geography_source.as_of}
+                      </>
+                    ) : (
+                      "Координаты из карточки отделения"
+                    )
+                  ) : (
+                    "Координаты отсутствуют"
+                  )}
+                </p>
+                <a
+                  href={`/registry?${new URLSearchParams({ id: activeRoad.id })}`}
+                >
+                  Открыть в реестре
+                </a>
+              </div>
+            )}
+            {localRoads && localRoads.offices.length > 0 && (
+              <section className="road-selection">
+                <h3>Дорожный маршрут</h3>
+                <p className="map-note">
+                  Выберите от двух до восьми отделений. Первое и последнее
+                  отделения станут началом и концом маршрута.{" "}
+                  {roads?.dataset && `Дорожный граф — ${roads.dataset}.`}
+                </p>
+                <SearchableSelect
+                  label="Добавить остановку"
+                  value=""
+                  disabled={routing || selected.length >= 8}
+                  onChange={(value) => {
+                    if (
+                      !value ||
+                      selected.includes(value) ||
+                      selected.length >= 8
+                    )
+                      return;
+                    setSelected([...selected, value]);
+                    setRoute(null);
+                    setRoadStatus("");
+                  }}
+                  options={localRoads.offices
+                    .filter((o) => !selected.includes(o.id))
+                    .map((o) => ({
+                      value: o.id,
+                      label: `${o.name} · ${o.code}`,
+                      search: `${o.id} ${o.address_label}`,
+                    }))}
+                />
+                {selected.length > 0 && (
+                  <ol>
+                    {selected.map((id) => (
+                      <li key={id}>
+                        {roadEntries.find((o) => o.id === id)?.name || id}
+                        <button
+                          type="button"
+                          disabled={routing}
+                          onClick={() => {
+                            setSelected(
+                              selected.filter((entry) => entry !== id),
+                            );
+                            setRoute(null);
+                            setRoadStatus("");
+                          }}
+                        >
+                          Удалить
+                        </button>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+                <button
+                  type="button"
+                  className="button button-primary"
+                  disabled={
+                    !roads?.routing_enabled || selected.length < 2 || routing
+                  }
+                  onClick={routeRequest}
+                >
+                  {routing ? "Построение маршрута…" : "Построить маршрут"}
+                </button>
+                <p role="status" className="map-note">
+                  {roadStatus ||
+                    (!roads?.routing_enabled
+                      ? "Дорожные маршруты сейчас недоступны."
+                      : "")}
+                </p>
+                {route && (
+                  <p>
+                    {n(route.distance_km, 2)} км · {n(route.minutes)} мин ·{" "}
+                    {route.source.label}
+                    <br />
+                    {route.office_ids
+                      .map(
+                        (id) =>
+                          roadEntries.find((o) => o.id === id)?.name || id,
+                      )
+                      .join(" → ")}
+                  </p>
+                )}
+              </section>
+            )}
+            <div className="map-heading">
+              <h3>Отделения по выбранным фильтрам</h3>
+              <button
+                type="button"
+                className="button button-subtle"
+                disabled={!filteredRoads.length}
+                onClick={exportRoads}
+              >
+                {selected.length ? "Выгрузить остановки" : "Выгрузить список"}
+              </button>
+            </div>
+            {filteredRoads.length ? (
+              <div className="table-wrap" tabIndex={0}>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Отделение</th>
+                      <th>Регион</th>
+                      <th>Широта и долгота</th>
+                      <th>Источник координат</th>
+                      <th>Действие</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredRoads.map((o) => {
+                      const point = localRoads?.offices.find(
+                        (entry) => entry.id === o.id,
+                      );
+                      return (
+                        <tr
+                          key={o.id}
+                          className={roadOffice === o.id ? "is-selected" : ""}
+                        >
+                          <th scope="row">
+                            {o.name} · {o.code}
+                            <br />
+                            <small>{o.address_label}</small>
+                          </th>
+                          <td>{regionName(o.region_id, data?.regions)}</td>
+                          <td>
+                            {point
+                              ? `${n(point.lat, 5)} · ${n(point.lon, 5)}`
+                              : roads
+                                ? "Нет координат"
+                                : "Нет сведений"}
+                          </td>
+                          <td>
+                            {point?.geography_source ? (
+                              <>
+                                <a
+                                  href={point.geography_source.url}
+                                  rel="noreferrer"
+                                >
+                                  {point.geography_source.label}
+                                </a>{" "}
+                                · {point.geography_source.as_of}
+                              </>
+                            ) : point ? (
+                              "Карточка отделения"
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              onClick={() => setRoadOffice(o.id)}
+                              aria-label={`Выбрать ${o.name}`}
+                            >
+                              {point ? "Показать на карте" : "Выбрать"}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              roads && (
+                <p className="map-note">По выбранным фильтрам отделений нет.</p>
+              )
+            )}
+          </section>
+        </>
+      )}
     </>
   );
 }
