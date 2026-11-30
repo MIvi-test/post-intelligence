@@ -49,6 +49,8 @@ services:
       PEI_OSRM_URL: ${PEI_OSRM_URL:-}
       PEI_OSRM_DATASET: ${PEI_OSRM_DATASET:-}
       PEI_OSM_TILE_URL: ${PEI_OSM_TILE_URL:-}
+      PEI_COPILOT_OLLAMA_URL: ${PEI_COPILOT_OLLAMA_URL:-}
+      PEI_COPILOT_OLLAMA_MODEL: ${PEI_COPILOT_OLLAMA_MODEL:-}
     networks: [database, app]
     depends_on:
       postgres:

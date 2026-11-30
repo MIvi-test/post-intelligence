@@ -70,10 +70,16 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     throw new Error(data.error || "Не удалось выполнить запрос.");
   return data as T;
 }
+const scenario = new URLSearchParams(location.search);
+
 function App() {
   const [options, setOptions] = useState<Options>();
-  const [budget, setBudget] = useState("60000");
-  const [months, setMonths] = useState("12");
+  const [budget, setBudget] = useState(
+    () => scenario.get("budget_rub") || "60000",
+  );
+  const [months, setMonths] = useState(
+    () => scenario.get("horizon_months") || "12",
+  );
   const [mode, setMode] = useState("optimize");
   const [included, setIncluded] = useState<string[]>([]);
   const [required, setRequired] = useState<string[]>([]);
@@ -88,7 +94,12 @@ function App() {
     })
       .then((data) => {
         setOptions(data);
-        setIncluded(data.candidates.map((item) => item.id));
+        const linkedOffice = scenario.get("office_id");
+        setIncluded(
+          data.candidates
+            .filter((item) => !linkedOffice || item.office_id === linkedOffice)
+            .map((item) => item.id),
+        );
         setStatus(`Каталог загружен · Набор данных ${data.dataset_id}`);
       })
       .catch((error) => {

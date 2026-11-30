@@ -1,0 +1,301 @@
+"""The assistant assembles evidence with the same permissions as the application."""
+
+from datetime import date, datetime, timedelta
+import re
+from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
+
+from demo.savings_portfolio_data import portfolio_candidates
+from demo.simulation_lab import compare_crews
+
+MODEL_VERSION = "pei-copilot/1"
+TOPICS = {
+    "attention": "Риски по отделениям",
+    "anomaly": "Перерасход и аномалии",
+    "portfolio": "Портфель экономии",
+    "forecast": "Прогноз отказов",
+    "staffing": "Численность бригад",
+    "works": "История работ",
+}
+RESOURCES = {
+    "electricity": ("электр", "квт"),
+    "heat": ("тепл", "отоплен", "гкал"),
+    "water": ("вод", "утеч"),
+    "gas": ("газ",),
+}
+
+
+def _topic(question):
+    patterns = (
+        ("portfolio", r"бюджет|портфел|окупаем|мероприят|инвестиц|экономи"),
+        ("staffing", r"бригад|поток заяв|очеред[ьи]"),
+        ("works", r"повтор\w+.*ремонт|работ\w+.*(выполн|провед)|ремонт|истори\w+ работ"),
+        ("anomaly", r"аномали|перерасход|отклонени|утечк|потреблен|тратит|расход"),
+        ("forecast", r"прогноз|отказ|вейбулл|через год|оборудован"),
+        ("attention", r"риск|внимани|ранжир|карт[аеуы]|приоритет|проблем"),
+    )
+    return next((topic for topic, pattern in patterns if re.search(pattern, question)), None)
+
+
+def _date(value):
+    if not isinstance(value, str):
+        raise ValueError("Укажите дату в формате ГГГГ-ММ-ДД.")
+    try:
+        result = date.fromisoformat(value)
+    except ValueError:
+        raise ValueError("Укажите дату в формате ГГГГ-ММ-ДД.") from None
+    if value != result.isoformat():
+        raise ValueError("Укажите дату в формате ГГГГ-ММ-ДД.")
+    return result
+
+
+def _url(path, **params):
+    return path + ("?" + urlencode(params) if params else "")
+
+
+def _source(label, href, dataset_id=None, version=None, **period):
+    return {"label": label, "href": href, "dataset_id": dataset_id, "version": version, "period": period}
+
+
+class Answer:
+    def __init__(self, topic, question):
+        self.question = question
+        self.data = {
+            "topic": topic, "summary": "", "facts": [], "hypotheses": [],
+            "recommendations": [], "missing_data": [], "model_version": MODEL_VERSION,
+            "mode": "template",
+        }
+
+    def fact(self, evidence_id, label, value, unit, source, *, office_id=None):
+        self.data["facts"].append({
+            "evidence_id": evidence_id, "label": label, "value": value, "unit": unit,
+            "source": source, "office_id": office_id,
+        })
+
+    def recommendation(self, action, evidence_id, *constraints):
+        self.data["recommendations"].append({
+            "action": action, "calculation_id": evidence_id, "constraints": list(constraints),
+        })
+
+    def missing(self, text):
+        if text not in self.data["missing_data"]:
+            self.data["missing_data"].append(text)
+
+
+class Copilot:
+    def __init__(self, web):
+        self.web = web
+        self.dataset = web.archive.manifest["dataset_id"]
+
+    def answer(self, payload):
+        if not isinstance(payload.get("question"), str):
+            raise ValueError("Введите вопрос помощнику.")
+        question = payload["question"].strip()
+        if not 1 <= len(question) <= 400:
+            raise ValueError("Введите вопрос длиной от 1 до 400 символов.")
+        normalized = question.casefold()
+        topic = payload.get("topic", "auto")
+        if not isinstance(topic, str) or topic not in ("auto", *TOPICS):
+            raise ValueError("Выберите тему из списка.")
+        self.web._require("energy.read")
+        topic = _topic(normalized) if topic == "auto" else topic
+        reply = Answer(topic, question)
+        if topic is None:
+            reply.data["summary"] = "Выберите тему или уточните вопрос по данным приложения."
+            reply.missing("Темы помощника: " + ", ".join(TOPICS.values()) + ".")
+            return reply
+
+        office_id = payload.get("office_id")
+        if office_id is not None and (not isinstance(office_id, str) or not 1 <= len(office_id) <= 100):
+            raise ValueError("Выберите отделение из списка.")
+        match = re.search(r"(?:\bdemo-ops-|\bопс\s*(?:№\s*)?)([0-9]{1,4})\b", normalized)
+        mentioned = f"DEMO-OPS-{int(match[1]):04d}" if match else None
+        if office_id and mentioned and office_id != mentioned:
+            raise ValueError("В вопросе и в форме указаны разные отделения.")
+        office_id = office_id or mentioned
+        office = self.web.office_card(office_id)["office"] if office_id else None
+        if office:
+            self.web._require("energy.read", office)
+        if topic in {"anomaly", "forecast", "works"} and not office:
+            available = self.web.registry.list_offices(limit=2, **self.web._scope_filters("energy.read"))
+            if len(available) == 1:
+                office = available[0]
+            else:
+                reply.data["summary"] = "Укажите отделение, чтобы получить расчёт по его данным."
+                reply.missing("Отделение для анализа.")
+                return reply
+        if topic in {"attention", "anomaly", "forecast"} and office and office["id"] not in self.web.archive.offices:
+            reply.data["summary"] = "Для выбранного отделения пока нет архивного ряда для этого сценария."
+            reply.missing("История показаний или снимок оборудования за сопоставимый период.")
+            reply.fact("office", "Карточка отделения", office["name"], None,
+                       _source("Реестр ОПС", _url("/registry", id=office["id"])), office_id=office["id"])
+            return reply
+        handlers = {
+            "attention": self._attention, "anomaly": self._anomaly, "portfolio": self._portfolio,
+            "forecast": self._forecast, "staffing": self._staffing, "works": self._works,
+        }
+        handlers[topic](reply, payload, normalized, office)
+        return reply
+
+    def _attention(self, reply, payload, question, office):
+        region = payload.get("region_id")
+        if region is not None and (not isinstance(region, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", region)):
+            raise ValueError("Укажите код региона из реестра.")
+        as_of = _date(payload["as_of"]).isoformat() if "as_of" in payload else None
+        overview = self.web.infrastructure_overview({"as_of": [as_of]})
+        available = (row for row in overview["offices"] if (not office or row["id"] == office["id"])
+                     and (not region or row["region_id"] == region) and row["expected_failures"] is not None)
+        rows = sorted(available, key=lambda row: (-row["expected_failures"], row["id"]))[:5]
+        reply.data["summary"] = "Отделения с наибольшим ожидаемым числом первых отказов в доступной выборке."
+        for row in rows:
+            key = f"risk-{row['id']}"
+            source = _source("Прогноз по ОПС", _url("/simulation/office", office_id=row["id"], as_of=overview["as_of"]),
+                             self.dataset, as_of=overview["as_of"], horizon_days=overview["horizon_days"])
+            reply.fact(key, "Ожидаемое число первых отказов", row["expected_failures"],
+                       "отказов", source, office_id=row["id"])
+            reply.fact(f"coverage-{row['id']}", "Покрытие расчётом по весу критичности",
+                       row["coverage"] * 100, "%", source, office_id=row["id"])
+        if rows:
+            reply.recommendation("Откройте прогноз по отделению и проверьте оборудование с наибольшим риском.",
+                                 f"risk-{rows[0]['id']}", "Прогноз использует синтетический архив.")
+        else:
+            reply.missing("Доступные отделения со снимком оборудования в выбранной области.")
+
+    def _anomaly(self, reply, payload, question, office):
+        resource = payload.get("resource") or next((key for key, words in RESOURCES.items()
+                                                   if any(re.search(r"\b" + word, question) for word in words)), "electricity")
+        if not isinstance(resource, str) or resource not in RESOURCES:
+            raise ValueError("Выберите электричество, тепло, воду или газ.")
+        end = _date(payload["end"]) if "end" in payload else self.web.archive.end
+        start = _date(payload["start"]) if "start" in payload else max(self.web.archive.start, end - timedelta(days=30))
+        bounds = {"office_id": office["id"], "resource": resource, "start": start.isoformat(), "end": end.isoformat()}
+        result = self.web.daily_diagnosis(bounds)
+        analysis = result["analysis"]
+        status = analysis["status"]
+        explanation = {
+            "available": "Диагностика рассчитана по сопоставимой истории за выбранный период.",
+            "low_confidence": "Истории недостаточно для уверенной суточной диагностики.",
+            "unavailable": "Для надёжной суточной диагностики не хватает наблюдений.",
+            "not_applicable": "В архиве этого отделения выбранный ресурс отсутствует.",
+        }
+        reply.data["summary"] = explanation[status]
+        if status != "available":
+            reply.missing("Проверенные суточные показания и сопоставимые факторы расхода.")
+        link = _url("/anomalies", **bounds)
+        source = _source("Суточная диагностика", link, self.dataset, analysis.get("model_version"),
+                         start=bounds["start"], end_exclusive=bounds["end"])
+        if status == "available":
+            reply.fact("episode-count", "Эпизоды превышения порога модели", len(analysis["episodes"]),
+                       "эпизодов", source, office_id=office["id"])
+        for number, card in enumerate(result["recommendations"][:5], 1):
+            if card["status"] != "potential":
+                reply.missing("Полные проверенные показания и история для оценки всех дней.")
+                continue
+            observation = card["observation"]
+            episode_source = {**source, "period": card["period"]}
+            key = f"episode-{number}"
+            reply.fact(key, "Суммарное превышение над базой", observation["excess"],
+                       card["unit"], episode_source, office_id=office["id"])
+            if observation["residual_cost_rub"] is not None:
+                reply.fact(f"cost-{number}", "Оценка по переменному тарифу", observation["residual_cost_rub"],
+                           "₽", episode_source, office_id=office["id"])
+            else:
+                reply.missing("Переменный тариф на весь эпизод.")
+            reply.data["hypotheses"].append({
+                "text": card["hypothesis"], "support": [key],
+                "contradictions": [], "limitations": ["Причину нужно проверить на месте."],
+            })
+            reply.recommendation(card["action"]["summary"], key, *card["action"]["checks"])
+
+    def _portfolio(self, reply, payload, question, office):
+        budget = payload.get("budget_rub")
+        if budget is None:
+            match = re.search(r"(?<![\d.,])([0-9]+(?:[ \u00a0][0-9]{3})*(?:[.,][0-9]{1,2})?)\s*(?:₽|руб\w*)", question)
+            budget = re.sub(r"\s", "", match[1]).replace(",", ".") if match else None
+        if budget is None:
+            reply.data["summary"] = "Укажите бюджет для подбора мероприятий."
+            reply.missing("Бюджет в рублях, например «50 000 ₽».")
+            return
+        allowed = [row["id"] for row in self.web.offices if not office or row["id"] == office["id"]]
+        candidates = portfolio_candidates(allowed)
+        if not candidates:
+            reply.data["summary"] = "В каталоге нет мероприятий для выбранной области доступа."
+            reply.missing("Мероприятия с оценкой капитальных затрат и годовой экономии.")
+            return
+        args = {"mode": "optimize", "budget_rub": budget, "horizon_months": payload.get("horizon_months", 12),
+                "candidate_ids": [row["id"] for row in candidates], "required_ids": []}
+        result = self.web.savings_portfolio(args)
+        params = {"budget_rub": result["budget_rub"], "horizon_months": result["horizon_months"]}
+        if office:
+            params["office_id"] = office["id"]
+        source = _source("Портфель экономии", _url("/savings-portfolio", **params), self.dataset,
+                         result["model_version"], horizon_months=result["horizon_months"])
+        reply.data["summary"] = "Подбор в пределах бюджета по чистому эффекту за расчётный горизонт."
+        for key, label in (("budget_rub", "Бюджет"), ("capex_rub", "Вложения в выбранные меры"),
+                           ("horizon_net_effect_rub", "Чистый эффект за горизонт")):
+            reply.fact(key, label, result[key], "₽", source)
+        for row in result["selected"]:
+            reply.fact(f"measure-{row['id']}", row["title"], row["annual_net_savings_rub"],
+                       "₽/год", source, office_id=row["office_id"])
+        if result["selected"]:
+            reply.recommendation("Сверьте вложения и годовой эффект с фактическими тарифами и сметой.",
+                                 "horizon_net_effect_rub", "Каталог содержит демонстрационные оценки.")
+        else:
+            reply.missing("Меры с положительным эффектом на выбранном горизонте в пределах бюджета.")
+
+    def _forecast(self, reply, payload, question, office):
+        as_of = _date(payload["as_of"]).isoformat() if "as_of" in payload else self.web.office_simulation.date_max
+        result = self.web.simulate_office({"office_id": office["id"], "as_of": as_of})
+        value = result["baseline"]["analytical"]["expected_failures"]
+        source = _source("Прогноз по ОПС", _url("/simulation/office", office_id=office["id"], as_of=as_of),
+                         self.dataset, result["versions"].get("analytical"), as_of=as_of, **result["period"])
+        reply.data["summary"] = "Прогноз первых отказов оборудования на год по выбранному снимку."
+        reply.fact("failures", "Ожидаемое число первых отказов", value, "отказов", source, office_id=office["id"])
+        reply.fact("assets", "Позиции оборудования в прогнозе", len(result["asset_catalog"]),
+                   "позиций", source, office_id=office["id"])
+        reply.recommendation("Откройте прогноз, чтобы сравнить базу со сценарием замены конкретной позиции.",
+                             "failures", "Модель использует возраст и нормативный срок службы оборудования.")
+
+    def _staffing(self, reply, payload, question, office):
+        arrival = payload.get("arrival_rate")
+        if arrival is None:
+            match = re.search(r"(?<![\d.,])([0-9]{1,4}(?:[.,][0-9]{1,3})?)\s*заяв", question)
+            arrival = float(match[1].replace(",", ".")) if match else None
+        crews = payload.get("crews", 4)
+        result = compare_crews({"crews": crews, "arrival_rate": arrival})
+        analysis = result["variant"]["analytical"]
+        best = analysis["best_crews"]
+        params = {"crews": crews}
+        if arrival is not None:
+            params["arrival_rate"] = arrival
+        source = _source("Лаборатория сценариев", _url("/simulation", **params) + "#staffing",
+                         result["snapshot_id"], result["versions"]["analytical"], **result["period"])
+        reply.data["summary"] = "Оценка численности по демонстрационной модели ремонтной очереди."
+        reply.fact("arrival-rate", "Входящий поток в модели", result["comparison"]["arrival_rate"]["variant"]["value"],
+                   "заявок/раб. день", source)
+        if best is not None:
+            option = next(row for row in analysis["options"] if row["crews"] == best)
+            reply.fact("best-crews", "Число бригад с минимальными полными затратами", best, "бригад", source)
+            reply.fact("daily-cost", "Полные затраты при этом числе бригад",
+                       option["total_cost"], "₽/раб. день", source)
+            reply.recommendation("Сверьте поток заявок, скорость обслуживания и простой с рабочими данными.",
+                                 "best-crews", "В модели используются демонстрационные ставки и поток.")
+        else:
+            reply.missing("В диапазоне 3–11 бригад нет устойчивого варианта для такого потока.")
+        reply.missing("Производительность бригад и стоимость простоя на рабочих данных.")
+
+    def _works(self, reply, payload, question, office):
+        today = datetime.now(ZoneInfo(office["timezone"])).date()
+        end = _date(payload["end"]) if "end" in payload else today + timedelta(days=1)
+        start = _date(payload["start"]) if "start" in payload else end - timedelta(days=90)
+        params = {"office_id": office["id"], "start": start.isoformat(), "end": end.isoformat()}
+        results = self.web.work_list({key: [value] for key, value in params.items()})
+        source = _source("Календарь работ", _url("/operations", **params),
+                         start=params["start"], end_exclusive=params["end"])
+        rows = results["works"]
+        reply.data["summary"] = "Работы по выбранному отделению за указанный период."
+        reply.fact("works-total", "Работы в календаре", len(rows), "работ", source, office_id=office["id"])
+        for number, work in enumerate(rows[:5], 1):
+            work_source = {**source, "href": _url("/operations", **params, work_id=work["id"], planned_day=work["planned_day"])}
+            reply.fact(f"work-{number}", "Запись календаря", work["title"], None, work_source, office_id=office["id"])
+        reply.missing("Сопоставимые показания после работ для вывода о повторении расхода.")

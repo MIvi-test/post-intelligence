@@ -50,6 +50,13 @@ def compare_crews(payload):
                 raise ValueError(message)
             limits[field] = value
 
+    arrival_rate = payload.get("arrival_rate")
+    if arrival_rate is not None:
+        if (type(arrival_rate) not in (int, float) or not math.isfinite(arrival_rate)
+                or not 0 < arrival_rate <= 1000):
+            raise ValueError("Поток должен быть больше нуля и не выше 1000 заявок за рабочий день.")
+        limits["planned"] = arrival_rate
+
     return run(_snapshot("demo-staffing", "staffing-acceptance/1", []),
                {"inputs": {"crews": crews, **limits}}, analyze)
 

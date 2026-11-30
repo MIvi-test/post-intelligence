@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import argparse
 import csv
 import json
+import logging
 import os
 from pathlib import Path
 
@@ -19,6 +20,8 @@ import uvicorn
 from backend.analytics.archive import DemoArchive
 from backend.database import Database, DatabaseError, IntegrityError
 from demo.access import AccountConflict, InvalidCredentials
+from demo.copilot import Copilot
+from demo.copilot_model import CopilotModel
 from demo.energy_web import MAX_BODY, PUBLIC_PATHS, REQUEST_ACTOR, SESSION_COOKIE, STATIC_FILES, STATIC_ROOT, WebDemo
 from demo.energy_workflow import _encode
 from demo.office_registry import OfficeConflict
@@ -35,15 +38,26 @@ from demo.simulation_office import ReplayUnavailable
 
 _FRONTEND_PAGES = {
     "/": "resources.html",
+    "/anomalies": "anomalies.html",
+    "/automation": "automation.html",
+    "/copilot": "copilot.html",
+    "/incidents": "incidents.html",
     "/infrastructure-map": "index.html",
     "/login": "login.html",
+    "/navigation": "navigation.html",
     "/office-energy": "office-energy.html",
+    "/operations": "operations.html",
     "/passport": "passport.html",
-    "/savings-portfolio": "savings-portfolio.html",
     "/registry": "registry.html",
+    "/registry/settings": "registry-settings.html",
+    "/savings-portfolio": "savings-portfolio.html",
     "/simulation": "simulation.html",
-    "/simulation/office": "office-forecast.html",
+    "/simulation/closure": "simulation-scenarios.html",
+    "/simulation/crisis": "simulation-scenarios.html",
     "/simulation/history": "simulation-history.html",
+    "/simulation/modernization": "simulation-scenarios.html",
+    "/simulation/monte-carlo": "simulation-scenarios.html",
+    "/simulation/office": "office-forecast.html",
 }
 _NOT_READY = {"error": "Хранилище PostgreSQL недоступно."}
 _POLICIES = {
@@ -95,6 +109,9 @@ def create_app(web, public_origin=None):
     # The domain uses one connection per store and mutable preview state.
     # Serialize domain calls on this instance, including each multi-store operation.
     guard = anyio.Lock()
+    copilot = Copilot(web)
+    language_model = CopilotModel()
+    log = logging.getLogger("uvicorn.error")
     policies = dict(_POLICIES)
     if web.road_routing.tile_origin:
         policies["Content-Security-Policy"] += f"; img-src 'self' {web.road_routing.tile_origin}"
@@ -114,7 +131,7 @@ def create_app(web, public_origin=None):
             response.headers[key] = value
         return response
 
-    def dispatch(request, handler, body, public):
+    def dispatch(request, handler, body, public, *, raw=False):
         auth = web.auth
         token = request.cookies.get(SESSION_COOKIE)
         try:
@@ -148,7 +165,7 @@ def create_app(web, public_origin=None):
                 result = handler(request, payload)
             else:
                 result = handler(request)
-            return result if isinstance(result, Response) else _json(result)
+            return result if raw or isinstance(result, Response) else _json(result)
         except InvalidCredentials:
             return _reject(401, "Неверное имя пользователя или пароль.")
         except PermissionError as error:
@@ -168,17 +185,21 @@ def create_app(web, public_origin=None):
         finally:
             REQUEST_ACTOR.reset(context)
 
-    def add(path, method, handler, *, public=False):
+    def add(path, method, handler, *, public=False, max_body=MAX_BODY, after=None):
         async def endpoint(request: Request):
             body = None
             if method == "POST":
                 body = bytearray()
                 async for chunk in request.stream():
-                    if len(body) + len(chunk) > MAX_BODY:
+                    if len(body) + len(chunk) > max_body:
                         return _reject(413, "Пустой или слишком большой запрос.")
                     body.extend(chunk)
             async with guard:
-                return await anyio.to_thread.run_sync(dispatch, request, handler, body, public)
+                call = lambda: dispatch(request, handler, body, public, raw=after is not None)
+                result = await anyio.to_thread.run_sync(call)
+            if after is not None and not isinstance(result, Response):
+                return await after(request, body, result)
+            return result
 
         api.add_api_route(path, endpoint, methods=[method], name=method.lower() + path)
 
@@ -192,10 +213,37 @@ def create_app(web, public_origin=None):
 
     api.add_api_route("/healthz", health, methods=["GET"])
 
+    async def finish_copilot(request, body, answer):
+        decision = await anyio.to_thread.run_sync(language_model.refine, answer)
+        if decision and decision[0] == "topic":
+            def retry():
+                def answer_with_topic(_, payload):
+                    return copilot.answer({**payload, "topic": decision[1]})
+                return dispatch(request, answer_with_topic, body, False, raw=True)
+
+            async with guard:
+                answer = await anyio.to_thread.run_sync(retry)
+            if isinstance(answer, Response):
+                return answer
+        facts = answer.data["facts"]
+        if decision:
+            answer.data.update(mode="ollama", language_model=language_model.model)
+        indexes = decision[1] if decision and decision[0] == "highlights" else range(min(3, len(facts)))
+        answer.data["highlights"] = [facts[index]["evidence_id"] for index in indexes]
+        log.info("copilot topic=%s mode=%s evidence_count=%s",
+                 answer.data["topic"] or "unknown", answer.data["mode"], len(facts))
+        return _json(answer.data)
+
+    add("/api/copilot/answer", "POST", lambda _, payload: copilot.answer(payload),
+        max_body=8192, after=finish_copilot)
+
     for path, (filename, content_type) in STATIC_FILES.items():
         page = frontend / _FRONTEND_PAGES[path] if path in _FRONTEND_PAGES else None
         if page is None or not page.is_file():
             page = STATIC_ROOT / filename
+        if path == "/copilot" and not page.is_file():
+            add(path, "GET", lambda _: _reject(503, "Соберите интерфейс приложения через npm или Compose."))
+            continue
         add(path, "GET", lambda request, page=page, content_type=content_type: FileResponse(
             page, media_type=content_type,
         ), public=path in PUBLIC_PATHS)

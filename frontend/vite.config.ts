@@ -4,6 +4,14 @@ import { defineConfig } from "vite";
 
 const pages = [
   "index",
+  "copilot",
+  "automation",
+  "operations",
+  "incidents",
+  "navigation",
+  "registry-settings",
+  "anomalies",
+  "simulation-scenarios",
   "login",
   "registry",
   "office-forecast",
