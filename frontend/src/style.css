@@ -1,0 +1,4 @@
+.road-map { height: 24rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--paper-muted); z-index: 0; }
+.road-selection { display: grid; gap: .8rem; justify-items: start; }
+.road-selection li { margin: .35rem 0; }
+.road-selection li button { margin-left: .5rem; }
