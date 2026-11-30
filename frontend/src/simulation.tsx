@@ -196,7 +196,12 @@ function Lab() {
       return "system";
     }
   });
-  const [crews, setCrews] = useState("3");
+  const [crews, setCrews] = useState(
+    () => new URLSearchParams(location.search).get("crews") || "3",
+  );
+  const [arrival, setArrival] = useState(
+    () => new URLSearchParams(location.search).get("arrival_rate") || "",
+  );
   const [budget, setBudget] = useState("");
   const [sla, setSla] = useState("");
   const [years, setYears] = useState("5");
@@ -228,6 +233,7 @@ function Lab() {
     const body: Record<string, number> = isStaff
       ? { crews: Number(crews) }
       : { extra_years: Number(years) };
+    if (isStaff && arrival !== "") body.arrival_rate = Number(arrival);
     if (isStaff && budget !== "") body.budget = Number(budget);
     if (isStaff && sla !== "") body.max_wait_breach = Number(sla) / 100;
     setBusy(true);
@@ -382,6 +388,18 @@ function Lab() {
                   required
                   value={crews}
                   onChange={(event) => setCrews(event.target.value)}
+                />
+              </label>
+              <label className="field">
+                Поток заявок за рабочий день
+                <input
+                  type="number"
+                  min="0.001"
+                  max="1000"
+                  step="any"
+                  placeholder="10"
+                  value={arrival}
+                  onChange={(event) => setArrival(event.target.value)}
                 />
               </label>
               <label className="field">

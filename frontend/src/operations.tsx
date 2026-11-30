@@ -293,7 +293,15 @@ function Operations() {
       if (!selected) return;
       const linked = linkedOffice === selected.id && linkedWork && /^\d{4}-\d{2}-\d{2}$/.test(linkedDay)
         && Number.isFinite(new Date(linkedDay + "T12:00:00Z").getTime());
-      const dates = linked ? { start: linkedDay, end: addDays(linkedDay, 1) } : periodDates(selected.timezone || moscow, 7);
+      const params = new URLSearchParams(location.search);
+      const start = params.get("start");
+      const end = params.get("end");
+      const requestedDays = start && end ? (Date.parse(end) - Date.parse(start)) / 86400000 : 0;
+      const dates = linked
+        ? { start: linkedDay, end: addDays(linkedDay, 1) }
+        : linkedOffice === selected.id && start && end && /^\d{4}-\d{2}-\d{2}$/.test(start)
+          && /^\d{4}-\d{2}-\d{2}$/.test(end) && requestedDays > 0 && requestedDays <= 366
+          ? { start, end } : periodDates(selected.timezone || moscow, 7);
       const selection = { office_id: selected.id, status: "", ...dates };
       change(selection);
       await refresh(selection, selected.timezone, linked && linkedWork ? { id: linkedWork, open: true } : undefined);

@@ -25,6 +25,7 @@ const NAV_GROUPS = [
     items: [
       { href: "/", label: "Энергообзор", icon: "overview", match: (p) => p === "/" },
       { href: "/infrastructure-map", label: "Карта ОПС", icon: "map", match: (p) => p === "/infrastructure-map" },
+      { href: "/copilot", label: "ИИ-помощник", icon: "overview", match: (p) => p === "/copilot" },
     ],
   },
   {

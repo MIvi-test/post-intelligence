@@ -661,6 +661,12 @@ function App() {
                     </div>
                   ))}
               </dl>
+              <a
+                className="button button-subtle"
+                href={`/copilot?${new URLSearchParams({ office_id: office.id })}`}
+              >
+                Спросить помощника
+              </a>{" "}
               {!office.dataset_id && office.status !== "archived" && (
                 <a
                   className="button button-subtle"

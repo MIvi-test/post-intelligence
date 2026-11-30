@@ -53,6 +53,7 @@ MAX_PREVIEWS = 12
 STATIC_ROOT = Path(__file__).resolve().with_name("web_static")
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/copilot": ("copilot.html", "text/html; charset=utf-8"),
     "/openapi.yaml": ("openapi.yaml", "application/yaml; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
