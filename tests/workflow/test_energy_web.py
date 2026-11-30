@@ -90,6 +90,21 @@ class WebImportTest(unittest.TestCase):
             self.assertEqual(baseline["assets"], variant["assets"])
             self.assertEqual((baseline["planned"], variant["planned"]), (2, 2))
 
+    def test_recovery_scope_uses_paired_archive_sample(self):
+        with DemoArchive(ARCHIVE) as archive:
+            app = WebDemo.__new__(WebDemo)
+            app.archive = archive
+            params = {"seed": 183, "n": 30, "repair_low": 1, "repair_high": 2, "delay": 1,
+                      "sla": 2, "loss_rate": 100, "budget": 250, "scope": {"region_id": "r"}}
+            with patch.object(app, "_scoped_offices", return_value=[{"id": "DEMO-OPS-0001", "region_id": "r", "group_id": "g"}]):
+                result = app.simulate_recovery(params)
+                again = app.simulate_recovery(params)
+            self.assertTrue(result["sample"])
+            self.assertEqual({row["office_id"] for row in result["sample"]}, {"DEMO-OPS-0001"})
+            self.assertEqual(result["scope"]["incident_count"], len(result["sample"]))
+            self.assertEqual(result["metrics"], again["metrics"])
+            self.assertEqual(result["metrics"]["restoration"]["delta"]["mean"], 1)
+
     def test_create_office_resolves_verified_address_and_preserves_source(self):
         with DemoArchive(ARCHIVE) as archive:
             app = WebDemo(archive)

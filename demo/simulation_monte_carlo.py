@@ -3,7 +3,7 @@
 from backend.simulation import monte_carlo
 
 
-def compare_recovery(payload):
+def compare_recovery(payload, *, scoped=None):
     """Evaluate one synthetic repair under a shared draw for each scenario pair."""
     if not isinstance(payload, dict):
         raise ValueError("Ожидаются параметры сценария.")
@@ -25,6 +25,10 @@ def compare_recovery(payload):
 
     def evaluate(state, draws, check):
         check()
+        if scoped is not None:
+            sample = scoped["incidents"][min(int(draws["sample"] * len(scoped["incidents"])), len(scoped["incidents"]) - 1)]
+            hours = sample["restoration_hours"] + state["delay_hours"]
+            return {"restoration": hours, "loss": hours * sample["loss_per_hour"]}
         hours = draws["repair_hours"] + state["delay_hours"]
         return {"restoration": hours, "loss": hours * state["loss_per_hour"]}
 
@@ -32,11 +36,11 @@ def compare_recovery(payload):
         {"delay_hours": 0, "loss_per_hour": values["loss_rate"]},
         {"delay_hours": values["delay"], "loss_per_hour": values["loss_rate"]},
         evaluate,
-        distributions={"repair_hours": {"kind": "uniform", "low": values["repair_low"],
-                                         "high": values["repair_high"]}},
+        distributions=({"sample": {"kind": "uniform", "low": 0, "high": 1}} if scoped is not None else
+                       {"repair_hours": {"kind": "uniform", "low": values["repair_low"], "high": values["repair_high"]}}),
         metrics={"restoration": {"unit": "hour", "threshold": values["sla"]},
                  "loss": {"unit": "RUB", "threshold": values["budget"]}},
-        seed=seed, n=n, evaluation_version="synthetic-recovery/1", max_runs=1000,
+        seed=seed, n=n, evaluation_version="archive-recovery/1" if scoped is not None else "synthetic-recovery/1", max_runs=1000,
     )
     result.update({
         "snapshot_id": "demo-monte-carlo", "snapshot_version": "1",
@@ -50,4 +54,12 @@ def compare_recovery(payload):
             "Simulation frequencies describe these assumptions, not measured real-world probabilities.",
         ],
     })
+    if scoped is not None:
+        result["snapshot_id"] = f"{scoped['source']['id']}:recovery"
+        result["sources"] = [scoped["source"]]
+        result["scope"] = scoped["scope"]
+        result["sample"] = scoped["incidents"]
+        result["assumptions"] = ["Равновероятная выборка с возвращением из архивных аварий выбранных ОПС; для каждой пары используются одна и та же длительность восстановления и оценка потерь.",
+                                 "Вариант добавляет заданную задержку; потери равны длительности с задержкой, умноженной на архивную оценку потерь в час.",
+                                 "Частоты относятся к этой выборке и допущениям, а не являются вероятностями для будущих аварий."]
     return result

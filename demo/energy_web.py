@@ -430,6 +430,28 @@ class WebDemo:
             "source": {"id": self.archive.manifest["dataset_id"], "origin": "synthetic", "table": "incidents.csv",
                        "sha256": self.archive.manifest["files"]["incidents.csv"]["sha256"]}})
 
+    def simulate_recovery(self, payload):
+        from demo.simulation_monte_carlo import compare_recovery
+        from demo.workflow_bridge import archive_rows
+        request = dict(payload)
+        selection = request.pop("scope", None)
+        if selection is None:
+            return compare_recovery(request)
+        rows = self._simulation_scope_offices(selection)
+        ids = {row["id"] for row in rows}
+        incidents = [{"id": row["id"], "office_id": row["office_id"],
+                      "restoration_hours": float(row["restoration_minutes"]) / 60,
+                      "loss_per_hour": float(row["estimated_loss_rate_rub_hour"])}
+                     for row in archive_rows(self.archive, "incidents")
+                     if row["office_id"] in ids and row["restoration_minutes"]
+                     and row["estimated_loss_rate_rub_hour"]]
+        if not incidents:
+            raise ValueError("Для выбранных ОПС нет архивных аварий с длительностью восстановления и оценкой потерь.")
+        return compare_recovery(request, scoped={"incidents": incidents,
+            "scope": {**selection, "office_ids": [row["id"] for row in rows], "incident_count": len(incidents)},
+            "source": {"id": self.archive.manifest["dataset_id"], "origin": "synthetic", "table": "incidents.csv",
+                       "sha256": self.archive.manifest["files"]["incidents.csv"]["sha256"]}})
+
     def simulation_office_assets(self, query):
         office_id = query.get("office_id", [""])[0]
         self._require_simulation_office(office_id)
