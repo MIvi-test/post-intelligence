@@ -11,6 +11,7 @@ from uuid import uuid4
 from backend.database import install_schema, write_transaction
 from backend.simulation.navigation import MAX_JOBS, compare_routes
 from demo.operations import WorkConflict
+from demo.road_routing import RoadRoutingInputError, RoadRoutingUnavailable
 
 
 _SCHEMA = """
@@ -216,12 +217,24 @@ class IncidentService:
         ) or len(set(ids)) != len(ids):
             raise ValueError(f"Выберите от 1 до {MAX_JOBS} разных инцидентов.")
         start = self.app._work_office(payload["start_office_id"])
+        scope_type = payload.get("scope_type")
+        if scope_type not in ("group", "region"):
+            raise ValueError("???????? ?????????? ???????????? ???????: ?????? ??? ??????? ????.")
+        scope_field = "group_id" if scope_type == "group" else "region_id"
+        scope_value = start.get(scope_field)
+        if not scope_value:
+            raise ValueError("??? ???? ?? ??????? ????????? ?????????? ???????????? ? ???????.")
+        def check_scope(office):
+            # Group identifiers are only meaningful within a region.
+            if office.get("region_id") != start.get("region_id") or office.get(scope_field) != scope_value:
+                raise ValueError("????? ????????? ??? ????????? ?????????? ???????????? ???????.")
         coords = {start["id"]: self._point(start)}
         now = datetime.now(timezone.utc)
         jobs = []
         for incident_id in ids:
             row = self._get(incident_id)
             office = self.app._work_office(row["office_id"])
+            check_scope(office)
             if office["status"] == "archived" or row["work_status"] not in _DISPATCHABLE:
                 raise ValueError("В маршрут можно включать только доступные незавершённые выезды.")
             coords[office["id"]] = self._point(office)
@@ -248,7 +261,24 @@ class IncidentService:
                            "Сценарий для одной доступной демонстрационной бригады. План служит диспетчеру для сравнения.",
                        ]},
         })
+        result["service_area"] = {"type": scope_type, "value": scope_value, "region_id": start["region_id"]}
+        result["map"] = {"points": [{"id": key, "lat": value[0], "lon": value[1]} for key, value in coords.items()],
+                         "plans": {}, "tile_url": self.app.road_routing.tile_url}
         if result["status"] == "succeeded":
+            for choice in ("shortest", "economic"):
+                ordered = [start["id"]] + [step["node"] for step in result["plans"][choice]["steps"]]
+                # Repeated visits at one office do not require a separate road segment.
+                ordered = [node for index, node in enumerate(ordered) if index == 0 or node != ordered[index - 1]]
+                try:
+                    if len(ordered) < 2:
+                        raise RoadRoutingInputError("??? ?????? ????????? ? ????? ????.")
+                    # Route service currently limits points and requires unique offices.
+                    if len(set(ordered)) != len(ordered):
+                        raise RoadRoutingInputError("??????? ???????? ???????? ?????????; ???????? ????????? ??????????.")
+                    points = [{"id": node, "lat": coords[node][0], "lon": coords[node][1]} for node in ordered]
+                    result["map"]["plans"][choice] = self.app.road_routing.route(points, preserve_order=True)
+                except (RoadRoutingInputError, RoadRoutingUnavailable) as exc:
+                    result["map"]["plans"][choice] = {"unavailable": str(exc)}
             versions = {}
             assignable = True
             for job in jobs:
@@ -260,7 +290,7 @@ class IncidentService:
             if not assignable:
                 result["assignment_unavailable"] = "Назначение недоступно: проверьте статус работ и право назначения во всех отделениях."
                 return result
-            snapshot = {"versions": versions, "plans": {
+            snapshot = {"service_area": result["service_area"], "start_office_id": start["id"], "versions": versions, "plans": {
                 choice: [step["id"] for step in result["plans"][choice]["steps"]]
                 for choice in ("shortest", "economic")
             }}
@@ -292,6 +322,16 @@ class IncidentService:
             # Recheck authority even on a retry, including archived-office checks.
             for entry in snapshot["versions"].values():
                 self.app._work_office(entry["office_id"], writing=True, action="operations.assign")
+            area = snapshot.get("service_area")
+            if not area:
+                raise WorkConflict("?????? ?? ???????? ?????????? ????????????. ????????? ?????? ??????.")
+            if area:
+                base = self.app._work_office(snapshot["start_office_id"])
+                field = "group_id" if area["type"] == "group" else "region_id"
+                for office_id in [base["id"], *(entry["office_id"] for entry in snapshot["versions"].values())]:
+                    office = self.app._work_office(office_id)
+                    if office.get("region_id") != area["region_id"] or office.get(field) != area["value"]:
+                        raise WorkConflict("?????????? ???????????? ??????????. ????????? ?????? ??????.")
             previous = plan["assignment"]
             if previous is not None:
                 if previous["choice"] != choice or previous["assignee"] != assignee:

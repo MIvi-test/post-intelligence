@@ -72,7 +72,7 @@ class RoadRouting:
             raise RoadRoutingUnavailable("OSRM вернул ошибку.")
         return payload
 
-    def route(self, offices):
+    def route(self, offices, *, preserve_order=False):
         if not self.routing_enabled:
             raise RoadRoutingUnavailable("Сервис OSRM не настроен.")
         if not isinstance(offices, list) or not 2 <= len(offices) <= 8:
@@ -94,6 +94,8 @@ class RoadRouting:
             coords.append((lon, lat))
         points = ";".join(f"{lon:.7f},{lat:.7f}" for lon, lat in coords)
         radiuses = ";".join(["1000"] * len(coords))
+        if preserve_order:
+            return self._ordered_route(ids, coords, list(range(len(ids))), radiuses)
         matrix = self._request(f"/table/v1/driving/{points}?annotations=duration&radiuses={radiuses}").get("durations")
         n = len(ids)
         if (not isinstance(matrix, list) or len(matrix) != n or
@@ -132,6 +134,9 @@ class RoadRouting:
         order.append(manager.IndexToNode(index))
         if any(matrix[a][b] is None for a, b in zip(order, order[1:])):
             raise RoadRoutingInputError("Для выбранных точек дорожный маршрут недоступен.")
+        return self._ordered_route(ids, coords, order, radiuses)
+
+    def _ordered_route(self, ids, coords, order, radiuses):
         ordered_points = ";".join(f"{coords[i][0]:.7f},{coords[i][1]:.7f}" for i in order)
         routes = self._request(f"/route/v1/driving/{ordered_points}?overview=full&geometries=geojson&radiuses={radiuses}").get("routes")
         try:
@@ -140,6 +145,7 @@ class RoadRouting:
             coordinates = geometry["coordinates"]
             if (geometry["type"] != "LineString" or not isinstance(coordinates, list) or len(coordinates) < 2
                     or any(not isinstance(p, list) or len(p) != 2 or any(isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) for x in p) for p in coordinates)
+                    or any(not -180 <= p[0] <= 180 or not -90 <= p[1] <= 90 for p in coordinates)
                     or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0 for v in (duration, distance))):
                 raise ValueError
         except (TypeError, KeyError, IndexError, ValueError):

@@ -35,9 +35,13 @@ class IncidentTests(unittest.TestCase):
                 created = service.create_work(payload)["incident"]
                 self.assertEqual(service.create_work(payload)["incident"]["work_id"], created["work_id"])
                 self.assertEqual(len(app.operations.list_work(office_id=office)), 1)
-                route_request = {"incident_ids": [incident["id"]], "start_office_id": office}
+                route_request = {"incident_ids": [incident["id"]], "start_office_id": office, "scope_type": "region"}
                 result = service.compare_routes(route_request)
                 self.assertEqual(result["status"], "succeeded")
+                self.assertEqual(result["service_area"]["value"], app.registry.get(office)["region_id"])
+                self.assertIn("unavailable", result["map"]["plans"]["shortest"])
+                with self.assertRaisesRegex(ValueError, "??????????"):
+                    service.compare_routes({**route_request, "scope_type": "invalid"})
                 self.assertEqual(result["inputs"]["jobs"][0]["id"], created["work_id"])
                 with patch.object(app, "_work_rights", return_value={"allowed_transitions": []}):
                     restricted = service.compare_routes(route_request)
@@ -46,6 +50,12 @@ class IncidentTests(unittest.TestCase):
                 self.assertIn("assignment_unavailable", restricted)
                 stale = service.compare_routes(route_request)
                 request = {"plan_id": result["assignment_plan_id"], "choice": "economic", "assignee": "crew-1"}
+                original_office = app._work_office
+                def moved_office(office_id, **kwargs):
+                    return {**original_office(office_id, **kwargs), "region_id": "moved-region"}
+                with patch.object(app, "_work_office", side_effect=moved_office):
+                    with self.assertRaisesRegex(WorkConflict, "??????????"):
+                        service.assign_route(request)
                 assigned = service.assign_route(request)
                 self.assertEqual(assigned["works"][0]["id"], created["work_id"])
                 self.assertEqual(service.assign_route(request), assigned)
@@ -77,7 +87,7 @@ class IncidentTests(unittest.TestCase):
                           "planned_at": "2026-12-01T09:00:00+03:00", "due_at": "2026-12-01T12:00:00+03:00"}
                 works = [app.operations.create_work(fields, "operator") for _ in range(2)]
                 ids = [work["id"] for work in works]
-                snapshot = {"versions": {work["id"]: {"version": 1, "office_id": office} for work in works},
+                snapshot = {"service_area": {"type": "region", "value": app.registry.get(office)["region_id"], "region_id": app.registry.get(office)["region_id"]}, "start_office_id": office, "versions": {work["id"]: {"version": 1, "office_id": office} for work in works},
                             "plans": {"shortest": ids, "economic": ids}}
                 plan_id = uuid4().hex
                 app.operations.db.execute(
