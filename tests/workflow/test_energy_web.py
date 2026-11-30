@@ -105,6 +105,29 @@ class WebImportTest(unittest.TestCase):
             self.assertEqual(result["metrics"], again["metrics"])
             self.assertEqual(result["metrics"]["restoration"]["delta"]["mean"], 1)
 
+    def test_simulation_scope_enforces_actor_filters(self):
+        from demo.access import Actor
+        from demo.energy_web import REQUEST_ACTOR
+        app = WebDemo.__new__(WebDemo)
+        app.archive = SimpleNamespace(offices={"mine": object(), "other": object()})
+        rows = [{"id": "mine", "region_id": "r", "group_id": "g"},
+                {"id": "other", "region_id": "r", "group_id": "g"}]
+        def page(*, limit, offset=0, scope_id=None, scope_region=None):
+            filtered = [row for row in rows if (scope_id is None or row["id"] == scope_id)
+                        and (scope_region is None or row["region_id"] == scope_region)]
+            return filtered[offset:offset + limit]
+        app.registry = SimpleNamespace(list_offices=page)
+        token = REQUEST_ACTOR.set(Actor("user", "employee", office_id="mine"))
+        try:
+            self.assertEqual([row["id"] for row in app._simulation_scope_offices({"group_id": "g"})], ["mine"])
+            with self.assertRaises(ValueError):
+                app._simulation_scope_offices({"region_id": "other-region"})
+            REQUEST_ACTOR.set(Actor("user", "unknown"))
+            with self.assertRaises(PermissionError):
+                app._simulation_scope_offices({"group_id": "g"})
+        finally:
+            REQUEST_ACTOR.reset(token)
+
     def test_create_office_resolves_verified_address_and_preserves_source(self):
         with DemoArchive(ARCHIVE) as archive:
             app = WebDemo(archive)
