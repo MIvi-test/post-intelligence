@@ -120,6 +120,46 @@
         </details>
         <ul id="calculation-result" role="status"></ul>
       </section>
+      <section id="receipt-section" class="card registry-card" hidden>
+        <h2>Сверка квитанций</h2>
+        <details id="receipt-tool" hidden>
+          <summary>Сверить квитанцию</summary>
+          <p>Загрузите фото страницы с периодом, объёмом и суммой или введите данные вручную.</p>
+          <label class="field">Фото квитанции JPEG или PNG до 4 МБ
+            <input id="receipt-photo" type="file" accept="image/jpeg,image/png">
+          </label>
+          <canvas id="receipt-preview" class="receipt-preview" aria-label="Выбранное фото квитанции" hidden></canvas>
+          <button id="receipt-recognize" class="button button-subtle" type="button" disabled>Распознать квитанцию</button>
+          <p id="receipt-ocr-status" role="status"></p>
+          <form id="receipt-form" class="registry-edit-grid">
+            <label class="field">Ресурс<select name="resource" required></select></label>
+            <label class="field">Объём, <span id="receipt-unit"></span>
+              <input name="quantity" type="number" min="0" max="999999999999" step="0.000001" required>
+            </label>
+            <label class="field">Начало периода<input name="start" type="date" required></label>
+            <label class="field">Конец периода (не включается)<input name="end" type="date" required></label>
+            <label class="field">Сумма в квитанции, ₽
+              <input name="amount_rub" type="number" min="0" max="999999999999" step="0.01" required>
+            </label>
+            <label class="field">Вид суммы
+              <select name="amount_basis" required>
+                <option value="">Выберите вид суммы</option>
+                <option value="variable">Переменное начисление за ресурс</option>
+                <option value="total">Общая сумма к оплате</option>
+              </select>
+            </label>
+            <p class="registry-span">Для сравнения в рублях используйте начисление за тот же ресурс и по той же основе НДС. Общая сумма к оплате сохраняется справочно.</p>
+            <label id="receipt-confirmation" class="registry-span">
+              <input name="confirmed" type="checkbox" required> Я сверил период, объём и сумму с квитанцией
+            </label>
+            <div><button id="receipt-save" class="button button-primary">Сравнить и сохранить</button></div>
+          </form>
+          <p id="receipt-status" role="status"></p>
+        </details>
+        <h3>Последние сверки</h3>
+        <ul id="receipt-history"></ul>
+        <p id="receipt-history-status" role="status"></p>
+      </section>
     </div>
   </main>
 </body>

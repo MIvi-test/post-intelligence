@@ -5,6 +5,8 @@ from heapq import heappop, heappush
 from itertools import count
 from math import fsum
 
+import simpy
+
 from .runner import _integer, _list, _name, _number, _record
 
 
@@ -173,7 +175,8 @@ def simulate(config, *, travel=None, check=lambda: None, max_events=200_000,
     if travel is not None and not callable(travel):
         raise ValueError("events.travel: expected callable")
 
-    future = []
+    environment = simpy.Environment()
+    ready = []
     waiting = []
     seq = count()
     registered = set()
@@ -183,7 +186,8 @@ def simulate(config, *, travel=None, check=lambda: None, max_events=200_000,
         index = next(seq)
         if index >= max_events:
             raise ValueError("events: event limit exceeded")
-        heappush(future, (at, index, kind, payload))
+        event = environment.timeout(at - environment.now)
+        event.callbacks.append(lambda _: ready.append((index, kind, payload)))
 
     for crew in crews.values():
         for start, _ in crew["shifts"]:
@@ -212,16 +216,17 @@ def simulate(config, *, travel=None, check=lambda: None, max_events=200_000,
     queue_area = 0
     loss = 0
     rate = 0
-    while future and future[0][0] <= horizon:
+    while environment.peek() <= horizon:
         check()
-        next_time = future[0][0]
+        next_time = environment.peek()
         observed = max(0, next_time - max(clock, warmup))
         queue_area += len(waiting) * observed
         loss += rate * observed
         clock = next_time
         change = []
-        while future and future[0][0] == clock:
-            _, index, kind, payload = heappop(future)
+        while environment.peek() == clock:
+            environment.step()
+            index, kind, payload = ready.pop()
             if kind == "arrival":
                 jobs[payload["id"]] = payload
                 heappush(waiting, (-payload["priority"], payload["arrival"], index, payload))

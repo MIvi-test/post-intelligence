@@ -39,6 +39,49 @@ paths:
           content:
             application/json: {schema: {type: object, properties: {status: {type: string, enum: [unavailable]}}, required: [
                   status]}}
+  /api/copilot/answer:
+    post:
+      tags: [ИИ-помощник]
+      operationId: getCopilotAnswer
+      summary: Получить ответ по расчётам и данным в области текущей роли
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [question]
+              properties:
+                question: {type: string, minLength: 1, maxLength: 400}
+                context:
+                  description: Контекст предыдущего ответа. Новые параметры и область доступа проверяются при каждом запросе.
+                  anyOf:
+                    - {$ref: '#/components/schemas/CopilotContext'}
+                    - {type: 'null'}
+                topic: {type: string, enum: [auto, attention, anomaly, portfolio, forecast, staffing, works], default: auto}
+                office_id: {type: string, minLength: 1, maxLength: 100}
+                region_id: {type: string, description: Используется в подборке рисков.}
+                resource: {type: string, enum: [electricity, heat, water, gas]}
+                start: {type: string, format: date}
+                end: {type: string, format: date, description: Правая граница периода не включается.}
+                as_of: {type: string, format: date}
+                budget_rub: {oneOf: [{type: number}, {type: string}], description: Бюджет в рублях с точностью до копеек.}
+                horizon_months: {type: integer, minimum: 1, maximum: 60}
+                arrival_rate: {type: number, exclusiveMinimum: 0, maximum: 1000, description: Заявок за рабочий день.}
+                crews: {type: integer, minimum: 1, maximum: 11}
+            example: {question: "Какой риск отказов в ОПС 0012?", topic: forecast, as_of: "2026-09-30"}
+      responses:
+        '200':
+          description: Проверяемые факты, гипотезы, следующие действия и недостающие данные
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CopilotAnswer'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /api/session:
     get:
       tags:
@@ -719,6 +762,105 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
+  /api/office-energy/receipt-ocr:
+    post:
+      tags: [Учёт]
+      operationId: recognizeOfficeReceipt
+      summary: Распознать реквизиты квитанции по фото
+      description: Возвращает кандидаты для ручной сверки. Изображение и полный текст не сохраняются.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [office_id, content_base64]
+              properties:
+                office_id: {type: string}
+                content_base64: {type: string, contentEncoding: base64, description: JPEG или PNG до 4 МБ.}
+      responses:
+        '200':
+          description: Распознанные значения и список недостающих полей
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [candidates, missing]
+                properties:
+                  candidates:
+                    type: object
+                    properties:
+                      start: {type: [string, 'null'], format: date}
+                      end: {type: [string, 'null'], format: date, description: Конец не включается.}
+                      quantity: {type: [string, 'null']}
+                      unit: {type: [string, 'null'], enum: [kWh, Gcal, m3, null]}
+                      amount_rub: {type: [string, 'null']}
+                      amount_basis: {type: [string, 'null'], enum: [variable, total, null]}
+                  missing: {type: array, items: {type: string}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/office-energy/receipt-compare:
+    post:
+      tags: [Учёт]
+      operationId: compareOfficeReceipt
+      summary: Сохранить сверенную квитанцию и сравнить с начислением
+      description: Сумма к оплате сохраняется справочно. Идентичный запрос с тем же request_id возвращает сохранённую сверку.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: '#/components/schemas/ReceiptInput'}
+                - type: object
+                  required: [office_id, request_id, confirmed]
+                  properties:
+                    office_id: {type: string}
+                    request_id: {type: string, pattern: '^[a-f0-9]{32}$'}
+                    confirmed: {const: true, description: Пользователь вручную проверил значения.}
+      responses:
+        '200':
+          description: Сохранённая сверка
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [receipt]
+                properties:
+                  receipt: {$ref: '#/components/schemas/ReceiptComparison'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/office-energy/receipts:
+    get:
+      tags: [Учёт]
+      operationId: listOfficeReceiptComparisons
+      summary: Получить последние 20 сверок квитанций ОПС
+      parameters:
+        - {$ref: '#/components/parameters/OfficeId'}
+      responses:
+        '200':
+          description: Список сверок для доступного ОПС
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [receipts]
+                properties:
+                  receipts: {type: array, items: {$ref: '#/components/schemas/ReceiptComparison'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /api/office-energy/preview:
     post:
       tags:
@@ -1083,6 +1225,55 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/operations/complete:
+    post:
+      tags: [Эксплуатация]
+      operationId: completeWorkWithReport
+      summary: Отправить чек-лист, фото и комментарий на проверку
+      description: Для работы в статусе in_progress. Повтор идентичного отчёта с исходной версией работы возвращает её текущую карточку.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, expected_version, note, checked, photo_base64]
+              properties:
+                id: {type: string}
+                expected_version: {type: integer, minimum: 1}
+                note: {type: string, minLength: 1, maxLength: 400}
+                checked: {type: array, minItems: 2, maxItems: 2, uniqueItems: true, items: {type: string, enum: [task_done, result_checked]}}
+                photo_base64: {type: string, contentEncoding: base64, description: Один кадр JPEG или PNG до 4 МБ и 16 Мп.}
+      responses:
+        '200':
+          description: Карточка работы с записью о завершении
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/WorkCard'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/operations/{work_id}/photo/{version}:
+    get:
+      tags: [Эксплуатация]
+      operationId: getWorkCompletionPhoto
+      summary: Открыть фото из отчёта о выполнении
+      parameters:
+        - {name: work_id, in: path, required: true, schema: {type: string}}
+        - {name: version, in: path, required: true, schema: {type: integer, minimum: 1}}
+      responses:
+        '200':
+          description: Фото завершения работы
+          content:
+            image/jpeg: {}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /api/operations/templates:
     get:
       tags:
@@ -1320,6 +1511,66 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/map/road-offices:
+    get:
+      tags: [Карта]
+      operationId: getRoadOffices
+      summary: Получить отделения с координатами для дорожной карты
+      description: Возвращает доступные текущей роли карточки реестра с координатами в статусах «Действует» и «Временно закрыто». Синтетический архив в дорожную выборку не входит.
+      responses:
+        '200':
+          description: Отделения и параметры дорожной карты
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [offices, routing_enabled, tile_url, dataset]
+                properties:
+                  offices:
+                    type: array
+                    items: {$ref: '#/components/schemas/RoadOffice'}
+                  routing_enabled: {type: boolean}
+                  tile_url: {type: [string, 'null']}
+                  dataset: {type: [string, 'null']}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/map/route:
+    post:
+      tags: [Карта]
+      operationId: buildRoadRoute
+      summary: Построить автомобильный маршрут через выбранные отделения
+      description: Первое и последнее отделения фиксированы. Порядок промежуточных точек выбирается по матрице времени OSRM.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [office_ids]
+              properties:
+                office_ids:
+                  type: array
+                  minItems: 2
+                  maxItems: 8
+                  uniqueItems: true
+                  items: {type: string, minLength: 1, maxLength: 100}
+      responses:
+        '200':
+          description: Маршрут, длительность, расстояние и источник дорожного графа
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RoadRoute'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '502':
+          description: OSRM недоступен или ответил с ошибкой
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Error'}}
         '503': {$ref: '#/components/responses/Unavailable'}
   /api/demo/navigation/options:
     get:
@@ -1563,6 +1814,7 @@ paths:
               properties:
                 crews: {type: integer, minimum: 1, maximum: 11}
                 budget: {type: number}
+                arrival_rate: {type: number, exclusiveMinimum: 0, maximum: 1000}
                 max_wait_breach: {type: number, minimum: 0, maximum: 1}
               required:
                 - crews
@@ -1739,6 +1991,140 @@ components:
       name: pei_demo_session
       description: Сессию выдаёт POST /api/auth/login. В Compose вход включён.
   schemas:
+    CopilotContext:
+      type: object
+      additionalProperties: false
+      required: [topic, parameters]
+      properties:
+        topic: {type: string, enum: [attention, anomaly, portfolio, forecast, staffing, works]}
+        parameters:
+          type: object
+          description: Канонические параметры темы. Используйте объект из предыдущего ответа.
+          additionalProperties: {type: [string, number]}
+    CopilotAnswer:
+      type: object
+      required: [topic, summary, facts, highlights, hypotheses, recommendations, missing_data, model_version, mode, context]
+      properties:
+        context:
+          anyOf:
+            - {$ref: '#/components/schemas/CopilotContext'}
+            - {type: 'null'}
+        topic: {enum: [attention, anomaly, portfolio, forecast, staffing, works, null]}
+        summary: {type: string}
+        mode: {type: string, enum: [template, ollama]}
+        model_version: {type: string}
+        language_model: {type: string}
+        highlights:
+          type: array
+          maxItems: 3
+          items: {type: string}
+        facts:
+          type: array
+          items:
+            type: object
+            required: [evidence_id, label, office_id, value, unit, source]
+            properties:
+              evidence_id: {type: string}
+              label: {type: string}
+              office_id: {type: [string, 'null']}
+              value: {type: [number, string, 'null']}
+              unit: {type: [string, 'null']}
+              source:
+                type: object
+                required: [label, href, period]
+                properties:
+                  label: {type: string}
+                  href: {type: string}
+                  period: {type: object}
+                  dataset_id: {type: [string, 'null']}
+                  version: {type: [string, 'null']}
+        hypotheses:
+          type: array
+          items:
+            type: object
+            required: [text, support, contradictions, limitations]
+            properties:
+              text: {type: string}
+              support: {type: array, items: {type: string}}
+              contradictions: {type: array, items: {type: string}}
+              limitations: {type: array, items: {type: string}}
+        recommendations:
+          type: array
+          items:
+            type: object
+            required: [action, calculation_id, constraints]
+            properties:
+              action: {type: string}
+              calculation_id: {type: string}
+              constraints: {type: array, items: {type: string}}
+        missing_data: {type: array, items: {type: string}}
+    RoadOffice:
+      type: object
+      required: [id, name, lat, lon]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        lat: {type: number, minimum: -90, maximum: 90}
+        lon: {type: number, minimum: -180, maximum: 180}
+    RoadRoute:
+      type: object
+      required: [office_ids, minutes, distance_km, geometry, source]
+      properties:
+        office_ids:
+          type: array
+          items: {type: string}
+        minutes: {type: number, minimum: 0}
+        distance_km: {type: number, minimum: 0}
+        geometry:
+          type: object
+          required: [type, coordinates]
+          properties:
+            type: {type: string, const: LineString}
+            coordinates:
+              type: array
+              minItems: 2
+              items:
+                type: array
+                description: Долгота, широта в градусах согласно GeoJSON
+                minItems: 2
+                maxItems: 2
+                items: {type: number}
+        source:
+          type: object
+          required: [id, label]
+          properties:
+            id: {type: string, const: osrm}
+            label: {type: string}
+    ReceiptInput:
+      type: object
+      required: [resource, start, end, quantity, amount_rub, amount_basis]
+      properties:
+        resource: {type: string, enum: [electricity, heat, water, gas]}
+        start: {type: string, format: date}
+        end: {type: string, format: date, description: Конец не включается.}
+        quantity: {type: string, example: "40"}
+        amount_rub: {type: string, example: "310.00"}
+        amount_basis: {type: string, enum: [variable, total]}
+        source: {type: string, enum: [ocr, manual], default: manual}
+    ReceiptComparison:
+      type: object
+      required: [request_id, calculation_id, actor, recorded_at, inputs, comparison]
+      properties:
+        request_id: {type: string}
+        calculation_id: {type: string}
+        actor: {type: string}
+        recorded_at: {type: string, format: date-time}
+        inputs: {$ref: '#/components/schemas/ReceiptInput'}
+        comparison:
+          type: object
+          required: [unit, quantity, variable_charge_rub, estimated, quantity_delta, amount_delta_rub]
+          properties:
+            unit: {type: string}
+            quantity: {type: [string, 'null']}
+            variable_charge_rub: {type: [string, 'null']}
+            estimated: {type: boolean}
+            quantity_delta: {type: [string, 'null'], description: Объём по квитанции минус расчёт.}
+            amount_delta_rub: {type: [string, 'null'], description: Сумма по квитанции минус переменное начисление при сопоставимом виде суммы.}
     OveruseMetric:
       type: object
       required: [comparable_days, eligible_days, episode_count, excess, estimated_cost_rub]
@@ -1970,6 +2356,25 @@ components:
         - label
         - expected_version
         - options
+    CompletionCheck:
+      type: object
+      required: [id, label]
+      properties:
+        id: {type: string, enum: [task_done, result_checked]}
+        label: {type: string}
+    WorkEvent:
+      type: object
+      properties:
+        version: {type: integer, minimum: 1}
+        actor: {type: string}
+        recorded_at: {type: string, format: date-time}
+        note: {type: [string, 'null']}
+        completion:
+          type: object
+          required: [checklist, photo_url]
+          properties:
+            checklist: {type: array, items: {$ref: '#/components/schemas/CompletionCheck'}}
+            photo_url: {type: string}
     Work:
       type: object
       properties:
@@ -1987,6 +2392,7 @@ components:
         version: {type: integer, minimum: 1}
         overdue: {type: boolean}
         due_soon: {type: boolean}
+        completion_checklist: {type: array, items: {$ref: '#/components/schemas/CompletionCheck'}}
         allowed_transitions: {type: array, items: {type: string, enum: [planned, assigned, accepted, in_progress, completed,
               verified, rejected, cancelled]}}
       required:
@@ -2003,7 +2409,7 @@ components:
       type: object
       properties:
         work: {$ref: '#/components/schemas/Work'}
-        history: {type: array, items: {type: object}}
+        history: {type: array, items: {$ref: '#/components/schemas/WorkEvent'}}
       required:
         - work
         - history

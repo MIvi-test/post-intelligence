@@ -1,0 +1,582 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { createRoot } from "react-dom/client";
+import { flushSync } from "react-dom";
+
+type Value = string | number | null;
+type Candidate = {
+  id: string;
+  title: string;
+  office_id: string;
+  resource: string;
+  capex_rub: Value;
+  annual_net_savings_rub: Value;
+  required?: boolean;
+};
+type Evidence = {
+  id: string;
+  title: string;
+  office_id: string;
+  period_start: string;
+  period_end: string;
+  expected_kwh: Value;
+  paired_kwh: Value;
+  paired_rub: Value;
+  covered_days: Value;
+  total_days: Value;
+  capex_rub: Value;
+  origin: string;
+};
+type Options = {
+  dataset_id: string;
+  candidates: Candidate[];
+  evidence: Evidence[];
+};
+type Result = {
+  status: string;
+  mode: string;
+  model_version: string;
+  checked_combinations: number;
+  budget_rub: Value;
+  horizon_months: number;
+  capex_rub: Value;
+  remaining_budget_rub: Value;
+  annual_net_savings_rub: Value;
+  horizon_net_effect_rub: Value;
+  payback_months: Value;
+  selected: Candidate[];
+  excluded: { id: string; title: string; office_id: string; reason: string }[];
+  warnings: string[];
+};
+const resources: Record<string, string> = {
+  electricity: "Электроэнергия",
+  heat: "Тепло",
+  water: "Вода",
+};
+// Preserve decimal strings from the API; never round them through a JS number.
+function display(value: Value | undefined) {
+  if (value == null) return "н/д";
+  const source = String(value);
+  if (!/^-?\d+(\.\d+)?$/.test(source)) return source;
+  const [whole, fraction] = source.split(".");
+  return (
+    whole.replace(/\B(?=(\d{3})+(?!\d))/g, " ") +
+    (fraction ? `,${fraction}` : "")
+  );
+}
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, init);
+  const data = await response.json();
+  if (!response.ok)
+    throw new Error(data.error || "Не удалось выполнить запрос.");
+  return data as T;
+}
+const scenario = new URLSearchParams(location.search);
+
+function App() {
+  const [options, setOptions] = useState<Options>();
+  const [budget, setBudget] = useState(
+    () => scenario.get("budget_rub") || "60000",
+  );
+  const [months, setMonths] = useState(
+    () => scenario.get("horizon_months") || "12",
+  );
+  const [mode, setMode] = useState("optimize");
+  const [included, setIncluded] = useState<string[]>([]);
+  const [required, setRequired] = useState<string[]>([]);
+  const [result, setResult] = useState<Result>();
+  const [status, setStatus] = useState("Загружается каталог мероприятий…");
+  const [busy, setBusy] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    request<Options>("/api/demo/savings-portfolio/options", {
+      signal: controller.signal,
+    })
+      .then((data) => {
+        setOptions(data);
+        const linkedOffice = scenario.get("office_id");
+        setIncluded(
+          data.candidates
+            .filter((item) => !linkedOffice || item.office_id === linkedOffice)
+            .map((item) => item.id),
+        );
+        setStatus(`Каталог загружен · Набор данных ${data.dataset_id}`);
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) {
+          setLoadFailed(true);
+          setStatus(
+            error.message ||
+              "Не удалось загрузить каталог мероприятий. Обновите страницу.",
+          );
+        }
+      });
+    return () => controller.abort();
+  }, []);
+  function changed() {
+    if (result) {
+      setResult(undefined);
+      setStatus("Параметры изменились. Запустите новый расчёт.");
+    }
+  }
+  function include(id: string, checked: boolean) {
+    changed();
+    setIncluded((current) =>
+      checked ? [...current, id] : current.filter((item) => item !== id),
+    );
+    if (!checked)
+      setRequired((current) => current.filter((item) => item !== id));
+  }
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setResult(undefined);
+    setStatus("Идёт расчёт…");
+    try {
+      const data = await request<Result>("/api/demo/savings-portfolio", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          budget_rub: budget,
+          horizon_months: Number(months),
+          mode,
+          candidate_ids: included,
+          required_ids: required,
+        }),
+      });
+      setResult(data);
+      setStatus("Расчёт завершён.");
+    } catch (error) {
+      setStatus(
+        error instanceof Error
+          ? error.message
+          : "Не удалось получить результат.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  function download() {
+    if (!result) return;
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(result, null, 2)], { type: "application/json" }),
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "pei-portfolio-simulation.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  const metrics: [string, Value][] = result
+    ? [
+        ["Бюджет, ₽", result.budget_rub],
+        ["Горизонт, мес.", result.horizon_months],
+        ["Вложения, ₽", result.capex_rub],
+        ["Остаток бюджета, ₽", result.remaining_budget_rub],
+        ["Чистая экономия, ₽/год", result.annual_net_savings_rub],
+        [
+          "Чистый эффект за горизонт с учётом вложений, ₽",
+          result.horizon_net_effect_rub,
+        ],
+        ["Простая окупаемость, мес.", result.payback_months],
+      ]
+    : [];
+  return (
+    <>
+      <a className="skip-link" href="#main">
+        К основному содержанию
+      </a>
+      <aside className="rail">
+        <div className="identity">
+          <div className="identity-mark" aria-hidden="true">
+            <span></span>
+            <span></span>
+            <span></span>
+          </div>
+          <div>
+            <strong>Энергообзор</strong>
+            <span>Почтовая сеть</span>
+          </div>
+        </div>
+        <nav className="rail-nav" aria-label="Разделы">
+          <a href="/">Обзор</a>
+          <a href="/registry">Реестр ОПС</a>
+          <a href="/operations">Календарь работ</a>
+          <a href="/simulation">Симуляция</a>
+          <a
+            href="/savings-portfolio"
+            className="rail-current"
+            aria-current="page"
+          >
+            Портфель экономии
+          </a>
+        </nav>
+      </aside>
+      <main id="main">
+        <header className="topbar">
+          <div className="topbar-location">
+            <strong>Портфель экономии</strong>
+          </div>
+          <label className="theme-picker">
+            Тема{" "}
+            <select data-theme-picker>
+              <option value="system">Системная</option>
+              <option value="light">Светлая</option>
+              <option value="dark">Тёмная</option>
+            </select>
+          </label>
+        </header>
+        <div className="content">
+          <section className="page-header">
+            <div>
+              <h1>Портфель экономии</h1>
+              <p>
+                Подберите мероприятия под бюджет и проверьте расчётный эффект на
+                заданном горизонте.
+              </p>
+            </div>
+            <span className="source-pill">Демонстрационные данные</span>
+          </section>
+          <section className="card lab-card">
+            <h2>Параметры портфеля</h2>
+            <p className="lab-details">
+              Оптимизация выбирает набор с максимальной экономией за горизонт за
+              вычетом вложений. Ручной режим проверяет весь отмеченный набор.
+              Меры по одному ОПС и ресурсу требуют совместной оценки эффекта.
+            </p>
+            <form onSubmit={submit}>
+              <fieldset
+                disabled={busy}
+                style={{ border: 0, margin: 0, padding: 0 }}
+              >
+                <div className="lab-form">
+                  <label className="field">
+                    Бюджет, ₽
+                    <input
+                      type="number"
+                      min="0"
+                      max="1000000000"
+                      step="0.01"
+                      required
+                      value={budget}
+                      onChange={(e) => {
+                        changed();
+                        setBudget(e.target.value);
+                      }}
+                    />
+                  </label>
+                  <label className="field">
+                    Горизонт, мес.
+                    <input
+                      type="number"
+                      min="1"
+                      max="60"
+                      step="1"
+                      required
+                      value={months}
+                      onChange={(e) => {
+                        changed();
+                        setMonths(e.target.value);
+                      }}
+                    />
+                  </label>
+                  <label className="field">
+                    Режим
+                    <select
+                      value={mode}
+                      onChange={(e) => {
+                        changed();
+                        setMode(e.target.value);
+                      }}
+                    >
+                      <option value="optimize">Оптимизация</option>
+                      <option value="manual">Ручной набор</option>
+                    </select>
+                  </label>
+                </div>
+                <h3 className="lab-subheading" id="catalog-title">
+                  Каталог мероприятий
+                </h3>
+                <div
+                  className="table-wrap lab-table"
+                  tabIndex={0}
+                  aria-labelledby="catalog-title"
+                >
+                  <table>
+                    <thead>
+                      <tr>
+                        <th scope="col">Мероприятие</th>
+                        <th scope="col">ОПС</th>
+                        <th scope="col">Ресурс</th>
+                        <th scope="col">Вложения, ₽</th>
+                        <th scope="col">Чистая экономия, ₽/год</th>
+                        <th scope="col">Учитывать</th>
+                        <th scope="col">Обязательное</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {options?.candidates.length ? (
+                        options.candidates.map((item) => (
+                          <tr key={item.id}>
+                            <th scope="row">{item.title}</th>
+                            <td>{item.office_id}</td>
+                            <td>{resources[item.resource] ?? item.resource}</td>
+                            <td>{display(item.capex_rub)}</td>
+                            <td>{display(item.annual_net_savings_rub)}</td>
+                            <td>
+                              <input
+                                type="checkbox"
+                                aria-label={`Учитывать — ${item.title}, ${item.office_id}`}
+                                checked={included.includes(item.id)}
+                                onChange={(e) =>
+                                  include(item.id, e.target.checked)
+                                }
+                              />
+                            </td>
+                            <td>
+                              <input
+                                type="checkbox"
+                                aria-label={`Обязательное мероприятие — ${item.title}, ${item.office_id}`}
+                                disabled={!included.includes(item.id)}
+                                checked={required.includes(item.id)}
+                                onChange={(e) => {
+                                  changed();
+                                  setRequired((current) =>
+                                    e.target.checked
+                                      ? [...current, item.id]
+                                      : current.filter((id) => id !== item.id),
+                                  );
+                                }}
+                              />
+                            </td>
+                          </tr>
+                        ))
+                      ) : (
+                        <tr>
+                          <td colSpan={7}>
+                            {options
+                              ? "Нет доступных мероприятий."
+                              : "Загрузка…"}
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="lab-actions">
+                  <button
+                    className="button button-primary"
+                    type="submit"
+                    disabled={!options?.candidates.length}
+                  >
+                    Рассчитать портфель
+                  </button>
+                </div>
+              </fieldset>
+            </form>
+            <p className="import-status lab-status" role="status">
+              {status}
+            </p>
+          </section>
+          {result && (
+            <section className="card lab-card">
+              <h2>Результат расчёта</h2>
+              <p
+                className="import-status lab-status"
+                data-tone={result.status === "infeasible" ? "error" : "success"}
+              >
+                {result.status === "infeasible"
+                  ? result.mode === "manual"
+                    ? "Ручной набор нарушает ограничения."
+                    : "Подобрать портфель с заданными ограничениями не удалось."
+                  : result.mode === "manual"
+                    ? "Ручной набор допустим."
+                    : "Оптимальный портфель рассчитан."}
+              </p>
+              <p className="lab-details">
+                Модель {result.model_version} · Проверено наборов{" "}
+                {display(result.checked_combinations)}
+              </p>
+              <div
+                className="table-wrap lab-table"
+                tabIndex={0}
+                aria-label="Экономика портфеля"
+              >
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">Показатель</th>
+                      <th scope="col">Значение</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {metrics.map(([label, value]) => (
+                      <tr key={label}>
+                        <th scope="row">{label}</th>
+                        <td>{display(value)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <h3 className="lab-subheading" id="selected-title">
+                Выбранные мероприятия
+              </h3>
+              <div
+                className="table-wrap lab-table"
+                tabIndex={0}
+                aria-labelledby="selected-title"
+              >
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">Мероприятие</th>
+                      <th scope="col">ОПС</th>
+                      <th scope="col">Вложения, ₽</th>
+                      <th scope="col">Чистая экономия, ₽/год</th>
+                      <th scope="col">Статус</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {result.selected.length ? (
+                      result.selected.map((item) => (
+                        <tr key={item.id}>
+                          <th scope="row">{item.title}</th>
+                          <td>{item.office_id}</td>
+                          <td>{display(item.capex_rub)}</td>
+                          <td>{display(item.annual_net_savings_rub)}</td>
+                          <td>{item.required ? "Обязательное" : "Выбрано"}</td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={5}>Нет выбранных мероприятий.</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <h3 className="lab-subheading" id="excluded-title">
+                Исключённые мероприятия
+              </h3>
+              <div
+                className="table-wrap lab-table"
+                tabIndex={0}
+                aria-labelledby="excluded-title"
+              >
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">Мероприятие</th>
+                      <th scope="col">ОПС</th>
+                      <th scope="col">Причина</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {result.excluded.length ? (
+                      result.excluded.map((item) => (
+                        <tr key={item.id}>
+                          <th scope="row">{item.title}</th>
+                          <td>{item.office_id}</td>
+                          <td>{item.reason}</td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={3}>Нет исключённых мероприятий.</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              {result.warnings.length > 0 && (
+                <ul className="lab-details">
+                  {result.warnings.map((warning) => (
+                    <li key={warning}>{warning}</li>
+                  ))}
+                </ul>
+              )}
+              <div className="lab-actions">
+                <button
+                  className="button button-subtle"
+                  type="button"
+                  onClick={download}
+                >
+                  Скачать расчёт (JSON)
+                </button>
+              </div>
+            </section>
+          )}
+          <section className="card lab-card">
+            <h2 id="evidence-title">Оценка экономии за прошлые периоды</h2>
+            <p className="lab-details">
+              Прогноз показывает ожидаемую экономию за указанный период. Парная
+              оценка использует синтетические наблюдения и расчётную базу только
+              за дни, для которых доступны обе величины. Исторические оценки
+              показаны отдельно от плановой годовой экономии портфеля.
+            </p>
+            <div
+              className="table-wrap lab-table"
+              tabIndex={0}
+              aria-labelledby="evidence-title"
+            >
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Мероприятие</th>
+                    <th scope="col">ОПС</th>
+                    <th scope="col">Период</th>
+                    <th scope="col">Прогноз экономии, кВт·ч</th>
+                    <th scope="col">Парная экономия, кВт·ч</th>
+                    <th scope="col">Парная экономия, ₽</th>
+                    <th scope="col">Покрытие, дни</th>
+                    <th scope="col">Вложения, ₽</th>
+                    <th scope="col">Источник</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {options?.evidence.length ? (
+                    options.evidence.map((item) => (
+                      <tr key={item.id}>
+                        <th scope="row">{item.title}</th>
+                        <td>{item.office_id}</td>
+                        <td>
+                          С {item.period_start} до {item.period_end} (не
+                          включительно)
+                        </td>
+                        <td>{display(item.expected_kwh)}</td>
+                        <td>{display(item.paired_kwh)}</td>
+                        <td>{display(item.paired_rub)}</td>
+                        <td>
+                          {display(item.covered_days)} из{" "}
+                          {display(item.total_days)}
+                        </td>
+                        <td>{display(item.capex_rub)}</td>
+                        <td>
+                          {item.origin === "paired_synthetic_model"
+                            ? "Синтетический архив"
+                            : item.origin}
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={9}>
+                        {options
+                          ? "Нет оценок за прошлые периоды."
+                          : loadFailed
+                            ? "Не удалось загрузить оценки за прошлые периоды."
+                            : "Загрузка оценок…"}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </main>
+    </>
+  );
+}
+flushSync(() => createRoot(document.getElementById("root")!).render(<App />));

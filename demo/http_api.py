@@ -1,0 +1,443 @@
+"""ASGI entry point for the PEI application and its existing HTTP contract."""
+
+from decimal import DecimalException
+from io import BytesIO
+from time import monotonic
+from urllib.parse import parse_qs, urlencode, urlsplit
+import argparse
+import csv
+import json
+import logging
+import os
+from ipaddress import ip_address
+from pathlib import Path
+
+import anyio
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+import segno
+import uvicorn
+
+from backend.analytics.archive import DemoArchive
+from backend.database import Database, DatabaseError, IntegrityError
+from demo.access import AccountConflict, InvalidCredentials
+from demo.copilot import Copilot
+from demo.copilot_model import CopilotModel
+from demo.energy_web import MAX_BODY, PUBLIC_PATHS, REQUEST_ACTOR, SESSION_COOKIE, STATIC_FILES, STATIC_ROOT, WebDemo
+from demo.energy_workflow import _encode
+from demo.metrics import Metrics
+from demo.office_registry import OfficeConflict
+from demo.operations import WorkConflict
+from demo.receipt_comparison import ReceiptConflict
+from demo.road_routing import RoadRoutingUnavailable
+from demo.simulation_closure import compare_closure
+from demo.simulation_crisis import compare_crisis
+from demo.simulation_lab import compare_aging, compare_crews
+from demo.simulation_modernization import compare_modernization
+from demo.simulation_monte_carlo import compare_recovery
+from demo.simulation_office import ReplayUnavailable
+
+
+_FRONTEND_PAGES = {
+    "/": "resources.html",
+    "/anomalies": "anomalies.html",
+    "/automation": "automation.html",
+    "/copilot": "copilot.html",
+    "/incidents": "incidents.html",
+    "/infrastructure-map": "index.html",
+    "/login": "login.html",
+    "/navigation": "navigation.html",
+    "/office-energy": "office-energy.html",
+    "/operations": "operations.html",
+    "/passport": "passport.html",
+    "/registry": "registry.html",
+    "/registry/settings": "registry-settings.html",
+    "/savings-portfolio": "savings-portfolio.html",
+    "/simulation": "simulation.html",
+    "/simulation/closure": "simulation-scenarios.html",
+    "/simulation/crisis": "simulation-scenarios.html",
+    "/simulation/history": "simulation-history.html",
+    "/simulation/modernization": "simulation-scenarios.html",
+    "/simulation/monte-carlo": "simulation-scenarios.html",
+    "/simulation/office": "office-forecast.html",
+}
+_NOT_READY = {"error": "Хранилище PostgreSQL недоступно."}
+_POLICIES = {
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+}
+
+
+def _json(body, status=200, *, headers=None):
+    return Response(json.dumps(body, ensure_ascii=False, default=_encode, allow_nan=False),
+                    status, headers, "application/json")
+
+
+def _reject(status, message):
+    return _json({"error": message}, status)
+
+
+def _query(request):
+    return parse_qs(request.url.query, keep_blank_values=True)
+
+
+def _param(request, name):
+    return _query(request)[name][0]
+
+
+def _cookie(token, age, public_origin):
+    secure = "; Secure" if public_origin and public_origin.startswith("https://") else ""
+    return f"{SESSION_COOKIE}={token}; Path=/; Max-Age={age}; HttpOnly; SameSite=Strict{secure}"
+
+
+def _loopback_request(request, public_origin):
+    host, origin = request.headers.get("host"), request.headers.get("origin")
+    if public_origin:
+        return host == urlsplit(public_origin).netloc and origin in (None, public_origin)
+    port = request.scope["server"][1]
+    hosts = {"localhost", "127.0.0.1"} if port == 80 else set()
+    hosts.update((f"localhost:{port}", f"127.0.0.1:{port}"))
+    return host in hosts and origin in (None, f"http://{host}")
+
+
+def _binary(body, media, attachment=None):
+    headers = {"Content-Disposition": f'attachment; filename="{attachment}"'} if attachment else None
+    return Response(body, headers=headers, media_type=media)
+
+
+def create_app(web, public_origin=None, *, metrics=None):
+    api = FastAPI(title="Post Energy Intelligence", docs_url=None, redoc_url=None, openapi_url=None)
+    # The domain uses one connection per store and mutable preview state.
+    # Serialize domain calls on this instance, including each multi-store operation.
+    guard = anyio.Lock()
+    copilot = Copilot(web)
+    language_model = CopilotModel()
+    log = logging.getLogger("uvicorn.error")
+    policies = dict(_POLICIES)
+    image_sources = "'self' blob:"
+    if web.road_routing.tile_origin:
+        image_sources += f" {web.road_routing.tile_origin}"
+    policies["Content-Security-Policy"] += f"; img-src {image_sources}"
+    frontend = STATIC_ROOT.parents[1] / "frontend" / "dist"
+    assets = frontend / "assets"
+    if assets.is_dir():
+        api.mount("/frontend-assets/assets", StaticFiles(directory=assets), name="frontend-assets")
+
+    @api.middleware("http")
+    async def apply_policies(request, call_next):
+        started = monotonic()
+        status = 500
+        try:
+            health_probe = (request.url.path == "/healthz" and request.client and request.client.host == "127.0.0.1")
+            if health_probe or _loopback_request(request, public_origin):
+                response = await call_next(request)
+            else:
+                response = _reject(403, "Используйте настроенный адрес сервера.")
+            for key, value in policies.items():
+                response.headers[key] = value
+            status = response.status_code
+            return response
+        finally:
+            if metrics is not None:
+                metrics.observe(request, status, monotonic() - started)
+
+    def dispatch(request, handler, body, public, *, raw=False):
+        auth = web.auth
+        token = request.cookies.get(SESSION_COOKIE)
+        try:
+            actor = auth.lookup(token) if auth else None
+        except DatabaseError:
+            return _json(_NOT_READY, 503)
+        path = request.url.path
+        if path == "/login" and (auth is None or actor is not None):
+            passport = _query(request).get("passport", [""])[0]
+            location = "/passport?" + urlencode({"office_id": passport}) if passport else "/"
+            return Response(status_code=303, headers={"Location": location})
+        if auth and actor is None and not public:
+            if path in STATIC_FILES and STATIC_FILES[path][0].endswith(".html"):
+                location = "/login"
+                office = _query(request).get("office_id")
+                if path == "/passport" and office:
+                    location += "?" + urlencode({"passport": office[0]})
+                return Response(status_code=303, headers={"Location": location})
+            return _reject(401, "Войдите в учётную запись.")
+        context = REQUEST_ACTOR.set(actor)
+        try:
+            if body is not None:
+                if not body:
+                    return _reject(413, "Пустой или слишком большой запрос.")
+                media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+                if media_type != "application/json":
+                    raise ValueError("Ожидается запрос JSON.")
+                payload = json.loads(body)
+                if not isinstance(payload, dict):
+                    raise ValueError("Ожидается объект с параметрами сценария.")
+                result = handler(request, payload)
+            else:
+                result = handler(request)
+            return result if raw or isinstance(result, Response) else _json(result)
+        except InvalidCredentials:
+            return _reject(401, "Неверное имя пользователя или пароль.")
+        except PermissionError as error:
+            return _reject(403, str(error))
+        except KeyError as error:
+            return _reject(400, f"Нет обязательного поля: {error.args[0]}.")
+        except (OfficeConflict, WorkConflict, AccountConflict, ReplayUnavailable, ReceiptConflict) as error:
+            return _reject(409, str(error))
+        except LookupError as error:
+            return _reject(410 if path == "/api/confirm" or path.startswith("/api/sample/") else 404, str(error))
+        except (TypeError, ValueError, OSError, csv.Error, DecimalException, OverflowError, IntegrityError) as error:
+            return _reject(400, str(error))
+        except RoadRoutingUnavailable as error:
+            return _reject(502 if web.road_routing.routing_enabled else 503, str(error))
+        except DatabaseError:
+            return _json(_NOT_READY, 503)
+        finally:
+            REQUEST_ACTOR.reset(context)
+
+    def add(path, method, handler, *, public=False, max_body=MAX_BODY, after=None):
+        async def endpoint(request: Request):
+            body = None
+            if method == "POST":
+                body = bytearray()
+                async for chunk in request.stream():
+                    if len(body) + len(chunk) > max_body:
+                        return _reject(413, "Пустой или слишком большой запрос.")
+                    body.extend(chunk)
+            async with guard:
+                call = lambda: dispatch(request, handler, body, public, raw=after is not None)
+                result = await anyio.to_thread.run_sync(call)
+            if after is not None and not isinstance(result, Response):
+                return await after(request, body, result)
+            return result
+
+        api.add_api_route(path, endpoint, methods=[method], name=method.lower() + path)
+
+    async def health(request: Request):
+        async with guard:
+            try:
+                await anyio.to_thread.run_sync(web.check_ready)
+            except DatabaseError:
+                return _json({"status": "unavailable"}, 503)
+            return _json({"status": "ok"})
+
+    api.add_api_route("/healthz", health, methods=["GET"])
+
+    async def finish_copilot(request, body, answer):
+        decision = await anyio.to_thread.run_sync(language_model.refine, answer) if answer.focus is None else None
+        if decision and decision[0] == "topic":
+            def retry():
+                def answer_with_topic(_, payload):
+                    return copilot.answer({**payload, "topic": decision[1]})
+                return dispatch(request, answer_with_topic, body, False, raw=True)
+
+            async with guard:
+                answer = await anyio.to_thread.run_sync(retry)
+            if isinstance(answer, Response):
+                return answer
+        facts = answer.data["facts"]
+        if decision:
+            answer.data.update(mode="ollama", language_model=language_model.model)
+        indexes = decision[1] if decision and decision[0] == "highlights" else range(min(3, len(facts)))
+        answer.data["highlights"] = (
+            answer.focus if answer.focus is not None else [facts[index]["evidence_id"] for index in indexes]
+        )
+        log.info("copilot topic=%s mode=%s evidence_count=%s",
+                 answer.data["topic"] or "unknown", answer.data["mode"], len(facts))
+        return _json(answer.data)
+
+    add("/api/copilot/answer", "POST", lambda _, payload: copilot.answer(payload),
+        max_body=8192, after=finish_copilot)
+
+    for path, (filename, content_type) in STATIC_FILES.items():
+        page = frontend / _FRONTEND_PAGES[path] if path in _FRONTEND_PAGES else None
+        if page is None or not page.is_file():
+            page = STATIC_ROOT / filename
+        if path == "/copilot" and not page.is_file():
+            add(path, "GET", lambda _: _reject(503, "Соберите интерфейс приложения через npm или Compose."))
+            continue
+        add(path, "GET", lambda request, page=page, content_type=content_type: FileResponse(
+            page, media_type=content_type,
+        ), public=path in PUBLIC_PATHS)
+
+    def qr(request):
+        office_id = _param(request, "office_id")
+        office = web.registry.get(office_id)
+        web._require("registry.read", office)
+        origin = public_origin or "http://" + request.headers["host"]
+        target = origin + "/passport?" + urlencode({"office_id": office_id})
+        image = BytesIO()
+        segno.make_qr(target).save(image, kind="png", scale=7, light="white")
+        return _binary(image.getvalue(), "image/png")
+
+    def export_import(request):
+        token, extension = (request.path_params[name] for name in ("token", "extension"))
+        if extension not in ("csv", "xlsx"):
+            raise LookupError("Формат выгрузки недоступен.")
+        body, content_type = web.export_import(token, extension)
+        return _binary(body, content_type, f"energy-report.{extension}")
+
+    def registry_export(request):
+        return _binary(web.registry_export(_query(request)), "text/csv; charset=utf-8", "office-registry.csv")
+
+    def sample(request):
+        return _binary(web.sample(request.path_params["token"]).encode(),
+                       "text/csv; charset=utf-8", "example-readings.csv")
+
+    add("/api/session", "GET", lambda _: web.session(), public=True)
+    for path, handler in {
+        "/api/office-passport": lambda r: web.office_passport(_param(r, "office_id")),
+        "/api/office-passport/qr": qr,
+        "/api/offices": lambda _: {"dataset_id": web.archive.manifest["dataset_id"], "offices": web.offices},
+        "/api/demo/simulation/office/options": lambda _: web.simulation_office_options(),
+        "/api/demo/simulation/office/assets": lambda r: web.simulation_office_assets(_query(r)),
+        "/api/demo/simulation/history": lambda r: web.simulation_runs(_query(r)),
+        "/api/demo/simulation/history/{run_id}": lambda r: web.simulation_run(r.path_params["run_id"]),
+        "/api/demo/navigation/options": lambda _: web.navigation_options(),
+        "/api/demo/infrastructure-map": lambda r: web.infrastructure_overview(_query(r)),
+        "/api/demo/infrastructure-map/overuse": lambda r: web.infrastructure_overuse(_query(r)),
+        "/api/demo/infrastructure-map/office": lambda r: web.infrastructure_office(_query(r)),
+        "/api/map/road-offices": lambda _: web.road_offices(),
+        "/api/demo/savings-portfolio/options": lambda _: web.savings_portfolio_options(),
+        "/api/operations/offices": lambda _: web.operations_offices(),
+        "/api/incidents": lambda r: web.incidents.list(_query(r)),
+        "/api/automation": lambda r: web.automation.list(_query(r)),
+        "/api/automation/{rule_id}": lambda r: web.automation.details(r.path_params["rule_id"]),
+        "/api/operations": lambda r: web.work_list(_query(r)),
+        "/api/operations/notifications": lambda r: web.work_notifications(_param(r, "office_id")),
+        "/api/operations/templates": lambda r: web.work_templates(_query(r)),
+        "/api/operations/{work_id}/photo/{version}": lambda r: _binary(
+            web.work_photo(r.path_params["work_id"], int(r.path_params["version"])), "image/jpeg",
+        ),
+        "/api/operations/{work_id}": lambda r: web.work_card(r.path_params["work_id"]),
+        "/api/registry": lambda r: web.registry_list(_query(r)),
+        "/api/registry-export": registry_export,
+        "/api/registry-configuration": lambda _: web.registry_configuration(),
+        "/api/registry/{office_id}": lambda r: web.office_card(r.path_params["office_id"]),
+        "/api/office-energy": lambda r: web.office_ledger({"office_id": _param(r, "office_id")}),
+        "/api/office-energy/receipts": lambda r: web.office_ledger(
+            {"office_id": _param(r, "office_id")}, "receipt-history",
+        ),
+        "/api/reading-options": lambda r: web.reading_options(_query(r)),
+        "/api/imports": lambda r: web.saved_imports(_query(r).get("office_id", [""])[0]),
+        "/api/imports/{token}/export.{extension}": export_import,
+        "/api/imports/{token}": lambda r: web.saved_import(r.path_params["token"]),
+        "/api/sample/{token}": sample,
+    }.items():
+        add(path, "GET", handler)
+
+    if web.auth:
+        def login(request, payload):
+            token = web.auth.login(payload["username"], payload["password"])
+            web.auth.logout(request.cookies.get(SESSION_COOKIE))
+            return _json({"authenticated": True}, headers={"Set-Cookie": _cookie(token, web.auth.session_seconds, public_origin)})
+
+        def logout(request, _):
+            web.auth.logout(request.cookies.get(SESSION_COOKIE))
+            return _json({"authenticated": False}, headers={"Set-Cookie": _cookie("", 0, public_origin)})
+
+        add("/api/auth/login", "POST", login, public=True)
+        add("/api/auth/logout", "POST", logout, public=True)
+
+    for path, command in {
+        "/api/demo": web.demo, "/api/preview": web.preview, "/api/confirm": web.confirm,
+        "/api/registry-configuration/field": web.save_registry_field,
+        "/api/registry-configuration/dictionary": web.save_registry_dictionary,
+        "/api/registry/create": web.create_office, "/api/registry/update": web.update_office,
+        "/api/operations/notifications/read": web.read_work_notification,
+        "/api/operations/create": web.create_work, "/api/operations/transition": web.transition_work,
+        "/api/operations/complete": web.complete_work, "/api/operations/savings": web.work_savings,
+        "/api/incidents/register": web.incidents.register, "/api/incidents/work": web.incidents.create_work,
+        "/api/demo/anomalies": web.daily_diagnosis,
+        "/api/automation/save": web.automation.save, "/api/automation/status": web.automation.set_status,
+        "/api/automation/preview": web.automation.preview, "/api/automation/execute": web.automation.execute,
+        "/api/operations/template": web.create_template, "/api/operations/template/update": web.update_template,
+        "/api/operations/generate": web.generate_work, "/api/access/users": web.create_user,
+        "/api/demo/navigation": web.navigation_compare, "/api/demo/savings-portfolio": web.savings_portfolio,
+        "/api/map/route": web.road_route,
+        "/api/demo/simulation": compare_crews, "/api/demo/simulation/aging": compare_aging,
+        "/api/demo/simulation/closure": compare_closure, "/api/demo/simulation/crisis": compare_crisis,
+        "/api/demo/simulation/modernization": compare_modernization,
+        "/api/demo/simulation/monte-carlo": compare_recovery,
+        "/api/demo/simulation/history/repeat": web.repeat_simulation,
+        "/api/demo/simulation/office": web.simulate_office,
+    }.items():
+        add(path, "POST", lambda _, payload, command=command: command(payload))
+
+    for command in ("configure", "replace", "tariff", "ocr", "preview", "confirm", "calculate",
+                    "receipt-ocr", "receipt-compare"):
+        add(f"/api/office-energy/{command}", "POST",
+            lambda _, payload, command=command: web.office_ledger(payload, command))
+
+    @api.exception_handler(404)
+    async def missing(request, error):
+        return _reject(404, "Страница не найдена." if request.method == "GET" else "Команда не найдена.")
+
+    return api
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--bind", default="127.0.0.1")
+    parser.add_argument("--metrics-port", type=int, default=os.getenv("PEI_METRICS_PORT", "0"),
+                        help="private Prometheus port (0 disables metrics)")
+    parser.add_argument("--public-origin", default=os.environ.get("PEI_PUBLIC_ORIGIN"))
+    parser.add_argument("--archive", type=Path, default=Path("dataset/pei-demo-2026q3-v1.zip"))
+    parser.add_argument("--db-schema", help="PostgreSQL schema (default PEI_DB_SCHEMA or pei_demo)")
+    parser.add_argument("--demo-users", action="store_true", help="seed five accounts and require local login")
+    args = parser.parse_args()
+    if not 0 <= args.port <= 65535 or not 0 <= args.metrics_port <= 65535:
+        parser.error("ports must be in the range 0–65535")
+    if args.port and args.port == args.metrics_port:
+        parser.error("the HTTP and Prometheus ports must differ")
+    try:
+        demo_env = os.environ.get("PEI_DEMO_USERS", "0")
+        if demo_env not in ("0", "1"):
+            raise ValueError("PEI_DEMO_USERS должен быть 0 или 1.")
+        demo_users = args.demo_users or demo_env == "1"
+        public = False
+        if args.public_origin is not None:
+            origin = urlsplit(args.public_origin)
+            if (origin.scheme not in {"http", "https"} or not origin.hostname or origin.username is not None
+                    or args.public_origin != f"{origin.scheme}://{origin.netloc}"):
+                raise ValueError("--public-origin должен содержать схему, хост и необязательный порт.")
+            _ = origin.port
+            try:
+                public = not ip_address(origin.hostname).is_loopback
+            except ValueError:
+                public = origin.hostname != "localhost"
+            if public and origin.scheme != "https":
+                raise ValueError("Для внешнего стенда требуется HTTPS.")
+            if public and demo_users:
+                raise ValueError("Для внешнего стенда установите PEI_DEMO_USERS=0.")
+        elif args.bind != "127.0.0.1":
+            raise ValueError("Для внешней привязки укажите --public-origin.")
+        database = Database(schema=args.db_schema)
+        with DemoArchive(args.archive) as archive:
+            web = WebDemo(archive, database, demo_users=demo_users, public=public,
+                          admin_password=os.environ.get("PEI_BOOTSTRAP_ADMIN_PASSWORD"))
+            metrics_server = None
+            try:
+                metrics = Metrics() if args.metrics_port else None
+                app = create_app(web, args.public_origin, metrics=metrics)
+                if metrics is not None:
+                    metrics_server = metrics.serve(args.bind, args.metrics_port)
+                config = uvicorn.Config(app, host=args.bind, port=args.port,
+                                        proxy_headers=False, access_log=False, workers=1)
+                with config.bind_socket() as socket:
+                    print(args.public_origin or f"http://127.0.0.1:{socket.getsockname()[1]}", flush=True)
+                    uvicorn.Server(config).run(sockets=[socket])
+            finally:
+                if metrics_server is not None:
+                    metrics_server.shutdown()
+                    metrics_server.server_close()
+                web.close()
+    except (OSError, ValueError, DatabaseError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

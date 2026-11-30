@@ -1,0 +1,902 @@
+import React, { useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+
+declare global {
+  interface Window {
+    peiSession: Promise<unknown>;
+    peiCan: (action: string) => boolean;
+  }
+}
+type Value = string | number | boolean | null;
+type Office = {
+  id: string;
+  version: number;
+  dataset_id?: string;
+  code: string;
+  name: string;
+  region_id: string;
+  group_id?: string;
+  type?: string;
+  kind?: string;
+  status: string;
+  address_label?: string;
+  area_m2?: number | null;
+  heated_area_m2?: number | null;
+  floors?: number | null;
+  timezone: string;
+  schedule?: string;
+  responsible_role?: string;
+  heating_type?: string;
+  lat?: number | null;
+  lon?: number | null;
+  custom_fields?: Record<string, Value>;
+  valid_from?: string;
+  created_at?: string;
+  updated_at?: string;
+};
+type Field = {
+  key: string;
+  label: string;
+  type: "text" | "number" | "date" | "boolean" | "dictionary";
+  dictionary?: string;
+  required: boolean;
+  archived: boolean;
+  default: Value;
+};
+type Config = {
+  fields: Field[];
+  dictionaries: {
+    key: string;
+    label: string;
+    options: Record<string, string>;
+  }[];
+};
+type Detail = { office: Office; history: Office[] };
+const regions: Record<string, string> = {
+  R01: "Московская область",
+  R02: "Ленинградская область",
+  R03: "Ярославская область",
+  R04: "Архангельская область",
+  R05: "Свердловская область",
+  R06: "Новосибирская область",
+  R07: "Ростовская область",
+  R08: "Республика Татарстан",
+  R09: "Удмуртская Республика",
+  R10: "Краснодарский край",
+};
+const kinds: Record<string, string> = {
+  rural_small: "Малое сельское",
+  settlement: "Поселковое",
+  urban_medium: "Среднее городское",
+  urban_large: "Крупное городское",
+};
+const statuses: Record<string, string> = {
+  active: "Работает",
+  temporarily_closed: "Временно закрыто",
+  archived: "В архиве",
+};
+const heating: Record<string, string> = {
+  central: "Центральное",
+  electric: "Электрическое",
+  gas: "Газовое",
+};
+const fields: Record<string, string> = {
+  code: "Код ОПС",
+  name: "Название",
+  region_id: "Регион",
+  group_id: "Группа",
+  type: "Тип",
+  status: "Статус",
+  address_label: "Адрес",
+  area_m2: "Общая площадь, м²",
+  heated_area_m2: "Отапливаемая площадь, м²",
+  floors: "Этажей",
+  timezone: "Часовой пояс",
+  schedule: "График работы",
+  responsible_role: "Роль ответственного",
+  heating_type: "Тип отопления",
+  lat: "Широта",
+  lon: "Долгота",
+};
+const pageSize = 20;
+async function request<T>(path: string, body?: unknown): Promise<T> {
+  const response = await fetch(
+    path,
+    body === undefined
+      ? {}
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+  );
+  const data = await response.json();
+  if (!response.ok)
+    throw new Error(
+      `${data.error || data.detail || "Не удалось выполнить запрос."}${response.status === 409 ? " Заново выберите ОПС перед редактированием." : ""}`,
+    );
+  return data as T;
+}
+function shown(key: string, office: Office): string {
+  const value =
+    key === "type" ? (office.type ?? office.kind) : office[key as keyof Office];
+  if (value == null || value === "") return "—";
+  if (key === "region_id") return regions[String(value)] || String(value);
+  if (key === "type") return kinds[String(value)] || String(value);
+  if (key === "status") return statuses[String(value)] || String(value);
+  if (key === "heating_type") return heating[String(value)] || String(value);
+  return String(value);
+}
+function customShown(f: Field, v: Value | undefined, c: Config) {
+  if (v == null) return "—";
+  if (f.type === "boolean") return v ? "Да" : "Нет";
+  if (f.type === "dictionary")
+    return (
+      c.dictionaries.find((d) => d.key === f.dictionary)?.options[String(v)] ||
+      String(v)
+    );
+  return String(v);
+}
+function CustomInput({
+  field,
+  value,
+  onChange,
+  config,
+  required = false,
+  label,
+}: {
+  field: Field;
+  value: Value | undefined;
+  onChange: (v: string) => void;
+  config: Config;
+  required?: boolean;
+  label?: string;
+}) {
+  const options =
+    field.type === "boolean"
+      ? { true: "Да", false: "Нет" }
+      : config.dictionaries.find((d) => d.key === field.dictionary)?.options ||
+        {};
+  return (
+    <label className="field">
+      {label || field.label}
+      {field.type === "boolean" || field.type === "dictionary" ? (
+        <select
+          required={required}
+          value={String(value ?? "")}
+          onChange={(e) => onChange(e.target.value)}
+        >
+          <option value="">—</option>
+          {Object.entries(options).map(([k, v]) => (
+            <option key={k} value={k}>
+              {v}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <input
+          required={required}
+          type={field.type}
+          step={field.type === "number" ? "any" : undefined}
+          maxLength={field.type === "text" ? 500 : undefined}
+          value={String(value ?? "")}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      )}
+    </label>
+  );
+}
+function App() {
+  const [config, setConfig] = useState<Config>({
+      fields: [],
+      dictionaries: [],
+    }),
+    [ready, setReady] = useState(false),
+    [filters, setFilters] = useState({
+      query: "",
+      region_id: "",
+      kind: "",
+      status: "",
+      field: "",
+      value: "",
+    }),
+    [applied, setApplied] = useState({
+      query: "",
+      region_id: "",
+      kind: "",
+      status: "",
+      field: "",
+      value: "",
+    }),
+    [page, setPage] = useState(0),
+    [rows, setRows] = useState<Office[]>([]),
+    [total, setTotal] = useState(0),
+    [selected, setSelected] = useState<Detail | null>(null),
+    [mode, setMode] = useState<"create" | "update" | null>(null),
+    [form, setForm] = useState<Record<string, string>>({}),
+    [custom, setCustom] = useState<Record<string, string>>({}),
+    [message, setMessage] = useState(""),
+    [cardMessage, setCardMessage] = useState(""),
+    [saving, setSaving] = useState(false),
+    [refresh, setRefresh] = useState(0),
+    [permissions, setPermissions] = useState({
+      create: false,
+      update: false,
+      configure: false,
+    });
+  const listRequest = useRef(0),
+    detailRequest = useRef(0);
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      await window.peiSession;
+      if (!active) return;
+      setPermissions({
+        create: window.peiCan("registry.create"),
+        update: window.peiCan("registry.update"),
+        configure: window.peiCan("registry.configure"),
+      });
+      try {
+        const c = await request<Config>("/api/registry-configuration");
+        if (active) setConfig(c);
+      } catch (e) {
+        if (active) setMessage((e as Error).message);
+      }
+      if (active) setReady(true);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+  const params = new URLSearchParams();
+  Object.entries(applied).forEach(([k, v]) => {
+    if (v.trim()) params.set(k, v.trim());
+  });
+  if (!applied.status || applied.status === "archived")
+    params.set("include_archived", "1");
+  useEffect(() => {
+    if (!ready) return;
+    const id = ++listRequest.current;
+    const query = new URLSearchParams(params);
+    query.set("offset", String(page * pageSize));
+    query.set("limit", String(pageSize));
+    request<{ offices: Office[]; total: number }>(`/api/registry?${query}`)
+      .then((d) => {
+        if (id !== listRequest.current) return;
+        if (page > 0 && page * pageSize >= d.total) {
+          setPage(Math.max(0, Math.ceil(d.total / pageSize) - 1));
+          return;
+        }
+        setRows(d.offices);
+        setTotal(d.total);
+        setMessage("");
+      })
+      .catch((e) => {
+        if (id === listRequest.current) setMessage(e.message);
+      });
+  }, [ready, applied, page, refresh]);
+  const openOffice = (id: string) => {
+    const version = ++detailRequest.current;
+    setCardMessage("");
+    request<Detail>(`/api/registry/${encodeURIComponent(id)}`)
+      .then((d) => {
+        if (version === detailRequest.current) {
+          setSelected(d);
+          setMode(null);
+        }
+      })
+      .catch((e) => {
+        if (version === detailRequest.current) setCardMessage(e.message);
+      });
+  };
+  useEffect(() => {
+    if (ready) {
+      const id = new URLSearchParams(location.search).get("id");
+      if (id) openOffice(id);
+    }
+  }, [ready]);
+  const apply = (next = filters) => {
+    if (next.field && !next.value.trim()) return;
+    setPage(0);
+    setApplied({ ...next });
+  };
+  const setFilter = (key: string, value: string, instant = false) => {
+    const next = {
+      ...filters,
+      [key]: value,
+      ...(key === "field" ? { value: "" } : {}),
+    };
+    setFilters(next);
+    if (instant) apply(next);
+  };
+  const edit = (office?: Office) => {
+    detailRequest.current++;
+    const defaults: Record<string, string> = {
+      region_id: "R01",
+      timezone: "Europe/Moscow",
+      status: "active",
+      type: "urban_medium",
+    };
+    const values: Record<string, string> = {};
+    Object.keys(fields).forEach((k) => {
+      const v = office
+        ? k === "type"
+          ? (office.type ?? office.kind)
+          : office[k as keyof Office]
+        : defaults[k];
+      values[k] = v == null ? "" : String(v);
+    });
+    setForm(values);
+    setCustom(
+      Object.fromEntries(
+        config.fields
+          .filter((f) => !f.archived)
+          .map((f) => [
+            f.key,
+            String((office ? office.custom_fields?.[f.key] : f.default) ?? ""),
+          ]),
+      ),
+    );
+    setMode(office ? "update" : "create");
+    setCardMessage("");
+  };
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mode) return;
+    const version = ++detailRequest.current;
+    const payload: Record<string, unknown> = { ...form };
+    for (const key of ["area_m2", "heated_area_m2", "floors", "lat", "lon"])
+      if (payload[key] === "") payload[key] = null;
+    const active = config.fields.filter((f) => !f.archived);
+    if (active.length)
+      payload.custom_fields = Object.fromEntries(
+        active.map((f) => [
+          f.key,
+          custom[f.key] === ""
+            ? null
+            : f.type === "boolean"
+              ? custom[f.key] === "true"
+              : custom[f.key],
+        ]),
+      );
+    if (mode === "update") delete payload.code;
+    setSaving(true);
+    setCardMessage("");
+    try {
+      const d = await request<Detail>(
+        `/api/registry/${mode}`,
+        mode === "create"
+          ? payload
+          : {
+              id: selected?.office.id,
+              expected_version: selected?.office.version,
+              changes: payload,
+            },
+      );
+      if (version !== detailRequest.current) return;
+      setSelected(d);
+      setMode(null);
+      setPage(0);
+      if (d.office.status === "archived" && applied.status !== "archived") {
+        const next = { ...filters, status: "archived" };
+        setFilters(next);
+        setApplied(next);
+      } else if (
+        d.office.status !== "archived" &&
+        applied.status === "archived"
+      ) {
+        const next = { ...filters, status: d.office.status };
+        setFilters(next);
+        setApplied(next);
+      }
+      setRefresh((x) => x + 1);
+      setCardMessage("Карточка сохранена.");
+    } catch (err) {
+      if (version === detailRequest.current)
+        setCardMessage((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const activeFields = config.fields.filter((f) => !f.archived),
+    filterField = activeFields.find((f) => f.key === filters.field),
+    office = selected?.office;
+  return (
+    <>
+      <section className="page-header">
+        <div>
+          <h1>Отделения связи</h1>
+          <p>Карточки отделений и история изменений.</p>
+        </div>
+        {permissions.create && (
+          <button className="button button-primary" onClick={() => edit()}>
+            Добавить отделение
+          </button>
+        )}
+      </section>
+      {permissions.configure && (
+        <p>
+          <a className="button button-subtle" href="/registry/settings">
+            Настройка полей и справочников
+          </a>
+        </p>
+      )}
+      {message && (
+        <p className="registry-message" role="status">
+          {message}
+        </p>
+      )}
+      <div className="registry-layout">
+        <section className="card registry-listing">
+          <header className="registry-header">
+            <h2>Реестр</h2>
+            <span className="registry-count">{total || ""}</span>
+            {ready && (
+              <a
+                className="button button-subtle"
+                href={`/api/registry-export?${params}`}
+                download
+              >
+                Скачать выборку CSV
+              </a>
+            )}
+          </header>
+          <form
+            className="registry-filters"
+            onSubmit={(e) => {
+              e.preventDefault();
+              apply();
+            }}
+          >
+            <label className="field registry-search">
+              Поиск
+              <input
+                type="search"
+                placeholder="Код, название или адрес"
+                value={filters.query}
+                onChange={(e) => setFilter("query", e.target.value)}
+              />
+            </label>
+            <label className="field">
+              Регион
+              <select
+                value={filters.region_id}
+                onChange={(e) => setFilter("region_id", e.target.value, true)}
+              >
+                <option value="">Все регионы</option>
+                {Object.entries(regions).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              Тип
+              <select
+                value={filters.kind}
+                onChange={(e) => setFilter("kind", e.target.value, true)}
+              >
+                <option value="">Все типы</option>
+                {Object.entries({
+                  ...kinds,
+                  ...Object.fromEntries(
+                    rows
+                      .map((o) => o.type ?? o.kind)
+                      .filter((x): x is string => !!x)
+                      .map((x) => [x, kinds[x] || x]),
+                  ),
+                }).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              Статус
+              <select
+                value={filters.status}
+                onChange={(e) => setFilter("status", e.target.value, true)}
+              >
+                <option value="">Все статусы</option>
+                {Object.entries(statuses).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {activeFields.length > 0 && (
+              <label className="field">
+                Дополнительное поле
+                <select
+                  value={filters.field}
+                  onChange={(e) =>
+                    setFilter("field", e.target.value, !e.target.value)
+                  }
+                >
+                  <option value="">Все значения</option>
+                  {activeFields.map((f) => (
+                    <option key={f.key} value={f.key}>
+                      {f.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {filterField && (
+              <CustomInput
+                field={filterField}
+                value={filters.value}
+                onChange={(v) => setFilter("value", v)}
+                config={config}
+                required
+                label="Точное значение"
+              />
+            )}
+            <button className="button button-subtle">Найти</button>
+          </form>
+          <div className="registry-table-wrap">
+            <table className="registry-table">
+              <caption className="visually-hidden">
+                Отделения, соответствующие фильтрам
+              </caption>
+              <thead>
+                <tr>
+                  <th>Отделение</th>
+                  <th>Регион</th>
+                  <th>Статус</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((o) => (
+                  <tr key={o.id} data-active={office?.id === o.id}>
+                    <td>
+                      <button
+                        className="registry-office-link"
+                        aria-pressed={office?.id === o.id}
+                        onClick={() => openOffice(o.id)}
+                      >
+                        {o.name}
+                      </button>
+                      <div className="registry-office-code">{o.code}</div>
+                      <small className="registry-office-address">
+                        {o.address_label}
+                      </small>
+                    </td>
+                    <td>{regions[o.region_id] || o.region_id}</td>
+                    <td>
+                      <span className="registry-badge" data-status={o.status}>
+                        {statuses[o.status] || o.status}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {!rows.length && ready && (
+            <p className="registry-empty">Подходящих отделений нет.</p>
+          )}
+          {total > pageSize && (
+            <nav className="registry-pagination" aria-label="Страницы реестра">
+              <button
+                className="button button-subtle"
+                disabled={page === 0}
+                onClick={() => setPage(page - 1)}
+              >
+                Назад
+              </button>
+              <span>
+                {page + 1} из {Math.ceil(total / pageSize)}
+              </span>
+              <button
+                className="button button-subtle"
+                disabled={(page + 1) * pageSize >= total}
+                onClick={() => setPage(page + 1)}
+              >
+                Далее
+              </button>
+            </nav>
+          )}
+        </section>
+        <section className="card registry-card" id="office-card">
+          <header className="registry-header">
+            <div>
+              <h2>
+                {mode === "create"
+                  ? "Новое отделение"
+                  : mode === "update"
+                    ? "Редактирование карточки"
+                    : office?.name || "Карточка отделения"}
+              </h2>
+              {office && (
+                <p className="registry-card-meta">
+                  {office.code} · версия {office.version}
+                </p>
+              )}
+            </div>
+            {office && !mode && permissions.update && (
+              <button
+                className="button button-subtle"
+                onClick={() => edit(office)}
+              >
+                Редактировать
+              </button>
+            )}
+          </header>
+          {cardMessage && (
+            <p className="registry-message" role="status">
+              {cardMessage}
+            </p>
+          )}
+          {!office && !mode && (
+            <p className="registry-empty">Выберите отделение из списка.</p>
+          )}
+          {office && !mode && (
+            <>
+              <dl className="registry-fields">
+                {Object.entries(fields)
+                  .filter(([k]) => !["name", "code"].includes(k))
+                  .map(([k, label]) => (
+                    <div key={k}>
+                      <dt>{label}</dt>
+                      <dd>{shown(k, office)}</dd>
+                    </div>
+                  ))}
+                {config.fields
+                  .filter(
+                    (f) => !f.archived || office.custom_fields?.[f.key] != null,
+                  )
+                  .map((f) => (
+                    <div key={f.key}>
+                      <dt>
+                        {f.label}
+                        {f.archived ? " (в архиве)" : ""}
+                      </dt>
+                      <dd>
+                        {customShown(f, office.custom_fields?.[f.key], config)}
+                      </dd>
+                    </div>
+                  ))}
+              </dl>
+              <a
+                className="button button-subtle"
+                href={`/copilot?${new URLSearchParams({ office_id: office.id })}`}
+              >
+                Спросить помощника
+              </a>{" "}
+              {!office.dataset_id && office.status !== "archived" && (
+                <a
+                  className="button button-subtle"
+                  href={`/office-energy?${new URLSearchParams({ office_id: office.id })}`}
+                >
+                  Учёт ресурсов
+                </a>
+              )}{" "}
+              <a
+                className="button button-subtle"
+                href={`/passport?${new URLSearchParams({ office_id: office.id })}`}
+              >
+                QR-паспорт
+              </a>
+              <details className="registry-history">
+                <summary>История изменений</summary>
+                <ol>
+                  {[...selected!.history]
+                    .sort((a, b) => b.version - a.version)
+                    .map((r, i, all) => (
+                      <li key={r.version}>
+                        <strong>Версия {r.version}</strong>{" "}
+                        {(r.valid_from || r.created_at || r.updated_at) && (
+                          <time>
+                            {new Date(
+                              (r.valid_from || r.created_at || r.updated_at)!,
+                            ).toLocaleString("ru-RU")}
+                          </time>
+                        )}
+                        {all[i + 1] ? (
+                          <>
+                            {Object.entries(fields)
+                              .filter(
+                                ([k]) => shown(k, r) !== shown(k, all[i + 1]),
+                              )
+                              .map(([k, label]) => (
+                                <p key={k}>
+                                  {label} · {shown(k, all[i + 1])} →{" "}
+                                  {shown(k, r)}
+                                </p>
+                              ))}
+                            {config.fields
+                              .filter(
+                                (f) =>
+                                  customShown(
+                                    f,
+                                    r.custom_fields?.[f.key],
+                                    config,
+                                  ) !==
+                                  customShown(
+                                    f,
+                                    all[i + 1].custom_fields?.[f.key],
+                                    config,
+                                  ),
+                              )
+                              .map((f) => (
+                                <p key={f.key}>
+                                  {f.label} ·{" "}
+                                  {customShown(
+                                    f,
+                                    all[i + 1].custom_fields?.[f.key],
+                                    config,
+                                  )}{" "}
+                                  →{" "}
+                                  {customShown(
+                                    f,
+                                    r.custom_fields?.[f.key],
+                                    config,
+                                  )}
+                                </p>
+                              ))}
+                          </>
+                        ) : (
+                          <p>
+                            {r.dataset_id
+                              ? "Исходная карточка из демо-архива."
+                              : "Создана карточка."}
+                          </p>
+                        )}
+                      </li>
+                    ))}
+                </ol>
+              </details>
+            </>
+          )}
+          {mode && (
+            <form onSubmit={save}>
+              <div className="registry-edit-grid">
+                {Object.entries(fields).map(([key, label]) => (
+                  <label className="field" key={key}>
+                    {label}
+                    {key === "region_id" || key === "status" ? (
+                      <select
+                        required
+                        value={form[key] || ""}
+                        onChange={(e) =>
+                          setForm({ ...form, [key]: e.target.value })
+                        }
+                      >
+                        {Object.entries(
+                          key === "region_id" ? regions : statuses,
+                        ).map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {v}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        value={form[key] || ""}
+                        onChange={(e) =>
+                          setForm({ ...form, [key]: e.target.value })
+                        }
+                        disabled={key === "code" && mode === "update"}
+                        required={["code", "name", "type", "timezone"].includes(
+                          key,
+                        )}
+                        type={
+                          [
+                            "area_m2",
+                            "heated_area_m2",
+                            "floors",
+                            "lat",
+                            "lon",
+                          ].includes(key)
+                            ? "number"
+                            : "text"
+                        }
+                        step={
+                          key === "floors"
+                            ? "1"
+                            : [
+                                  "area_m2",
+                                  "heated_area_m2",
+                                  "lat",
+                                  "lon",
+                                ].includes(key)
+                              ? "any"
+                              : undefined
+                        }
+                        min={
+                          key === "floors"
+                            ? 1
+                            : ["area_m2", "heated_area_m2"].includes(key)
+                              ? 0
+                              : key === "lat"
+                                ? -90
+                                : key === "lon"
+                                  ? -180
+                                  : undefined
+                        }
+                        max={
+                          key === "lat" ? 90 : key === "lon" ? 180 : undefined
+                        }
+                        list={
+                          key === "type"
+                            ? "known-kinds"
+                            : key === "heating_type"
+                              ? "known-heating"
+                              : key === "timezone"
+                                ? "known-timezones"
+                                : undefined
+                        }
+                      />
+                    )}
+                  </label>
+                ))}
+                <datalist id="known-kinds">
+                  {Object.entries(kinds).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </datalist>
+                <datalist id="known-heating">
+                  {Object.entries(heating).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </datalist>
+                <datalist id="known-timezones">
+                  {[
+                    "Europe/Moscow",
+                    "Europe/Samara",
+                    "Asia/Yekaterinburg",
+                    "Asia/Novosibirsk",
+                  ].map((x) => (
+                    <option key={x} value={x} />
+                  ))}
+                </datalist>
+              </div>
+              {activeFields.length > 0 && (
+                <fieldset>
+                  <legend>Дополнительные поля</legend>
+                  <div className="registry-edit-grid">
+                    {activeFields.map((f) => (
+                      <CustomInput
+                        key={f.key}
+                        field={f}
+                        config={config}
+                        value={custom[f.key]}
+                        required={f.required}
+                        onChange={(v) => setCustom({ ...custom, [f.key]: v })}
+                      />
+                    ))}
+                  </div>
+                </fieldset>
+              )}
+              <div className="registry-card-actions">
+                <button
+                  type="button"
+                  className="button button-subtle"
+                  onClick={() => {
+                    detailRequest.current++;
+                    setMode(null);
+                    setCardMessage("");
+                  }}
+                >
+                  Отмена
+                </button>
+                <button className="button button-primary" disabled={saving}>
+                  Сохранить
+                </button>
+              </div>
+            </form>
+          )}
+        </section>
+      </div>
+    </>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);

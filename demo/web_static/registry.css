@@ -61,3 +61,8 @@
 .registry-configuration form { display: grid; align-content: start; gap: .65rem; margin-top: .8rem; }
 #office-custom-fields { border: 1px solid var(--border); border-radius: .65rem; margin-top: .9rem; padding: .8rem; }
 #office-custom-fields legend { padding: 0 .35rem; font-size: .84rem; font-weight: 650; color: var(--muted); }
+
+.receipt-preview { display: block; max-width: 100%; width: auto; height: auto; margin: .65rem 0; }
+#receipt-form { margin-top: .75rem; }
+#receipt-history { padding-inline-start: 1.3rem; }
+#receipt-history li + li { margin-top: .65rem; }

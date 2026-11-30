@@ -216,6 +216,14 @@ CREATE TABLE IF NOT EXISTS operations_event (
     note TEXT,
     PRIMARY KEY(work_id, version)
 );
+CREATE TABLE IF NOT EXISTS operations_completion (
+    work_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    checklist JSONB NOT NULL,
+    photo BYTEA NOT NULL,
+    PRIMARY KEY(work_id, version),
+    FOREIGN KEY(work_id, version) REFERENCES operations_event(work_id, version)
+);
 """
 
 
@@ -374,6 +382,40 @@ class OperationsStore:
             )
             self._event(new, actor, now, previous=work["status"], note=note)
             return self._with_due(new, now)
+
+    def complete_with_report(self, work_id, expected_version, actor, *, checklist, note, photo):
+        if type(expected_version) is not int or expected_version < 1:
+            raise ValueError("Укажите положительную версию работы.")
+        version = expected_version + 1
+        with write_transaction(self.db):
+            previous = self.db.execute(
+                """SELECT c.checklist, c.photo, e.note, e.actor
+                   FROM operations_completion c JOIN operations_event e USING (work_id, version)
+                   WHERE c.work_id=%s AND c.version=%s""",
+                (work_id, version),
+            ).fetchone()
+            if previous is not None:
+                if previous != {"checklist": checklist, "photo": photo, "note": note, "actor": actor}:
+                    raise WorkConflict("Для этой версии уже отправлен другой отчёт.")
+                return
+            self.transition(work_id, "completed", expected_version, actor, note=note)
+            self.db.execute(
+                "INSERT INTO operations_completion VALUES (%s,%s,%s::jsonb,%s)",
+                (work_id, version, json.dumps(checklist, ensure_ascii=False), photo),
+            )
+
+    def completion_reports(self, work_id):
+        return {row["version"]: row["checklist"] for row in self.db.execute(
+            "SELECT version, checklist FROM operations_completion WHERE work_id=%s", (work_id,),
+        )}
+
+    def completion_photo(self, work_id, version):
+        row = self.db.execute(
+            "SELECT photo FROM operations_completion WHERE work_id=%s AND version=%s", (work_id, version),
+        ).fetchone()
+        if row is None:
+            raise WorkNotFound("Фото выполнения не найдено.")
+        return row["photo"]
 
     def history(self, work_id):
         self._work_row(work_id)

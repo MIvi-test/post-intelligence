@@ -26,12 +26,13 @@ const NAV_GROUPS = [
       { href: "/", label: "Энергообзор", icon: "overview", match: (p) => p === "/" },
       { href: "/infrastructure-map", label: "Карта ОПС", icon: "map", match: (p) => p === "/infrastructure-map" },
       { href: "/anomalies", label: "Суточный перерасход", icon: "overview", match: (p) => p === "/anomalies" },
+      { href: "/copilot", label: "ИИ-помощник", icon: "overview", match: (p) => p === "/copilot" },
     ],
   },
   {
     title: "Эксплуатация",
     items: [
-      { href: "/registry", label: "Реестр ОПС", icon: "registry", match: (p) => p === "/registry" || p === "/office-energy" },
+      { href: "/registry", label: "Реестр ОПС", icon: "registry", match: (p) => p === "/registry" || p === "/registry/settings" || p === "/office-energy" },
       { href: "/operations", label: "Календарь работ", icon: "operations", match: (p) => p === "/operations" },
       { href: "/incidents", label: "Инциденты", icon: "operations", match: (p) => p === "/incidents" },
       { href: "/automation", label: "Правила", icon: "operations", permission: "automation.manage", match: (p) => p === "/automation" },
@@ -141,7 +142,11 @@ function hydrateNavigation() {
   }
 }
 
-hydrateNavigation();
+if (document.readyState === "complete") {
+  hydrateNavigation();
+} else {
+  document.addEventListener("DOMContentLoaded", hydrateNavigation, {once: true});
+}
 
 let currentSession;
 window.peiCan = (action) => Boolean(currentSession && (
@@ -178,7 +183,11 @@ window.peiSession = fetch("/api/session").then((response) => response.json()).th
     }
   });
   wrapper.append(label, logout);
-  document.querySelector(".topbar")?.append(wrapper);
+  const topbar = document.querySelector(".topbar");
+  if (topbar) topbar.append(wrapper);
+  else if (document.readyState !== "complete") {
+    document.addEventListener("DOMContentLoaded", () => document.querySelector(".topbar")?.append(wrapper), {once: true});
+  }
 }).catch(() => {
   currentSession = { enabled: true, permissions: [] };
 });

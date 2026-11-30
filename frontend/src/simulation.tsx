@@ -1,0 +1,591 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { createRoot } from "react-dom/client";
+import { flushSync } from "react-dom";
+import { init } from "./charts";
+
+type Metric = {
+  baseline: { value: number | null };
+  variant: { value: number | null };
+  delta: number | null;
+  unit: string;
+};
+type Asset = { id: string; office_id: string; age_years: number };
+type Risk = { id: string; probability: number };
+type Option = {
+  crews: number;
+  feasible: boolean;
+  staffing_cost: number;
+  delay_cost: number;
+  total_cost: number;
+  queue: { wait_breach: number };
+};
+type Result = {
+  snapshot_id: string;
+  snapshot_version: string | number;
+  versions: Record<string, string>;
+  horizon: { working_days: number };
+  comparison: Record<string, Metric>;
+  baseline: {
+    analytical: { risks: Risk[] };
+    state: { inputs: { assets: Asset[] } };
+  };
+  variant: {
+    analytical: {
+      queue: { stable: boolean };
+      best_crews: number | null;
+      options: Option[];
+      risks: Risk[];
+    };
+    state: { inputs: { assets: Asset[] } };
+  };
+};
+const staffingLabels = [
+  ["crews", "Бригады"],
+  ["repair_rho", "Загрузка бригад"],
+  ["repair_mean_wait", "Среднее ожидание, раб. дн."],
+  ["repair_mean_system", "Ожидание и ремонт, раб. дн."],
+  ["repair_lq", "Средняя длина очереди, заявок"],
+  ["repair_p_wait", "Вероятность ожидания"],
+  ["repair_wait_breach", "Вероятность ожидания дольше 1 раб. дня"],
+  ["repair_wait_quantile", "95-й процентиль ожидания, раб. дн."],
+  ["staffing_cost", "Стоимость бригад, ₽/раб. день"],
+  ["repair_delay_cost", "Потери от ожидания, ₽/раб. день"],
+  ["repair_total_cost", "Полные затраты, ₽/раб. день"],
+];
+const agingLabels = [
+  ["expected_failures", "Ожидаемые первые отказы за год"],
+  ["failure_rate", "Заявки из-за отказов, за раб. день"],
+  ["arrival_rate", "Всего заявок, за раб. день"],
+  ["repair_mean_wait", "Среднее ожидание ремонта, раб. дн."],
+];
+
+function format(value: number | null | undefined, unit = "", delta = false) {
+  if (value == null) return "н/д";
+  const percent = unit === "ratio" || unit === "probability";
+  const text = new Intl.NumberFormat("ru-RU", {
+    maximumFractionDigits: 4,
+    signDisplay: delta ? "exceptZero" : "auto",
+  }).format(percent ? value * 100 : value);
+  return percent ? `${text} ${delta ? "п. п." : "%"}` : text;
+}
+function StaffingCost({
+  options,
+  best,
+  theme,
+}: {
+  options: Option[];
+  best?: number | null;
+  theme: string;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!host.current) return;
+    const chart = init(
+      host.current,
+      document.documentElement.dataset.theme === "dark" ? "dark" : undefined,
+    );
+    chart.setOption({
+      backgroundColor: "transparent",
+      color: ["#8060bc", "#df7540"],
+      grid: { left: 88, right: 24, top: 8, bottom: 36 },
+      tooltip: {
+        trigger: "axis",
+        renderMode: "richText",
+        valueFormatter: (value: number) => format(value) + " ₽",
+      },
+      xAxis: { type: "value" },
+      yAxis: {
+        type: "category",
+        inverse: true,
+        data: options.map(
+          (item) => item.crews + " бриг." + (item.crews === best ? " ★" : ""),
+        ),
+      },
+      series: [
+        {
+          name: "Стоимость бригад",
+          type: "bar",
+          stack: "total",
+          data: options.map((item) => item.staffing_cost),
+        },
+        {
+          name: "Потери от ожидания",
+          type: "bar",
+          stack: "total",
+          data: options.map((item) => item.delay_cost),
+        },
+      ],
+    });
+    const resize = new ResizeObserver(() => chart.resize());
+    resize.observe(host.current);
+    return () => {
+      resize.disconnect();
+      chart.dispose();
+    };
+  }, [options, best, theme]);
+  return (
+    <div className="cost-chart">
+      <h3>Структура полных затрат по вариантам (₽/раб. день)</h3>
+      <p>
+        Стоимость бригад и потери от ожидания. Звёздочкой отмечен вариант с
+        минимальными затратами.
+      </p>
+      <div
+        ref={host}
+        role="img"
+        aria-label="Структура затрат по числу бригад"
+        style={{ height: Math.max(180, options.length * 30 + 48) }}
+      />
+    </div>
+  );
+}
+
+function Comparison({
+  result,
+  labels,
+}: {
+  result: Result;
+  labels: string[][];
+}) {
+  return (
+    <div className="table-wrap lab-table" tabIndex={0}>
+      <table>
+        <thead>
+          <tr>
+            <th>Показатель</th>
+            <th>База</th>
+            <th>Сценарий</th>
+            <th>Изменение</th>
+          </tr>
+        </thead>
+        <tbody>
+          {labels.map(([key, label]) => {
+            const item = result.comparison[key];
+            return (
+              <tr key={key}>
+                <th scope="row">{label}</th>
+                <td>{format(item?.baseline.value, item?.unit)}</td>
+                <td>{format(item?.variant.value, item?.unit)}</td>
+                <td>{format(item?.delta, item?.unit, true)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+function exportResult(result: Result, name: string) {
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify(result, null, 2)], { type: "application/json" }),
+  );
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `pei-${name}-simulation.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function describe(result: Result) {
+  return `Снимок ${result.snapshot_id}/${result.snapshot_version} · ${result.horizon.working_days} рабочих дней · Модели ${Object.values(result.versions).join(", ")}`;
+}
+function Lab() {
+  const [theme, setTheme] = useState(() => {
+    try {
+      return localStorage.getItem("pei-theme") || "system";
+    } catch {
+      return "system";
+    }
+  });
+  const [crews, setCrews] = useState(
+    () => new URLSearchParams(location.search).get("crews") || "3",
+  );
+  const [arrival, setArrival] = useState(
+    () => new URLSearchParams(location.search).get("arrival_rate") || "",
+  );
+  const [budget, setBudget] = useState("");
+  const [sla, setSla] = useState("");
+  const [years, setYears] = useState("5");
+  const [staffing, setStaffing] = useState<Result | null>(null);
+  const [aging, setAging] = useState<Result | null>(null);
+  const [staffStatus, setStaffStatus] = useState("Ещё не запускалось");
+  const [agingStatus, setAgingStatus] = useState("Ещё не запускалось");
+  const [staffBusy, setStaffBusy] = useState(false);
+  const [agingBusy, setAgingBusy] = useState(false);
+  useEffect(() => {
+    const system = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      document.documentElement.dataset.theme =
+        theme === "system" ? (system.matches ? "dark" : "light") : theme;
+    };
+    apply();
+    system.addEventListener("change", apply);
+    return () => system.removeEventListener("change", apply);
+  }, [theme]);
+  async function run(
+    event: FormEvent<HTMLFormElement>,
+    kind: "staffing" | "aging",
+  ) {
+    event.preventDefault();
+    const isStaff = kind === "staffing";
+    const setBusy = isStaff ? setStaffBusy : setAgingBusy;
+    const setStatus = isStaff ? setStaffStatus : setAgingStatus;
+    const setResult = isStaff ? setStaffing : setAging;
+    const body: Record<string, number> = isStaff
+      ? { crews: Number(crews) }
+      : { extra_years: Number(years) };
+    if (isStaff && arrival !== "") body.arrival_rate = Number(arrival);
+    if (isStaff && budget !== "") body.budget = Number(budget);
+    if (isStaff && sla !== "") body.max_wait_breach = Number(sla) / 100;
+    setBusy(true);
+    setStatus("Идёт расчёт…");
+    setResult(null);
+    try {
+      const response = await fetch(
+        isStaff ? "/api/demo/simulation" : "/api/demo/simulation/aging",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      );
+      const payload: unknown = await response.json();
+      if (!response.ok)
+        throw new Error(
+          typeof payload === "object" &&
+            payload !== null &&
+            "error" in payload &&
+            typeof payload.error === "string"
+            ? payload.error
+            : "Расчёт завершился ошибкой.",
+        );
+      setResult(payload as Result);
+      setStatus("Расчёт завершён.");
+    } catch (error) {
+      setStatus(
+        error instanceof Error
+          ? error.message
+          : "Не удалось получить результат. Повторите расчёт.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  const options =
+    staffing?.variant.analytical.options.filter((option) => option.feasible) ||
+    [];
+  const best = staffing?.variant.analytical.best_crews;
+  const before = new Map(
+    aging?.baseline.analytical.risks.map((risk) => [risk.id, risk.probability]),
+  );
+  const after = new Map(
+    aging?.variant.analytical.risks.map((risk) => [risk.id, risk.probability]),
+  );
+  const ages = new Map(
+    aging?.variant.state.inputs.assets.map((asset) => [
+      asset.id,
+      asset.age_years,
+    ]),
+  );
+  return (
+    <>
+      <a className="skip-link" href="#main">
+        К основному содержанию
+      </a>
+      <aside className="rail">
+        <div className="identity">
+          <div className="identity-mark" aria-hidden="true">
+            <span></span>
+            <span></span>
+            <span></span>
+          </div>
+          <div>
+            <strong>Энергообзор</strong>
+            <span>Почтовая сеть</span>
+          </div>
+        </div>
+        <nav className="rail-nav" aria-label="Разделы">
+          <a href="/">Обзор</a>
+          <a href="/registry">Реестр ОПС</a>
+          <a href="/operations">Календарь работ</a>
+          <a href="/simulation" className="rail-current" aria-current="page">
+            Симуляция
+          </a>
+        </nav>
+      </aside>
+      <main id="main">
+        <header className="topbar">
+          <div className="topbar-location">
+            <span>Почтовая сеть</span>
+            <span aria-hidden="true">/</span>
+            <strong>Симуляция</strong>
+          </div>
+          <label className="theme-picker">
+            Тема{" "}
+            <select
+              value={theme}
+              onChange={(event) => {
+                const value = event.target.value;
+                setTheme(value);
+                try {
+                  localStorage.setItem("pei-theme", value);
+                } catch {
+                  /* Storage is optional. */
+                }
+              }}
+            >
+              <option value="system">Системная</option>
+              <option value="light">Светлая</option>
+              <option value="dark">Тёмная</option>
+            </select>
+          </label>
+        </header>
+        <div className="content">
+          <section className="page-header">
+            <div>
+              <h1>Лаборатория сценариев</h1>
+              <p>Оцените ремонтную нагрузку и риск отказов оборудования.</p>
+            </div>
+            <span className="source-pill">
+              <span aria-hidden="true"></span>Синтетические данные
+            </span>
+          </section>
+          <nav className="lab-nav" aria-label="Сценарии">
+            {[
+              ["/simulation/office", "Прогноз по ОПС"],
+              ["/simulation/history", "История расчётов"],
+              ["/infrastructure-map", "Карта ОПС"],
+              ["/savings-portfolio", "Портфель экономии"],
+              ["#staffing", "Число бригад"],
+              ["#aging", "Старение оборудования"],
+              ["/simulation/modernization", "Модернизация оборудования"],
+              ["/simulation/closure", "Закрытие ОПС"],
+              ["/simulation/monte-carlo", "Монте‑Карло"],
+              ["/simulation/crisis", "Кризисный расчёт"],
+              ["/navigation", "Кризисный навигатор"],
+            ].map(([href, label]) => (
+              <a key={href} className="button button-subtle" href={href}>
+                {label}
+              </a>
+            ))}
+          </nav>
+          <section id="staffing" className="card lab-card">
+            <h2>Численность ремонтных бригад</h2>
+            <p className="lab-details">
+              База — 4 бригады. В модели поступает 10 заявок за рабочий день,
+              одна бригада обслуживает в среднем 4 заявки за рабочий день.
+            </p>
+            <form
+              className="lab-form"
+              onSubmit={(event) => void run(event, "staffing")}
+            >
+              <label className="field">
+                Число бригад в сценарии (1–11)
+                <input
+                  type="number"
+                  min="1"
+                  max="11"
+                  step="1"
+                  required
+                  value={crews}
+                  onChange={(event) => setCrews(event.target.value)}
+                />
+              </label>
+              <label className="field">
+                Поток заявок за рабочий день
+                <input
+                  type="number"
+                  min="0.001"
+                  max="1000"
+                  step="any"
+                  placeholder="10"
+                  value={arrival}
+                  onChange={(event) => setArrival(event.target.value)}
+                />
+              </label>
+              <label className="field">
+                Бюджет на бригады, ₽/раб. день (необязательно)
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={budget}
+                  onChange={(event) => setBudget(event.target.value)}
+                />
+              </label>
+              <label className="field">
+                Максимальная вероятность ожидания дольше 1 раб. дня, %
+                (необязательно)
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="any"
+                  value={sla}
+                  onChange={(event) => setSla(event.target.value)}
+                />
+              </label>
+              <button className="button button-primary" disabled={staffBusy}>
+                Сравнить
+              </button>
+            </form>
+            <p className="lab-details">
+              Ограничения применяются при подборе в сценарии. Дневной бюджет
+              покрывает стоимость работы бригад. Потери от ожидания учитываются
+              в полных затратах.
+            </p>
+            <p className="import-status lab-status" role="status">
+              {staffStatus}
+            </p>
+          </section>
+          {staffing && (
+            <section className="card lab-card">
+              <h2>Результаты сравнения</h2>
+              <p className="lab-details">{describe(staffing)}</p>
+              {!staffing.variant.analytical.queue.stable && (
+                <p className="notice lab-overload">
+                  Очередь в сценарии неустойчива. Увеличьте число бригад до 3
+                  или больше, чтобы получить оценки ожидания, SLA и полных
+                  затрат.
+                </p>
+              )}
+              <Comparison result={staffing} labels={staffingLabels} />
+              <h3 className="lab-subheading">
+                Допустимые варианты (3–11 бригад)
+              </h3>
+              {!options.length ? (
+                <p>Нет допустимых вариантов при заданных ограничениях.</p>
+              ) : (
+                <>
+                  <StaffingCost options={options} best={best} theme={theme} />
+                  <div className="table-wrap lab-table" tabIndex={0}>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Бригады</th>
+                          <th>Стоимость бригад, ₽/раб. день</th>
+                          <th>Потери от ожидания, ₽/раб. день</th>
+                          <th>Полные затраты, ₽/раб. день</th>
+                          <th>Вероятность нарушения SLA</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {options.map((option) => (
+                          <tr key={option.crews}>
+                            <th scope="row">{option.crews}</th>
+                            <td>{format(option.staffing_cost)}</td>
+                            <td>{format(option.delay_cost)}</td>
+                            <td>{format(option.total_cost)}</td>
+                            <td>
+                              {format(option.queue.wait_breach, "probability")}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+              {best != null && (
+                <p>
+                  Число бригад с минимальными затратами среди допустимых
+                  вариантов — {best}.
+                </p>
+              )}
+              <button
+                className="button button-subtle"
+                onClick={() => exportResult(staffing, "staffing")}
+              >
+                Скачать входы и результаты (JSON)
+              </button>
+            </section>
+          )}
+          <section id="aging" className="card lab-card">
+            <h2>Старение оборудования</h2>
+            <p className="lab-details">
+              Модель Вейбулла оценивает вероятность первого отказа за один год
+              при условии, что актив работает на начало периода. Дополнительные
+              годы меняют стартовый возраст активов. Горизонт прогноза остаётся
+              равным одному году.
+            </p>
+            <form
+              className="lab-form"
+              onSubmit={(event) => void run(event, "aging")}
+            >
+              <label className="field">
+                Дополнительный возраст (0–20 лет)
+                <input
+                  type="number"
+                  min="0"
+                  max="20"
+                  step="1"
+                  required
+                  value={years}
+                  onChange={(event) => setYears(event.target.value)}
+                />
+              </label>
+              <button className="button button-primary" disabled={agingBusy}>
+                Сравнить риски
+              </button>
+            </form>
+            <p className="import-status lab-status" role="status">
+              {agingStatus}
+            </p>
+          </section>
+          {aging && (
+            <section className="card lab-card">
+              <h2>Прогноз отказов на год</h2>
+              <p className="lab-details">{describe(aging)}</p>
+              <Comparison result={aging} labels={agingLabels} />
+              <div className="table-wrap lab-table" tabIndex={0}>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Актив и ОПС</th>
+                      <th>Возраст, лет (база → сценарий)</th>
+                      <th>Риск в базе</th>
+                      <th>Риск в сценарии</th>
+                      <th>Изменение</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {aging.baseline.state.inputs.assets.map((asset) => {
+                      const a = before.get(asset.id);
+                      const b = after.get(asset.id);
+                      return (
+                        <tr key={asset.id}>
+                          <th scope="row">
+                            {asset.id} · {asset.office_id}
+                          </th>
+                          <td>
+                            {asset.age_years} → {ages.get(asset.id)}
+                          </td>
+                          <td>{format(a, "probability")}</td>
+                          <td>{format(b, "probability")}</td>
+                          <td>
+                            {format(
+                              a == null || b == null ? null : b - a,
+                              "probability",
+                              true,
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <button
+                className="button button-subtle"
+                onClick={() => exportResult(aging, "aging")}
+              >
+                Скачать входы и результаты (JSON)
+              </button>
+            </section>
+          )}
+        </div>
+      </main>
+    </>
+  );
+}
+const root = document.getElementById("root");
+if (root) flushSync(() => createRoot(root).render(<Lab />));
