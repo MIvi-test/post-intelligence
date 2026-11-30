@@ -2183,6 +2183,7 @@ paths:
                 budget: {type: number}
                 arrival_rate: {type: number, exclusiveMinimum: 0, maximum: 1000}
                 max_wait_breach: {type: number, minimum: 0, maximum: 1}
+                scope: {$ref: '#/components/schemas/SimulationOfficeScope'}
               required:
                 - crews
       responses:
@@ -2235,7 +2236,15 @@ paths:
             schema:
               type: object
               properties:
-                office: {type: string, enum: [A, B, C, D]}
+                office: {type: string, description: Код A–D для демо или идентификатор архивного ОПС при заданной области.}
+                scope: {$ref: '#/components/schemas/SimulationOfficeScope'}
+                start: {type: string, format: date}
+                end: {type: string, format: date, description: Правая граница исключается.}
+                operators: {type: integer, minimum: 1, maximum: 100}
+                service_per_hour: {type: number, exclusiveMinimum: 0, maximum: 1000}
+                shares:
+                  type: object
+                  additionalProperties: {type: number, minimum: 0, maximum: 1}
               required:
                 - office
       responses:
@@ -2262,6 +2271,7 @@ paths:
               type: object
               properties:
                 delivery_hour: {type: integer}
+                scope: {$ref: '#/components/schemas/SimulationOfficeScope'}
       responses:
         '200':
           description: Успешный ответ
@@ -2319,15 +2329,16 @@ paths:
                 sla: {type: number, minimum: 0, maximum: 336}
                 loss_rate: {type: number, minimum: 0, maximum: 1000000}
                 budget: {type: number, minimum: 0, maximum: 336000000}
+                scope: {$ref: '#/components/schemas/SimulationOfficeScope'}
               required:
                 - seed
                 - n
-                - repair_low
-                - repair_high
                 - delay
                 - sla
-                - loss_rate
                 - budget
+              anyOf:
+                - required: [scope]
+                - required: [repair_low, repair_high, loss_rate]
       responses:
         '200':
           description: Успешный ответ
@@ -2663,6 +2674,7 @@ components:
         address_label: {type: string}
         region_id: {type: string}
         timezone: {type: string}
+        resources: {type: array, items: {type: string}, description: Ресурсы, применимые по архиву.}
       required:
         - id
         - name

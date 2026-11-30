@@ -36,11 +36,6 @@ from demo.office_registry import OfficeConflict
 from demo.operations import WorkConflict
 from demo.receipt_comparison import ReceiptConflict
 from demo.road_routing import RoadRoutingUnavailable
-from demo.simulation_closure import compare_closure
-from demo.simulation_crisis import compare_crisis
-from demo.simulation_lab import compare_aging, compare_crews
-from demo.simulation_modernization import compare_modernization
-from demo.simulation_monte_carlo import compare_recovery
 from demo.simulation_office import ReplayUnavailable
 
 
@@ -468,7 +463,7 @@ def create_app(web, public_origin=None, *, metrics=None):
         "/api/demo/navigation/assign": web.incidents.assign_route,
         "/api/map/route": web.road_route,
         "/api/demo/simulation": web.simulate_staffing, "/api/demo/simulation/aging": web.simulate_aging,
-        "/api/demo/simulation/closure": compare_closure, "/api/demo/simulation/crisis": web.simulate_crisis,
+        "/api/demo/simulation/closure": web.simulate_closure, "/api/demo/simulation/crisis": web.simulate_crisis,
         "/api/demo/simulation/modernization": web.simulate_modernization,
         "/api/demo/simulation/monte-carlo": web.simulate_recovery,
         "/api/demo/simulation/history/repeat": web.repeat_simulation,

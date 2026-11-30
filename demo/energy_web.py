@@ -409,6 +409,19 @@ class WebDemo:
         return compare_modernization(request, scoped=None if selection is None else
                                     self._simulation_scope(selection, "2026-01-01"))
 
+    def simulate_closure(self, payload):
+        from demo.scoped_closure import compare_scoped_closure
+        from demo.simulation_closure import compare_closure
+
+        request = dict(payload)
+        selection = request.pop("scope", None)
+        if selection is None:
+            return compare_closure(request)
+        rows = self._simulation_scope_offices(selection)
+        office_ids = [row["id"] for row in rows]
+        result = compare_scoped_closure(self.archive, office_ids, request)
+        return {**result, "scope": {**selection, "office_ids": office_ids}}
+
     def simulate_crisis(self, payload):
         from demo.simulation_crisis import compare_crisis
         from demo.workflow_bridge import archive_rows

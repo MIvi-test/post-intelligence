@@ -323,9 +323,6 @@ class IncidentService:
                 try:
                     if len(ordered) < 2:
                         raise RoadRoutingInputError("Все работы находятся в точке базы.")
-                    # Route service currently limits points and requires unique offices.
-                    if len(set(ordered)) != len(ordered):
-                        raise RoadRoutingInputError("Маршрут повторно посещает отделение; дорожная геометрия недоступна.")
                     points = [{"id": node, "lat": coords[node][0], "lon": coords[node][1]} for node in ordered]
                     result["map"]["plans"][choice] = self.app.road_routing.route(points, preserve_order=True)
                 except (RoadRoutingInputError, RoadRoutingUnavailable) as exc:

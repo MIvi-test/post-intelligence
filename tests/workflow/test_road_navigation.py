@@ -19,6 +19,17 @@ class OrderedRoadRouteTests(unittest.TestCase):
         self.assertEqual(result["office_ids"], ["base", "b", "a"])
         self.assertEqual(result["geometry"], response["routes"][0]["geometry"])
 
+    def test_dispatch_path_includes_base_and_eight_visits_with_return(self):
+        routing = RoadRouting()
+        routing.routing_enabled = True
+        points = [{"id": str(index), "lat": 58.0 + index / 100, "lon": 31.0} for index in range(8)]
+        points.append(points[0])
+        response = {"routes": [{"duration": 60, "distance": 1000,
+                               "geometry": {"type": "LineString", "coordinates": [[31, 58], [31, 58.07], [31, 58]]}}]}
+        with patch.object(routing, "_request", return_value=response):
+            result = routing.route(points, preserve_order=True)
+        self.assertEqual(result["office_ids"], [str(index) for index in range(8)] + ["0"])
+
     def test_invalid_geometry_is_not_returned(self):
         routing = RoadRouting()
         routing.routing_enabled = True

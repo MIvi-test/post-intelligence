@@ -75,26 +75,29 @@ class RoadRouting:
     def route(self, offices, *, preserve_order=False):
         if not self.routing_enabled:
             raise RoadRoutingUnavailable("Сервис OSRM не настроен.")
-        if not isinstance(offices, list) or not 2 <= len(offices) <= 8:
-            raise RoadRoutingInputError("Выберите от 2 до 8 точек.")
+        max_points = 9 if preserve_order else 8
+        if not isinstance(offices, list) or not 2 <= len(offices) <= max_points:
+            raise RoadRoutingInputError(f"Выберите от 2 до {max_points} точек.")
         ids, coords = [], []
         for office in offices:
             if not isinstance(office, dict):
                 raise RoadRoutingInputError("Некорректная точка маршрута.")
             ident, lat, lon = office.get("id"), office.get("lat"), office.get("lon")
-            if (not isinstance(ident, str) or not ident.strip() or ident in ids
+            if (not isinstance(ident, str) or not ident.strip() or (not preserve_order and ident in ids)
                     or isinstance(lat, bool) or isinstance(lon, bool)
                     or not isinstance(lat, (int, float)) or not isinstance(lon, (int, float))
                     or not math.isfinite(lat) or not math.isfinite(lon)
                     or not -90 <= lat <= 90 or not -180 <= lon <= 180):
                 raise RoadRoutingInputError("Некорректные или повторяющиеся точки маршрута.")
-            if (lon, lat) in coords:
+            if not preserve_order and (lon, lat) in coords:
                 raise RoadRoutingInputError("Точки маршрута должны иметь разные координаты.")
             ids.append(ident)
             coords.append((lon, lat))
         points = ";".join(f"{lon:.7f},{lat:.7f}" for lon, lat in coords)
         radiuses = ";".join(["1000"] * len(coords))
         if preserve_order:
+            if len(set(coords)) == 1:
+                raise RoadRoutingInputError("Все работы находятся в одной точке.")
             return self._ordered_route(ids, coords, list(range(len(ids))), radiuses)
         matrix = self._request(f"/table/v1/driving/{points}?annotations=duration&radiuses={radiuses}").get("durations")
         n = len(ids)

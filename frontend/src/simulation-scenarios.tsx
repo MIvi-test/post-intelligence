@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { ClosureFields, closureParameters } from "./simulation-closure-fields";
 
 type ScenarioName = "modernization" | "closure" | "crisis" | "monte-carlo";
 type Snapshot = {
@@ -112,11 +113,13 @@ type Run<Result> =
 function Scenario<Result extends Snapshot>(config: ScenarioConfig<Result>) {
   const { name, title, heading, description, inputHeading, details, fields, resultHeading, related } = config;
   const [run, setRun] = useState<Run<Result>>({ status: "idle" });
-  const [offices, setOffices] = useState<{id: string; region_id: string; group_id?: string}[]>([]);
+  const [offices, setOffices] = useState<{id: string; region_id: string; group_id?: string; name?: string; code?: string}[]>([]);
   const [region, setRegion] = useState("");
   const [group, setGroup] = useState("");
+  const scope = region || group ? { ...(region ? { region_id: region } : {}), ...(group ? { group_id: group } : {}) } : undefined;
+  const scopedClosure = name === "closure" && Boolean(scope);
+  const scopedOffices = offices.filter((office) => (!region || office.region_id === region) && (!group || office.group_id === group));
   useEffect(() => {
-    if (name !== "modernization" && name !== "crisis" && name !== "monte-carlo") return;
     fetch("/api/demo/simulation/office/options").then(response => {
       if (!response.ok) throw new Error("options");
       return response.json();
@@ -129,7 +132,7 @@ function Scenario<Result extends Snapshot>(config: ScenarioConfig<Result>) {
     const form = event.currentTarget;
     setRun({ status: "pending" });
     try {
-      const body = Object.fromEntries(fields.map((field) => {
+      const body = scopedClosure ? closureParameters(form) : Object.fromEntries(fields.map((field) => {
         const input = form.elements.namedItem(field.name) as HTMLInputElement | HTMLSelectElement;
         if (!input) return [field.name, Number(field.defaultValue)];
         return [field.name, input instanceof HTMLInputElement && field.type === "number" ? input.valueAsNumber : input.value];
@@ -137,7 +140,7 @@ function Scenario<Result extends Snapshot>(config: ScenarioConfig<Result>) {
       const response = await fetch(`/api/demo/simulation/${name}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...body, ...((name === "modernization" || name === "crisis" || name === "monte-carlo") && (region || group) ? {scope: {...(region ? {region_id: region} : {}), ...(group ? {group_id: group} : {})}} : {}) }),
+        body: JSON.stringify({ ...body, scope }),
       });
       const payload = await response.json();
       if (!response.ok) {
@@ -187,9 +190,9 @@ function Scenario<Result extends Snapshot>(config: ScenarioConfig<Result>) {
           {related}
           <section className="card lab-card" aria-labelledby="input-title">
             <h2 id="input-title">{inputHeading}</h2>
-            <p className="lab-details">{name === "modernization" && (region || group) ? "Рассчитываются активные архивные позиции выбранных отделений. Вероятность отказа приблизительная; возраст и срок службы взяты из архива." : name === "crisis" && (region || group) ? "Вход модели — архивные аварии выбранных отделений с оценкой потерь и длительностью восстановления." : name === "monte-carlo" && (region || group) ? "Используются архивные аварии выбранных отделений; вариант добавляет задержку к восстановлению." : details}</p>
+            <p className="lab-details">{scopedClosure ? "Модель использует посещения и часы работы выбранных ОПС за период. Укажите пропускную способность и долю переноса потока." : name === "modernization" && scope ? "Рассчитываются активные архивные позиции выбранных отделений. Вероятность отказа приблизительная; возраст и срок службы взяты из архива." : name === "crisis" && scope ? "Вход модели — архивные аварии выбранных отделений с оценкой потерь и длительностью восстановления." : name === "monte-carlo" && scope ? "Используются архивные аварии выбранных отделений; вариант добавляет задержку к восстановлению." : details}</p>
             <form id={`${name}-form`} className="lab-form" onSubmit={submit}>
-              {(name === "modernization" || name === "crisis" || name === "monte-carlo") && <>
+              <>
                 <label className="field">Область<select disabled={run.status === "pending"} value={region} onChange={event => { setRegion(event.target.value); setGroup(""); setRun({status: "idle"}); }}>
                   <option value="">Демонстрационный пример</option>
                   {[...new Set(offices.map(office => office.region_id))].sort().map(value => <option key={value} value={value}>{value}</option>)}
@@ -201,8 +204,8 @@ function Scenario<Result extends Snapshot>(config: ScenarioConfig<Result>) {
                 {name === "modernization" && (region || group) && <p>Замене подлежит самая старая активная позиция выбранных ОПС на 1 января 2026 года; указанная стоимость относится к одной позиции.</p>}
                 {name === "monte-carlo" && (region || group) && <p>Каждая пара случайно выбирает архивную аварию выбранных ОПС; её длительность и оценка потерь используются совместно.</p>}
                 {name === "crisis" && (region || group) && <p>Аварии 20 января 2026 года берутся из архива, считаются одновременно поступившими; бригады, запасы и доставка условные, время пути не учитывается.</p>}
-              </>}
-              {fields.filter(field => !(name === "monte-carlo" && (region || group) && ["repair_low", "repair_high", "loss_rate"].includes(field.name))).map((field) => (
+              </>
+              {scopedClosure ? <ClosureFields key={`${region}/${group}`} offices={scopedOffices} /> : fields.filter(field => !(name === "monte-carlo" && scope && ["repair_low", "repair_high", "loss_rate"].includes(field.name))).map((field) => (
                 <label className="field" key={field.name}>
                   {field.label}
                   {field.type === "select" ? (
@@ -225,7 +228,7 @@ function Scenario<Result extends Snapshot>(config: ScenarioConfig<Result>) {
             <h2 id="result-title">{resultHeading ?? "Результаты сравнения"}</h2>
             {run.status === "done" && <>
               <p id={`${name}-versions`} className="lab-details">{run.description}</p>
-              {run.result.scope && <p>Выбор: {run.result.scope.region_id || "все доступные области"} · {run.result.scope.group_id || "все группы"} · ОПС: {run.result.scope.office_ids.length}. {run.result.selected_asset ? `Срез ${run.result.scope.as_of}; замена ${run.result.selected_asset.id}, ОПС ${run.result.selected_asset.office_id}.` : `Аварий${run.result.scope.event_date ? ` на ${run.result.scope.event_date}` : " в архивной выборке"}: ${run.result.scope.incident_count}.`}</p>}
+              {run.result.scope && <p>Область {run.result.scope.region_id || "все доступные"} · группа {run.result.scope.group_id || "все группы"} · ОПС {run.result.scope.office_ids.length}. {run.result.selected_asset ? `Срез ${run.result.scope.as_of}; замена ${run.result.selected_asset.id}, ОПС ${run.result.selected_asset.office_id}.` : run.result.scope.incident_count != null && `Аварий${run.result.scope.event_date ? ` на ${run.result.scope.event_date}` : " в архивной выборке"} · ${run.result.scope.incident_count}.`}</p>}
               {run.content}
               <div className="lab-actions">
                 <button id={`${name}-export`} className="button button-subtle" type="button" onClick={() => download(name, run.result)}>
@@ -350,7 +353,7 @@ type ClosureSide = {
   offices: Record<string, { customer_queue: CustomerQueue }>;
   cascade: Cascade;
 };
-type ClosureResult = ScenarioResult & { baseline: ClosureSide; variant: ClosureSide };
+type ClosureResult = ScenarioResult & { baseline: ClosureSide; variant: ClosureSide; scope_metadata?: {start: string; end_exclusive: string} };
 
 function closureQueue(queue: CustomerQueue, key: QueueMetric) {
   if (queue.status === "unavailable") return "закрыто";
@@ -359,8 +362,9 @@ function closureQueue(queue: CustomerQueue, key: QueueMetric) {
   return key === "rho" ? metric(value, "ratio") : oneDecimal.format(value * queue.hours_per_workday * 60);
 }
 
-function renderClosure({ baseline, variant }: ClosureResult) {
+function renderClosure({ baseline, variant, scope_metadata }: ClosureResult) {
   const cascade = variant.cascade;
+  const period = scope_metadata ? "за период" : "за год";
   const rows: Row[] = Object.entries(baseline.state.data.offices).map(([id, office]) => [
     `ОПС ${id}`,
     oneDecimal.format(baseline.cascade.visits[id]),
@@ -373,17 +377,17 @@ function renderClosure({ baseline, variant }: ClosureResult) {
   ]);
   return <>
     <p id="closure-summary">
-      Закрыто ОПС {cascade.closed.join(", ")}. Потеряно или отложено по заданным долям: {oneDecimal.format(cascade.lost_or_deferred)} посещений за год.
+      Закрыто ОПС {cascade.closed.join(", ")}. Потеряно или отложено по заданным долям · {oneDecimal.format(cascade.lost_or_deferred)} посещений {period}.
     </p>
-    <p className="lab-details">Таблица показывает годовой спрос. Модель M/M/c усредняет поток за часы работы. При загрузке от 100% очередь неустойчива, и стационарная оценка ожидания недоступна.</p>
+    <p className="lab-details">{scope_metadata && `Местные даты ${scope_metadata.start} — ${scope_metadata.end_exclusive}, конец исключается. `}Модель M/M/c усредняет поток за часы работы. При загрузке от 100% очередь неустойчива, и стационарная оценка ожидания недоступна.</p>
     <ResultsTable id="closure-offices" label="Спрос и очередь по отделениям"
-      headers={["ОПС", "Спрос в базе, посещений/год", "Спрос в сценарии, посещений/год",
+      headers={["ОПС", `Спрос в базе, посещений ${period}`, `Спрос в сценарии, посещений ${period}`,
         "Мощность открытого ОПС, посещений/час", "Загрузка базы", "Загрузка сценария", "Ожидание базы, мин", "Ожидание сценария, мин"]}
       rows={rows} />
     <h3 className="lab-subheading">Переводы спроса</h3>
     <p id="closure-transfers">
       {cascade.transfers.length
-        ? cascade.transfers.map((flow) => `${flow.from} → ${flow.to}: ${oneDecimal.format(flow.visits)} посещений/год`).join("; ")
+        ? cascade.transfers.map((flow) => `${flow.from} → ${flow.to} · ${oneDecimal.format(flow.visits)} посещений ${period}`).join(", ")
         : "Нет доступных переводов."}
     </p>
   </>;
