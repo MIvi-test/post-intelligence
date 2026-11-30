@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { SearchableSelect } from "./entity-search";
+import { ScheduleEditor, emptyWeek, type Interval, type Exception } from "./registry-schedule";
 
 declare global {
   interface Window {
@@ -29,6 +30,8 @@ type Office = {
   floors?: number | null;
   timezone: string;
   schedule?: string;
+  weekly_schedule?: Interval[][] | null;
+  schedule_exceptions?: Exception[];
   responsible_role?: string;
   heating_type?: string;
   lat?: number | null;
@@ -132,6 +135,9 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
   return data as T;
 }
 function shown(key: string, office: Office): string {
+  if (key === "schedule") return office.weekly_schedule == null
+    ? `${office.schedule || "Не указан"} · требует уточнения`
+    : office.weekly_schedule.map((day, i) => `${["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"][i]}: ${day.length ? day.map(x => `${x.start}–${x.end}${x.next_day ? " (+1 день)" : ""}`).join(", ") : "закрыто"}`).join("; ") + (office.schedule_exceptions?.length ? `; исключений: ${office.schedule_exceptions.length}` : "");
   const value =
     key === "type" ? (office.type ?? office.kind) : office[key as keyof Office];
   if (value == null || value === "") return "—";
@@ -237,6 +243,8 @@ function App() {
     [selected, setSelected] = useState<Detail | null>(null),
     [mode, setMode] = useState<"create" | "update" | null>(null),
     [form, setForm] = useState<Record<string, string>>({}),
+    [weekly, setWeekly] = useState<Interval[][] | null>(null),
+    [exceptions, setExceptions] = useState<Exception[]>([]),
     [custom, setCustom] = useState<Record<string, string>>({}),
     [message, setMessage] = useState(""),
     [cardMessage, setCardMessage] = useState(""),
@@ -367,6 +375,8 @@ function App() {
     });
     values.source_url = office?.source_url ?? "";
     setForm(values);
+    setWeekly(office ? office.weekly_schedule ?? null : emptyWeek());
+    setExceptions(office?.schedule_exceptions ?? []);
     setCoordinates(null);
     setCoordinateStatus("");
     setManualCoordinates(false);
@@ -456,7 +466,8 @@ function App() {
           next.region_id === editedOffice.region_id;
         return { ...next, lat: original ? String(editedOffice.lat ?? "") : "",
           lon: original ? String(editedOffice.lon ?? "") : "",
-          ...(key === "region_id" ? { group_id: original ? editedOffice.group_id ?? "" : "" } : {}) };
+          ...(key === "region_id" ? { group_id: original ? editedOffice.group_id ?? "" : "",
+            ...(mode === "create" ? {timezone: ({R05: "Asia/Yekaterinburg", R06: "Asia/Novosibirsk", R09: "Europe/Samara"} as Record<string, string>)[value] || "Europe/Moscow"} : {}) } : {}) };
       });
       return;
     }
@@ -476,6 +487,8 @@ function App() {
     if (!mode) return;
     const version = ++detailRequest.current;
     const payload: Record<string, unknown> = { ...form };
+    payload.weekly_schedule = weekly;
+    payload.schedule_exceptions = exceptions;
     if (chosenAddress) payload.geocode_token = chosenAddress.token;
     for (const key of ["area_m2", "heated_area_m2", "floors", "lat", "lon"])
       if (payload[key] === "") payload[key] = null;
@@ -963,7 +976,7 @@ function App() {
           {mode && (
             <form onSubmit={save}>
               <div className="registry-edit-grid">
-                {Object.entries(fields).map(([key, label]) => (
+                {Object.entries(fields).filter(([key]) => key !== "schedule").map(([key, label]) => (
                   <label className="field" key={key}>
                     {label}
                     {selectOptions[key] ? (
@@ -1052,16 +1065,12 @@ function App() {
                   ))}
                 </datalist>
                 <datalist id="known-timezones">
-                  {[
-                    "Europe/Moscow",
-                    "Europe/Samara",
-                    "Asia/Yekaterinburg",
-                    "Asia/Novosibirsk",
-                  ].map((x) => (
-                    <option key={x} value={x} />
+                  {(typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : ["Europe/Moscow", "Europe/Samara", "Asia/Yekaterinburg", "Asia/Novosibirsk", "Asia/Krasnoyarsk"]).map((x) => (
+                    <option key={x} value={x} label={`${new Intl.DateTimeFormat("ru-RU", {timeZone: x, timeZoneName: "longOffset"}).formatToParts(new Date()).find(p => p.type === "timeZoneName")?.value.replace("GMT", "UTC")} — ${{"Europe/Moscow": "Москва", "Europe/Samara": "Самара", "Asia/Yekaterinburg": "Екатеринбург", "Asia/Novosibirsk": "Новосибирск", "Asia/Krasnoyarsk": "Красноярск"}[x] || x}`} />
                   ))}
                 </datalist>
               </div>
+              <ScheduleEditor week={weekly} exceptions={exceptions} legacy={form.schedule || ""} change={(w, e) => {setWeekly(w); setExceptions(e);}} />
               {coordinateStatus && <p role="status">{coordinateStatus} {coordinates &&
                 <a href={coordinates.source.url} target="_blank" rel="noreferrer">{coordinates.source.label}</a>}</p>}
               <button type="button" className="button" disabled={!lookupRegion || lookupAddress.length < 5 || addressBusy}
