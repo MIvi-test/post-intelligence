@@ -7,9 +7,12 @@ from collections.abc import Iterator
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from io import TextIOWrapper
+from itertools import islice
 from pathlib import Path
 from zipfile import ZipFile
 from zoneinfo import ZoneInfo
+
+import pandas as pd
 
 from backend.analytics.model import HourlyObservation, Observation, Office
 
@@ -69,9 +72,19 @@ class DemoArchive:
     def __exit__(self, *_):
         self.archive.close()
 
-    def _rows(self, table: str):
+    def _rows(self, table: str, *, filters=None):
         with self.archive.open(f"{table}.csv") as raw, TextIOWrapper(raw, encoding="utf-8") as source:
-            yield from csv.DictReader(source, strict=True)
+            rows = csv.DictReader(source, strict=True)
+            if filters is None:
+                yield from rows
+                return
+            # Keep source strings intact for Decimal conversion and process bounded chunks.
+            while batch := list(islice(rows, 4096)):
+                frame = pd.DataFrame.from_records(batch)
+                mask = pd.Series(True, index=frame.index)
+                for column, allowed in filters.items():
+                    mask &= frame[column].isin(allowed)
+                yield from frame.loc[mask].to_dict("records")
 
     def ground_truth(self):
         """Return scenario labels for evaluation after scoring."""
@@ -105,7 +118,7 @@ class DemoArchive:
 
     def _calendar(self, ids: set[str], first: str, last: str):
         result = {}
-        for row in self._rows("office_day"):
+        for row in self._rows("office_day", filters={"office_id": ids}):
             office_id, local_day = row["office_id"], row["local_date"]
             if office_id in ids and first <= local_day < last:
                 visitors = int(row["visitor_count"]) if row["visitor_count"] != "" else None
@@ -117,7 +130,7 @@ class DemoArchive:
     def _weather(self, ids: set[str], first: str, last: str):
         climate = {self.offices[office_id].climate_point_id for office_id in ids}
         result = {}
-        for row in self._rows("weather"):
+        for row in self._rows("weather", filters={"climate_point_id": climate}):
             point, local_day = row["climate_point_id"], row["local_date"]
             if point in climate and first <= local_day < last:
                 temperature = row.get("temperature_c")
@@ -149,7 +162,7 @@ class DemoArchive:
         calendar = self._calendar(office_ids, first, last)
         weather = self._weather(office_ids, first, last)
         seen = set()
-        for row in self._rows("consumption_intervals"):
+        for row in self._rows("consumption_intervals", filters={"office_id": office_ids, "resource": {resource}}):
             office, local_day = row["office_id"], row["local_date"]
             if row["resource"] != resource or office not in office_ids or not first <= local_day < last:
                 continue
@@ -177,7 +190,7 @@ class DemoArchive:
         schedule = re.search(r"\b[0-2][0-9]:[0-5][0-9]\b", self.schedules[office.id])
         opening = time.fromisoformat(schedule.group()) if schedule else None
         zone = ZoneInfo(office.timezone)
-        for row in self._rows("electricity_hourly"):
+        for row in self._rows("electricity_hourly", filters={"office_id": {office.id}}):
             local_day = row["local_date"]
             if row["office_id"] != office.id or not first <= local_day < last:
                 continue

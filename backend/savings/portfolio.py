@@ -1,7 +1,8 @@
 """Exact selection of a small savings portfolio on one planning horizon."""
 
 from decimal import Decimal, InvalidOperation
-from itertools import combinations
+
+from ortools.sat.python import cp_model
 
 
 MODEL_VERSION = "savings-portfolio/1"
@@ -71,18 +72,49 @@ def plan_portfolio(candidates, payload):
     selected = ()
     if not warnings:
         optional = tuple(records[item_id] for item_id in sorted(considered - fixed_ids))
-        best = None
-        for count in range(len(optional) + 1):
-            for addition in combinations(optional, count):
-                checked += 1
-                items = fixed + addition
+        model = cp_model.CpModel()
+        choices = [model.new_bool_var(f"measure_{index}") for index in range(len(optional))]
+        fixed_keys = {item["overlap_key"] for item in fixed}
+        groups = {}
+        for index, item in enumerate(optional):
+            key = item["overlap_key"]
+            if key in fixed_keys:
+                model.add(choices[index] == 0)
+            groups.setdefault(key, []).append(choices[index])
+        for variables in groups.values():
+            if len(variables) > 1:
+                model.add_at_most_one(variables)
+
+        class Selection(cp_model.CpSolverSolutionCallback):
+            def __init__(self):
+                super().__init__()
+                self.best = None
+                self.tie_break = None
+                self.items = ()
+
+            def on_solution_callback(self):
+                indexes = tuple(index for index, choice in enumerate(choices) if self.value(choice))
+                items = fixed + tuple(optional[index] for index in indexes)
                 cost, annual = _totals(items)
-                if cost > budget or _conflicts(items):
-                    continue
-                # Scale by twelve for comparison without rounding recurring fractions of a year.
+                if cost > budget:
+                    return
+                # Keep money and recurring fractions in Decimal; CP-SAT only enumerates
+                # compatible sets. The final key reproduces combinations() order exactly.
                 score = (annual * months - cost * 12, -cost)
-                if best is None or score > best:
-                    best, selected = score, items
+                tie_break = (len(indexes), indexes)
+                if self.best is None or score > self.best or (score == self.best and tie_break < self.tie_break):
+                    self.best, self.tie_break, self.items = score, tie_break, items
+
+        solver = cp_model.CpSolver()
+        solver.parameters.enumerate_all_solutions = True
+        solver.parameters.num_search_workers = 1
+        solutions = Selection()
+        status = solver.solve(model, solutions)
+        if status != cp_model.OPTIMAL:
+            raise RuntimeError("Не удалось полностью рассмотреть варианты портфеля.")
+        selected = solutions.items
+        # The public counter historically includes even overlapping and over-budget sets.
+        checked = 1 << len(optional)
 
     selected_ids = {item["id"] for item in selected}
     selected_keys = {item["overlap_key"] for item in selected}

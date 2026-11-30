@@ -15,6 +15,8 @@ from __future__ import annotations
 import math
 from typing import Any, Sequence
 
+from scipy.special import expm1
+
 # For cumulative hazard increment delta_H > 40, exp(-delta_H) < 4.3e-18 < float64 eps / 2,
 # so 1 - exp(-delta_H) rounds exactly to 1.0 in IEEE-754 double precision.
 _UNIT_PROB_LOG_DELTA_H = math.log(40.0)
@@ -184,7 +186,7 @@ def conditional_failure_probability(
         return 0.0
 
     delta_h = math.exp(log_delta_h)
-    return min(1.0, max(0.0, -math.expm1(-delta_h)))
+    return min(1.0, max(0.0, -float(expm1(-delta_h))))
 
 
 def evaluate_assets_reliability(

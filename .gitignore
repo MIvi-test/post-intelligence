@@ -16,3 +16,7 @@ htmlcov/
 
 # Local agent tasks
 /.agents/
+
+/frontend/dist/
+/frontend/node_modules/
+/infra/osrm-data/

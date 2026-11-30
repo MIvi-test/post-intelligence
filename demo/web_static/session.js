@@ -30,7 +30,7 @@ const NAV_GROUPS = [
   {
     title: "Эксплуатация",
     items: [
-      { href: "/registry", label: "Реестр ОПС", icon: "registry", match: (p) => p === "/registry" || p === "/office-energy" },
+      { href: "/registry", label: "Реестр ОПС", icon: "registry", match: (p) => p === "/registry" || p === "/registry/settings" || p === "/office-energy" },
       { href: "/operations", label: "Календарь работ", icon: "operations", match: (p) => p === "/operations" },
     ],
   },
@@ -134,7 +134,11 @@ function hydrateNavigation() {
   }
 }
 
-hydrateNavigation();
+if (document.readyState === "complete") {
+  hydrateNavigation();
+} else {
+  document.addEventListener("DOMContentLoaded", hydrateNavigation, {once: true});
+}
 
 let currentSession;
 window.peiCan = (action) => Boolean(currentSession && (
@@ -168,7 +172,11 @@ window.peiSession = fetch("/api/session").then((response) => response.json()).th
     }
   });
   wrapper.append(label, logout);
-  document.querySelector(".topbar")?.append(wrapper);
+  const topbar = document.querySelector(".topbar");
+  if (topbar) topbar.append(wrapper);
+  else if (document.readyState !== "complete") {
+    document.addEventListener("DOMContentLoaded", () => document.querySelector(".topbar")?.append(wrapper), {once: true});
+  }
 }).catch(() => {
   currentSession = { enabled: true, permissions: [] };
 });

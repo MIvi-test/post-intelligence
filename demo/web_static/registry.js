@@ -15,7 +15,7 @@ const heating = { central: "Центральное", electric: "Электрич
 const fieldLabels = {
   code: "Код ОПС", name: "Название", region_id: "Регион", group_id: "Группа", type: "Тип",
   status: "Статус", address_label: "Адрес", area_m2: "Общая площадь", heated_area_m2: "Отапливаемая площадь",
-  floors: "Этажей", timezone: "Часовой пояс", schedule: "График работы",
+  lat: "Широта", lon: "Долгота", floors: "Этажей", timezone: "Часовой пояс", schedule: "График работы",
   responsible_role: "Роль ответственного", heating_type: "Тип отопления",
 };
 const pageSize = 20;

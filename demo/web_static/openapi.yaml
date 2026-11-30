@@ -1469,6 +1469,66 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/map/road-offices:
+    get:
+      tags: [Карта]
+      operationId: getRoadOffices
+      summary: Получить отделения с координатами для дорожной карты
+      description: Возвращает доступные текущей роли карточки реестра с координатами в статусах «Действует» и «Временно закрыто». Синтетический архив в дорожную выборку не входит.
+      responses:
+        '200':
+          description: Отделения и параметры дорожной карты
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [offices, routing_enabled, tile_url, dataset]
+                properties:
+                  offices:
+                    type: array
+                    items: {$ref: '#/components/schemas/RoadOffice'}
+                  routing_enabled: {type: boolean}
+                  tile_url: {type: [string, 'null']}
+                  dataset: {type: [string, 'null']}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/map/route:
+    post:
+      tags: [Карта]
+      operationId: buildRoadRoute
+      summary: Построить автомобильный маршрут через выбранные отделения
+      description: Первое и последнее отделения фиксированы. Порядок промежуточных точек выбирается по матрице времени OSRM.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [office_ids]
+              properties:
+                office_ids:
+                  type: array
+                  minItems: 2
+                  maxItems: 8
+                  uniqueItems: true
+                  items: {type: string, minLength: 1, maxLength: 100}
+      responses:
+        '200':
+          description: Маршрут, длительность, расстояние и источник дорожного графа
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RoadRoute'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '502':
+          description: OSRM недоступен или ответил с ошибкой
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Error'}}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /api/demo/navigation/options:
     get:
       tags:
@@ -1887,6 +1947,43 @@ components:
       name: pei_demo_session
       description: Сессию выдаёт POST /api/auth/login. В Compose вход включён.
   schemas:
+    RoadOffice:
+      type: object
+      required: [id, name, lat, lon]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        lat: {type: number, minimum: -90, maximum: 90}
+        lon: {type: number, minimum: -180, maximum: 180}
+    RoadRoute:
+      type: object
+      required: [office_ids, minutes, distance_km, geometry, source]
+      properties:
+        office_ids:
+          type: array
+          items: {type: string}
+        minutes: {type: number, minimum: 0}
+        distance_km: {type: number, minimum: 0}
+        geometry:
+          type: object
+          required: [type, coordinates]
+          properties:
+            type: {type: string, const: LineString}
+            coordinates:
+              type: array
+              minItems: 2
+              items:
+                type: array
+                description: Долгота, широта в градусах согласно GeoJSON
+                minItems: 2
+                maxItems: 2
+                items: {type: number}
+        source:
+          type: object
+          required: [id, label]
+          properties:
+            id: {type: string, const: osrm}
+            label: {type: string}
     ReceiptInput:
       type: object
       required: [resource, start, end, quantity, amount_rub, amount_basis]
