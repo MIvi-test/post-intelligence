@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { init } from "./charts";
+import "./simulation-overview.css";
 
 type Metric = {
   baseline: { value: number | null };
@@ -64,7 +65,7 @@ function format(value: number | null | undefined, unit = "", delta = false) {
   if (value == null) return "н/д";
   const percent = unit === "ratio" || unit === "probability";
   const text = new Intl.NumberFormat("ru-RU", {
-    maximumFractionDigits: 4,
+    maximumFractionDigits: 2,
     signDisplay: delta ? "exceptZero" : "auto",
   }).format(percent ? value * 100 : value);
   return percent ? `${text} ${delta ? "п. п." : "%"}` : text;
@@ -188,6 +189,26 @@ function exportResult(result: Result, name: string) {
 }
 function describe(result: Result) {
   return `Снимок ${result.snapshot_id}/${result.snapshot_version} · ${result.horizon.working_days} рабочих дней · Модели ${Object.values(result.versions).join(", ")}`;
+}
+const scenarios = [
+  { title: "Бригады и старение", question: "Хватит ли ремонтных бригад?", when: "Сравните затраты на бригады и ожидание при планировании нагрузки.", inputs: "Число бригад (например, 3), заявки за рабочий день (например, 10), дополнительные годы возраста (например, 5).", output: "Загрузка, ожидание, варианты затрат и прогноз первых отказов.", limit: "Учебная модель не заменяет фактические графики и маршруты; среднее ожидание не гарантирует срок.", href: "#staffing" },
+  { title: "Прогноз по ОПС", question: "Где вероятнее откажет оборудование?", when: "Выберите отделение для планирования замены.", inputs: "Отделение, дата среза и, при необходимости, позиция для замены и её дата.", output: "Риск первого отказа по позициям за год и сравнение с заменой.", limit: "Риск — не гарантия отказа; параметры надёжности условные.", href: "/simulation/office" },
+  { title: "Модернизация", question: "Как замена влияет на риск?", when: "Сравните сохранение оборудования с заменой.", inputs: "Дата замены (например, 02.07.2026) и стоимость, ₽ (например, 500 000); можно выбрать область и позицию.", output: "Риск, ожидаемые отказы и стоимость замены.", limit: "Расчёт потребления и окупаемости в этом сценарии не подключён.", href: "/simulation/modernization" },
+  { title: "Закрытие ОПС", question: "Что будет при недоступности отделения?", when: "Оцените перераспределение посетителей до решения о закрытии.", inputs: "Отделение, период и доступные соседние отделения; в учебном примере заданы исходные значения.", output: "Переведённые и отложенные посещения, загрузка и ожидание.", limit: "Результат зависит от заданных долей перехода и доступной мощности.", href: "/simulation/closure" },
+  { title: "Региональная авария", question: "Как повлияет срок поставки при одновременных отказах?", when: "Сравните варианты восстановления при аварии.", inputs: "Время поставки от начала аварии, ч (например, 4); при выборе области — дата события.", output: "Очередь, сроки восстановления, модельные потери и незавершённые заявки.", limit: "Горизонт и бригады задаёт модель; результат не является распоряжением диспетчеру.", href: "/simulation/crisis" },
+  { title: "Монте-Карло", question: "Насколько неопределён результат?", when: "Оцените диапазон исходов аварийного сценария.", inputs: "Число прогонов и пороги времени, ч, и потерь, ₽; доступны исходные значения примера.", output: "Медиана, p95 и частота превышения порогов.", limit: "Частоты относятся к заданной модели и не предсказывают точное будущее.", href: "/simulation/monte-carlo" },
+  { title: "Маршрут бригады", question: "Как быстрее устранить дорогие проблемы?", when: "Сравните порядок выездов с учётом времени и потерь.", inputs: "Выезды, старт и потери в час; можно использовать демонстрационный пример.", output: "Два маршрута и сравнение модельных затрат.", limit: "Условная и дорожная геометрия имеют разные допущения.", href: "/navigation" },
+];
+
+function ScenarioOverview() {
+  return <section id="overview" className="scenario-overview" aria-labelledby="scenario-overview-title">
+    <div className="scenario-overview-heading"><div><h2 id="scenario-overview-title">Обзор сценариев</h2><p>Выберите вопрос, затем откройте расчёт. Предзаполненные значения — учебные; для отдельных сценариев нужно выбрать отделение или область.</p></div><a className="button button-subtle" href="/simulation/history">История расчётов</a></div>
+    <div className="scenario-grid">{scenarios.map((scenario) => <article className="card scenario-card" key={scenario.title}>
+      <h3>{scenario.title}</h3><p className="scenario-question">{scenario.question}</p><p>{scenario.when}</p>
+      <dl><div><dt>Что указать</dt><dd>{scenario.inputs}</dd></div><div><dt>Что получится</dt><dd>{scenario.output}</dd></div><div><dt>Ограничения</dt><dd>{scenario.limit}</dd></div></dl>
+      <a className="button button-subtle" href={scenario.href}>Открыть сценарий <span className="visually-hidden">{scenario.title}</span></a>
+    </article>)}</div>
+  </section>;
 }
 function Lab() {
   const [theme, setTheme] = useState(() => {
@@ -365,6 +386,7 @@ function Lab() {
           </section>
           <nav className="lab-nav" aria-label="Сценарии">
             {[
+              ["#overview", "Обзор сценариев"],
               ["/simulation/office", "Прогноз по ОПС"],
               ["/simulation/history", "История расчётов"],
               ["/infrastructure-map", "Карта ОПС"],
@@ -382,6 +404,7 @@ function Lab() {
               </a>
             ))}
           </nav>
+          <ScenarioOverview />
           <section id="staffing" className="card lab-card">
             <h2>Численность ремонтных бригад</h2>
             <p className="lab-details">
@@ -394,7 +417,7 @@ function Lab() {
             >
               <label className="field">Область
                 <select disabled={staffBusy} value={staffRegion} onChange={event => { setStaffRegion(event.target.value); setStaffGroup(""); setStaffing(null); }}>
-                  <option value="">Все доступные области</option>
+                  <option value="">{staffGroup ? "Все области выбранной группы" : "Учебный пример (без области)"}</option>
                   {[...new Set(scopeOffices.map(office => office.region_id))].sort().map(region => <option key={region} value={region}>{region}</option>)}
                 </select>
               </label>
@@ -405,7 +428,7 @@ function Lab() {
                 </select>
               </label>
               {(staffRegion || staffGroup) ? <p>К заданному потоку добавляется прогноз отказов активных архивных позиций выбранных ОПС; параметры бригад условные.</p>
-                : <p>Без выбора области или группы используется демонстрационный пример.</p>}
+                : <p>Учебный пример: 10 заявок и 4 выполненные работы на бригаду за рабочий день; параметры заданы моделью. Измените поток ниже или выберите область для архивного среза.</p>}
               <label className="field">
                 Число бригад в сценарии (1–11)
                 <input
@@ -419,7 +442,7 @@ function Lab() {
                 />
               </label>
               <label className="field">
-                Поток заявок за рабочий день
+                Поток заявок, заявок/раб. день (0,001–1000; необязательно, пример 10)
                 <input
                   type="number"
                   min="0.001"
@@ -431,23 +454,25 @@ function Lab() {
                 />
               </label>
               <label className="field">
-                Бюджет на бригады, ₽/раб. день (необязательно)
+                Бюджет на бригады, ₽/раб. день (от 0; необязательно, пример 20 000)
                 <input
                   type="number"
                   min="0"
                   step="any"
+                  placeholder="20000"
                   value={budget}
                   onChange={(event) => setBudget(event.target.value)}
                 />
               </label>
               <label className="field">
                 Максимальная вероятность ожидания дольше 1 раб. дня, %
-                (необязательно)
+                (0–100; необязательно, пример 10)
                 <input
                   type="number"
                   min="0"
                   max="100"
                   step="any"
+                  placeholder="10"
                   value={sla}
                   onChange={(event) => setSla(event.target.value)}
                 />
@@ -468,18 +493,17 @@ function Lab() {
           {staffing && (
             <section className="card lab-card">
               <h2>Результаты сравнения</h2>
-              <p className="lab-details">{describe(staffing)}</p>
+              <details className="lab-details"><summary>Как рассчитано</summary>{describe(staffing)}</details>
+              {!staffing.scope && <p>Учебный пример: параметры и данные модельные.</p>}
               {staffing.scope && <p>Выбор: {staffing.scope.region_id || "все доступные области"} · {staffing.scope.group_id || "все группы"} · ОПС: {staffing.scope.office_ids.length} · срез {staffing.scope.as_of}</p>}
               {!staffing.variant.analytical.queue.stable && (
                 <p className="notice lab-overload">
-                  Очередь в сценарии неустойчива. Увеличьте число бригад до 3
-                  или больше, чтобы получить оценки ожидания, SLA и полных
-                  затрат.
+                  Бригад не хватает: заявки поступают быстрее, чем выполняются. Увеличьте число бригад или уменьшите поток заявок, чтобы получить оценки ожидания и затрат.
                 </p>
               )}
               <Comparison result={staffing} labels={staffingLabels} />
               <h3 className="lab-subheading">
-                Допустимые варианты (3–11 бригад)
+                Допустимые варианты бригад
               </h3>
               {!options.length ? (
                 <p>Нет допустимых вариантов при заданных ограничениях.</p>
@@ -542,7 +566,7 @@ function Lab() {
             >
               <label className="field">Область
                 <select disabled={agingBusy} value={scopeRegion} onChange={event => { setScopeRegion(event.target.value); setScopeGroup(""); setAging(null); }}>
-                  <option value="">Все доступные области</option>
+                  <option value="">{scopeGroup ? "Все области выбранной группы" : "Учебный пример (без области)"}</option>
                   {[...new Set(scopeOffices.map(office => office.region_id))].sort().map(region => <option key={region} value={region}>{region}</option>)}
                 </select>
               </label>
@@ -552,8 +576,9 @@ function Lab() {
                   {[...new Set(scopeOffices.filter(office => !scopeRegion || office.region_id === scopeRegion).map(office => office.group_id).filter((group): group is string => !!group))].sort().map(group => <option key={group} value={group}>{group}</option>)}
                 </select>
               </label>
+              <p>{scopeRegion || scopeGroup ? "Прогноз использует архивный срез выбранных ОПС; параметры надёжности модельные." : "Учебный пример: используется эталонный набор оборудования и модельные параметры."}</p>
               <label className="field">
-                Дополнительный возраст (0–20 лет)
+                Дополнительный возраст, лет (0–20; пример 5)
                 <input
                   type="number"
                   min="0"
@@ -575,7 +600,8 @@ function Lab() {
           {aging && (
             <section className="card lab-card">
               <h2>Прогноз отказов на год</h2>
-              <p className="lab-details">{describe(aging)}</p>
+              <details className="lab-details"><summary>Как рассчитано</summary>{describe(aging)}</details>
+              {!aging.scope && <p>Учебный пример: параметры и данные модельные.</p>}
               {aging.scope && <p>Выбор: {aging.scope.region_id || "все доступные области"} · {aging.scope.group_id || "все группы"} · ОПС: {aging.scope.office_ids.length} · срез {aging.scope.as_of}</p>}
               <Comparison result={aging} labels={agingLabels} />
               <div className="table-wrap lab-table" tabIndex={0}>
