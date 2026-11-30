@@ -2,6 +2,7 @@
 
 from decimal import DecimalException
 from io import BytesIO
+from time import monotonic
 from urllib.parse import parse_qs, urlencode, urlsplit
 import argparse
 import csv
@@ -24,6 +25,7 @@ from demo.copilot import Copilot
 from demo.copilot_model import CopilotModel
 from demo.energy_web import MAX_BODY, PUBLIC_PATHS, REQUEST_ACTOR, SESSION_COOKIE, STATIC_FILES, STATIC_ROOT, WebDemo
 from demo.energy_workflow import _encode
+from demo.metrics import Metrics
 from demo.office_registry import OfficeConflict
 from demo.operations import WorkConflict
 from demo.receipt_comparison import ReceiptConflict
@@ -104,7 +106,7 @@ def _binary(body, media, attachment=None):
     return Response(body, headers=headers, media_type=media)
 
 
-def create_app(web, public_origin=None):
+def create_app(web, public_origin=None, *, metrics=None):
     api = FastAPI(title="Post Energy Intelligence", docs_url=None, redoc_url=None, openapi_url=None)
     # The domain uses one connection per store and mutable preview state.
     # Serialize domain calls on this instance, including each multi-store operation.
@@ -122,14 +124,21 @@ def create_app(web, public_origin=None):
 
     @api.middleware("http")
     async def apply_policies(request, call_next):
-        health_probe = (request.url.path == "/healthz" and request.client and request.client.host == "127.0.0.1")
-        if health_probe or _loopback_request(request, public_origin):
-            response = await call_next(request)
-        else:
-            response = _reject(403, "Используйте настроенный адрес сервера.")
-        for key, value in policies.items():
-            response.headers[key] = value
-        return response
+        started = monotonic()
+        status = 500
+        try:
+            health_probe = (request.url.path == "/healthz" and request.client and request.client.host == "127.0.0.1")
+            if health_probe or _loopback_request(request, public_origin):
+                response = await call_next(request)
+            else:
+                response = _reject(403, "Используйте настроенный адрес сервера.")
+            for key, value in policies.items():
+                response.headers[key] = value
+            status = response.status_code
+            return response
+        finally:
+            if metrics is not None:
+                metrics.observe(request, status, monotonic() - started)
 
     def dispatch(request, handler, body, public, *, raw=False):
         auth = web.auth
@@ -370,13 +379,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--bind", default="127.0.0.1")
+    parser.add_argument("--metrics-port", type=int, default=os.getenv("PEI_METRICS_PORT", "0"),
+                        help="private Prometheus port (0 disables metrics)")
     parser.add_argument("--public-origin", default=os.environ.get("PEI_PUBLIC_ORIGIN"))
     parser.add_argument("--archive", type=Path, default=Path("dataset/pei-demo-2026q3-v1.zip"))
     parser.add_argument("--db-schema", help="PostgreSQL schema (default PEI_DB_SCHEMA or pei_demo)")
     parser.add_argument("--demo-users", action="store_true", help="seed five accounts and require local login")
     args = parser.parse_args()
-    if not 0 <= args.port <= 65535:
-        parser.error("port must be in the range 0–65535")
+    if not 0 <= args.port <= 65535 or not 0 <= args.metrics_port <= 65535:
+        parser.error("ports must be in the range 0–65535")
+    if args.port and args.port == args.metrics_port:
+        parser.error("the HTTP and Prometheus ports must differ")
     try:
         if args.public_origin is not None:
             origin = urlsplit(args.public_origin)
@@ -389,13 +402,21 @@ def main():
         database = Database(schema=args.db_schema)
         with DemoArchive(args.archive) as archive:
             web = WebDemo(archive, database, demo_users=args.demo_users)
+            metrics_server = None
             try:
-                config = uvicorn.Config(create_app(web, args.public_origin), host=args.bind, port=args.port,
+                metrics = Metrics() if args.metrics_port else None
+                app = create_app(web, args.public_origin, metrics=metrics)
+                if metrics is not None:
+                    metrics_server = metrics.serve(args.bind, args.metrics_port)
+                config = uvicorn.Config(app, host=args.bind, port=args.port,
                                         proxy_headers=False, access_log=False, workers=1)
                 with config.bind_socket() as socket:
                     print(args.public_origin or f"http://127.0.0.1:{socket.getsockname()[1]}", flush=True)
                     uvicorn.Server(config).run(sockets=[socket])
             finally:
+                if metrics_server is not None:
+                    metrics_server.shutdown()
+                    metrics_server.server_close()
                 web.close()
     except (OSError, ValueError, DatabaseError) as error:
         parser.error(str(error))

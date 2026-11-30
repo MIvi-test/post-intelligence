@@ -116,6 +116,8 @@ docker compose up --build -d --wait
 
 Откройте **http://localhost:8080**. Compose собирает React и TypeScript, запускает FastAPI с пятью ролями, PostgreSQL и Caddy. Только Caddy публикует порты на хосте. [Настройки Compose и запуск через HTTPS](docs/integration/COMPOSE.md)
 
+Prometheus и Grafana OSS запускаются отдельным профилем. [Настройка мониторинга](docs/integration/MONITORING.md)
+
 Дорожные маршруты подключаются через профиль `routing` после подготовки графа OpenStreetMap. [Подготовка графа и запуск OSRM](docs/integration/COMPOSE.md#дорожная-карта-osrm)
 
 Для прямого запуска используйте [команды сборки интерфейса и запуска FastAPI](docs/integration/COMPOSE.md#локальный-запуск). Адрес по умолчанию — `http://127.0.0.1:8765`.

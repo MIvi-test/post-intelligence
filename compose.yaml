@@ -51,7 +51,8 @@ services:
       PEI_OSM_TILE_URL: ${PEI_OSM_TILE_URL:-}
       PEI_COPILOT_OLLAMA_URL: ${PEI_COPILOT_OLLAMA_URL:-}
       PEI_COPILOT_OLLAMA_MODEL: ${PEI_COPILOT_OLLAMA_MODEL:-}
-    networks: [database, app]
+      PEI_METRICS_PORT: "9108"
+    networks: [database, app, monitoring]
     depends_on:
       postgres:
         condition: service_healthy
@@ -100,14 +101,119 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  prometheus:
+    image: prom/prometheus:v3.13.5
+    profiles: [monitoring]
+    user: "65534:65534"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    volumes:
+      - ./infra/monitoring/prometheus:/etc/prometheus:ro
+      - prometheus_data:/prometheus
+    networks: [monitoring]
+    depends_on:
+      web:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    profiles: [monitoring]
+    user: "472:472"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        : "$${GF_SECURITY_ADMIN_PASSWORD:?Set PEI_GRAFANA_ADMIN_PASSWORD to start Grafana}"
+        exec /run.sh
+    environment:
+      GF_DATABASE_TYPE: postgres
+      GF_DATABASE_HOST: grafana-db:5432
+      GF_DATABASE_NAME: grafana
+      GF_DATABASE_USER: grafana
+      GF_DATABASE_PASSWORD: ${PEI_GRAFANA_DB_PASSWORD:-pei-grafana-db-local-demo}
+      GF_SECURITY_ADMIN_PASSWORD: ${PEI_GRAFANA_ADMIN_PASSWORD:-}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,mode=1777
+      - /var/lib/grafana:rw,nosuid,nodev,noexec,mode=0750,uid=472,gid=472
+    ports:
+      - "127.0.0.1:${PEI_GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./infra/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    networks: [monitoring, grafana_database, grafana_edge]
+    depends_on:
+      grafana-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  grafana-db:
+    image: postgres:18.7-alpine3.24
+    profiles: [monitoring]
+    user: "70:70"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    environment:
+      POSTGRES_DB: grafana
+      POSTGRES_USER: grafana_admin
+      POSTGRES_PASSWORD: ${PEI_GRAFANA_DB_ADMIN_PASSWORD:-pei-grafana-db-admin-local-demo}
+      POSTGRES_INITDB_ARGS: --auth-local=scram-sha-256 --auth-host=scram-sha-256
+      PEI_GRAFANA_DB_PASSWORD: ${PEI_GRAFANA_DB_PASSWORD:-pei-grafana-db-local-demo}
+    tmpfs:
+      - /run/postgresql:rw,nosuid,nodev,noexec,mode=3775,uid=70,gid=70
+    volumes:
+      - grafana_db_data:/var/lib/postgresql
+      - ./infra/monitoring/grafana-db-init.sh:/docker-entrypoint-initdb.d/01-grafana-role.sh:ro
+    networks: [grafana_database]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          test "$$(PGUSER=grafana PGPASSWORD="$$PEI_GRAFANA_DB_PASSWORD" PGDATABASE=grafana
+          psql -X -w -h 127.0.0.1 -Atqc 'SELECT NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
+          AND has_schema_privilege(current_user, '\''public'\'', '\''CREATE'\'')
+          FROM pg_roles WHERE rolname = current_user')" = t
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
 networks:
   edge:
   app:
     internal: true
   database:
     internal: true
+  monitoring:
+    internal: true
+  grafana_database:
+    internal: true
+  grafana_edge:
 
 volumes:
   postgres_data:
   caddy_data:
   caddy_config:
+  prometheus_data:
+  grafana_db_data:
