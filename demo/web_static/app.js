@@ -240,7 +240,9 @@ function render(report, source) {
   }
   text("signal-label", monthly ? "Изменение расхода" : "Ночной перерасход");
   text("signal-caption", monthly ? "Относительно периода сравнения" : "Сумма по выявленному эпизоду");
-  text("usage-caption", hasValue(account?.quantity) ? "Расход за выбранный период" : "Расход за весь период неизвестен");
+  text("usage-caption", hasValue(account?.quantity)
+    ? (account?.estimated ? "Расход за период · пропорциональная оценка" : "Расход за выбранный период")
+    : "Расход за весь период неизвестен");
   text("chart-title", monthly ? "Сравнение периодов" : "Расход в закрытые часы");
   const monthlyUnit = localUnit(report.comparison?.quantity_unit || report.unit);
   text("chart-description", monthly
