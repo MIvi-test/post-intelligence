@@ -137,7 +137,7 @@ function PhotoPreview({ file, label }: { file: File; label: string }) {
   return (
     <canvas
       ref={canvas}
-      className="receipt-preview"
+      className={visible ? "receipt-preview" : undefined}
       role="img"
       aria-label={label}
       hidden={!visible}

@@ -19,6 +19,28 @@ const colors = [
 ];
 const symbols = ["●", "▲", "!", "?"];
 
+export function MapLegend({ labels }: { labels: (string | null)[] }) {
+  return (
+    <ul className="map-legend" aria-label="Условные обозначения">
+      {labels.map(
+        (label, index) =>
+          label && (
+            <li className="map-key" key={label}>
+              <span
+                className="map-swatch"
+                style={{ "--marker": colors[index] } as CSSProperties}
+                aria-hidden="true"
+              >
+                {symbols[index]}
+              </span>
+              {label}
+            </li>
+          ),
+      )}
+    </ul>
+  );
+}
+
 function hasCoordinates(point: Location): point is Positioned {
   return Number.isFinite(point.lat) && Number.isFinite(point.lon);
 }

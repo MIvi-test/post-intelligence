@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import * as echarts from "./charts";
-import { AnalyticMap } from "./analytic-map";
+import { AnalyticMap, MapLegend } from "./analytic-map";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import "./style.css";
@@ -107,6 +107,13 @@ const critical: Record<string, string> = {
   high: "Высокая",
   medium: "Средняя",
   low: "Низкая",
+};
+const markerLabels: Record<string, [string, string | null, string, string]> = {
+  novelty: ["Новизна от 65", "От 35 до 65", "Ниже 35", "Нет оценки"],
+  risk: ["Риск ниже 10%", "От 10% до 25%", "От 25%", "Нет оценки"],
+  incidents: ["Нет инцидентов", "1–2", "3 или более", "Нет оценки"],
+  scenario: ["Риск снизился", "Без изменения", "Риск вырос", "Вне сценария"],
+  overuse: ["Эпизоды не обнаружены", null, "Есть эпизоды", "Нет оценки"],
 };
 const units: Record<string, string> = { kWh: "кВт·ч", Gcal: "Гкал", m3: "м³" };
 const n = (v: number | string | null | undefined, d = 1) =>
@@ -303,6 +310,7 @@ function App() {
       return;
     }
     let active = true;
+    setOveruse(null);
     setStatus("Загрузка перерасхода…");
     const p = new URLSearchParams({ as_of: data.as_of, resource });
     json<Overuse>(`/api/demo/infrastructure-map/overuse?${p}`)
@@ -550,6 +558,7 @@ function App() {
                 : []
             }
           />
+          <MapLegend labels={markerLabels[layer]} />
           <Chart
             items={items}
             layer={layer}
