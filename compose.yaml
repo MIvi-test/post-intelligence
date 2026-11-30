@@ -54,7 +54,9 @@ services:
       PEI_COPILOT_OLLAMA_URL: ${PEI_COPILOT_OLLAMA_URL-http://ollama:11434}
       PEI_COPILOT_OLLAMA_MODEL: ${PEI_COPILOT_OLLAMA_MODEL:-qwen3-vl:2b-instruct}
       PEI_METRICS_PORT: "9108"
-    networks: [database, app, monitoring]
+    networks: [database, app, monitoring, model_access]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       postgres:
         condition: service_healthy
@@ -80,11 +82,19 @@ services:
       OLLAMA_HOST: 0.0.0.0:11434
       OLLAMA_MODELS: /var/lib/ollama/models
       OLLAMA_NO_CLOUD: "1"
+      OLLAMA_NOPRUNE: "1"
+      PEI_OLLAMA_AUTO_PULL: "0"
       OLLAMA_MAX_LOADED_MODELS: "1"
       OLLAMA_NUM_PARALLEL: "1"
       PEI_COPILOT_OLLAMA_MODEL: ${PEI_COPILOT_OLLAMA_MODEL:-qwen3-vl:2b-instruct}
     volumes:
       - ollama_data:/var/lib/ollama
+      - type: bind
+        source: ${PEI_OLLAMA_MODELS_DIR:-${HOME}/.ollama/models}
+        target: /var/lib/ollama/models
+        read_only: true
+        bind:
+          create_host_path: false
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777
     networks: [app, ollama_egress]
@@ -243,6 +253,7 @@ networks:
     internal: true
   grafana_edge:
   ollama_egress:
+  model_access:
 
 volumes:
   ollama_data:
