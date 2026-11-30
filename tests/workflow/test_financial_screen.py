@@ -30,7 +30,7 @@ def assessment(work, start, end, amount, **overrides):
 class FinancialScreenTests(TestCase):
     def test_scoped_signed_assessments_and_known_cost_with_incomplete_coverage(self):
         analysis = {
-            "days": [{"relative": Decimal("0.1"), "confidence": "validated_historical"}],
+            "days": [{"observed": 11, "expected": 10, "relative": Decimal("0.1"), "confidence": "validated_historical"}],
             "episodes": [{"estimated_cost_rub": Decimal("11")}, {"estimated_cost_rub": None}],
             "training": {}, "validation": {},
         }
@@ -55,7 +55,7 @@ class FinancialScreenTests(TestCase):
 
     def test_zero_baseline_cannot_count_as_comparable_for_financial_total(self):
         analysis = {
-            "days": [{"relative": None, "confidence": "validated_historical"}],
+            "days": [{"observed": 10, "expected": 0, "relative": None, "confidence": "validated_historical"}],
             "episodes": [],
         }
         result = _office_cost(analysis, 1)

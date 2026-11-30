@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 
 from backend.analytics.anomalies import AnomalyPolicy, MODEL_VERSION, analyze_anomalies
+from backend.analytics.validation import comparable_daily_day
 
 
 _ZERO = Decimal(0)
@@ -92,10 +93,7 @@ def _office_cost(analysis, days):
     ] if analysis else []
     priced = [episode["estimated_cost_rub"] for episode in episodes if episode["estimated_cost_rub"] is not None]
     model_cost_known = sum(priced, _ZERO)
-    comparable = sum(
-        day["relative"] is not None and day["confidence"] == "validated_historical"
-        for day in analysis["days"]
-    ) if analysis else 0
+    comparable = sum(comparable_daily_day(day) for day in analysis["days"]) if analysis else 0
     complete = comparable == days and len(priced) == len(episodes)
     return {
         "applicable": analysis is not None,
