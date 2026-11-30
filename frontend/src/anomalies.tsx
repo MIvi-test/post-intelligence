@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 
@@ -206,17 +206,29 @@ function Anomalies() {
   const [result, setResult] = useState<{
     cards: Recommendation[];
     selection: Selection;
+    revision: number;
   }>();
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [canManageRules, setCanManageRules] = useState(false);
+  const diagnosisRevision = useRef(0);
+
+  function updateSelection<Key extends keyof Selection>(key: Key, value: Selection[Key]) {
+    diagnosisRevision.current += 1;
+    setSelection((previous) => ({ ...previous, [key]: value }));
+    setResult(undefined);
+    setStatus("");
+    setBusy(false);
+  }
 
   async function diagnose(selected: Selection) {
+    const revision = ++diagnosisRevision.current;
     setBusy(true);
     setResult(undefined);
     setStatus("Ищем отклонения…");
     try {
       const data = await request<Diagnosis>("/api/demo/anomalies", selected);
+      if (revision !== diagnosisRevision.current) return;
       const count = data.analysis.episodes?.length ?? 0;
       setStatus(
         {
@@ -228,11 +240,11 @@ function Anomalies() {
             : "Эпизоды не обнаружены.",
         }[data.analysis.status],
       );
-      setResult({ cards: data.recommendations, selection: selected });
+      setResult({ cards: data.recommendations, selection: selected, revision });
     } catch (error) {
-      setStatus((error as Error).message);
+      if (revision === diagnosisRevision.current) setStatus((error as Error).message);
     } finally {
-      setBusy(false);
+      if (revision === diagnosisRevision.current) setBusy(false);
     }
   }
 
@@ -281,7 +293,7 @@ function Anomalies() {
               required
               value={selection.office_id}
               onChange={(event) =>
-                setSelection({ ...selection, office_id: event.target.value })
+                updateSelection("office_id", event.target.value)
               }
             >
               {offices.map((office) => (
@@ -297,10 +309,7 @@ function Anomalies() {
               name="resource"
               value={selection.resource}
               onChange={(event) =>
-                setSelection({
-                  ...selection,
-                  resource: event.target.value as Resource,
-                })
+                updateSelection("resource", event.target.value as Resource)
               }
             >
               {Object.entries(resources).map(([key, label]) => (
@@ -318,7 +327,7 @@ function Anomalies() {
               required
               value={selection.start}
               onChange={(event) =>
-                setSelection({ ...selection, start: event.target.value })
+                updateSelection("start", event.target.value)
               }
             />
           </label>
@@ -330,7 +339,7 @@ function Anomalies() {
               required
               value={selection.end}
               onChange={(event) =>
-                setSelection({ ...selection, end: event.target.value })
+                updateSelection("end", event.target.value)
               }
             />
           </label>
@@ -357,7 +366,9 @@ function Anomalies() {
             key={card.id}
             card={card}
             selection={result.selection}
-            onError={setStatus}
+            onError={(error) => {
+              if (result.revision === diagnosisRevision.current) setStatus(error);
+            }}
           />
         ))}
       </div>
