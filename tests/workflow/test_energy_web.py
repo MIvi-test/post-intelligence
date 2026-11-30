@@ -94,8 +94,8 @@ class WebImportTest(unittest.TestCase):
         with DemoArchive(ARCHIVE) as archive:
             app = WebDemo.__new__(WebDemo)
             app.archive = archive
-            params = {"seed": 183, "n": 30, "repair_low": 1, "repair_high": 2, "delay": 1,
-                      "sla": 2, "loss_rate": 100, "budget": 250, "scope": {"region_id": "r"}}
+            params = {"seed": 183, "n": 30, "delay": 1, "sla": 2,
+                      "budget": 250, "scope": {"region_id": "r"}}
             with patch.object(app, "_scoped_offices", return_value=[{"id": "DEMO-OPS-0001", "region_id": "r", "group_id": "g"}]):
                 result = app.simulate_recovery(params)
                 again = app.simulate_recovery(params)

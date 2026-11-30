@@ -8,6 +8,9 @@ def compare_recovery(payload, *, scoped=None):
     """Evaluate one synthetic repair under a shared draw for each scenario pair."""
     if not isinstance(payload, dict):
         raise ValueError("Ожидаются параметры сценария.")
+    if scoped is not None:
+        # These parameters describe the legacy synthetic distribution only.
+        payload = {**payload, "repair_low": 0, "repair_high": 0, "loss_rate": 0}
     seed, n = payload.get("seed"), payload.get("n")
     if type(seed) is not int or not 0 <= seed <= 2147483647:
         raise ValueError("Seed должен быть целым числом от 0 до 2147483647.")
