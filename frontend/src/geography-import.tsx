@@ -11,7 +11,7 @@ const actionLabels = {
 };
 type Action = keyof typeof actionLabels;
 type Source = { label: string; url: string; as_of: string };
-type ImportInput = { csv: string; source: Source };
+type ImportInput = { csv: string; source: Source } | { pilot: "veliky-novgorod" };
 type ImportResult = {
   rows: {
     line: number;
@@ -25,6 +25,7 @@ type ImportResult = {
   }[];
   counts: Record<Action, number>;
   token: string | null;
+  source: Source;
 };
 
 async function request(
@@ -66,6 +67,10 @@ function ImportPreview({
       <h2 id="geo-result-heading">
         {applied ? "Результат импорта" : "Предпросмотр импорта"}
       </h2>
+      <p>
+        <a href={result.source.url} target="_blank" rel="noreferrer">{result.source.label}</a>
+        {` · ${result.source.as_of}`}
+      </p>
       <dl className="geo-import-counts">
         {(Object.keys(countLabels) as Action[]).map((action) => (
           <div key={action}>
@@ -163,16 +168,27 @@ function GeographyImport() {
     setSource({ ...source, [field]: value });
   }
 
-  async function checkFile(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (access !== "allowed" || busy || !file) return;
+  async function previewImport(load: () => ImportInput | Promise<ImportInput>) {
+    if (access !== "allowed" || busy) return;
     clearResult();
-    if (file.size === 0 || file.size > maxCsvBytes) {
-      setError(file.size ? "Размер файла превышает 256 КБ." : "Файл CSV пуст.");
-      return;
-    }
     setBusy("preview");
     try {
+      const input = await load();
+      const result = await request("preview", input);
+      setPreview({ input, result });
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Не удалось проверить координаты.");
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  function checkFile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!file) return;
+    void previewImport(async () => {
+      if (file.size === 0 || file.size > maxCsvBytes)
+        throw new Error(file.size ? "Размер файла превышает 256 КБ." : "Файл CSV пуст.");
       const bytes = await file.arrayBuffer();
       let csv: string;
       try {
@@ -180,7 +196,7 @@ function GeographyImport() {
       } catch {
         throw new Error("Сохраните файл CSV в кодировке UTF-8.");
       }
-      const input = {
+      return {
         csv,
         source: {
           ...source,
@@ -188,15 +204,7 @@ function GeographyImport() {
           url: source.url.trim(),
         },
       };
-      const result = await request("preview", input);
-      setPreview({ input, result });
-    } catch (error) {
-      setError(
-        error instanceof Error ? error.message : "Не удалось проверить файл.",
-      );
-    } finally {
-      setBusy(undefined);
-    }
+    });
   }
 
   async function confirm() {
@@ -228,11 +236,14 @@ function GeographyImport() {
   }
 
   const result = applied ?? preview?.result;
+  const importedRegions = new Set(applied?.rows.map((row) => row.region_id));
+  const mapQuery = new URLSearchParams({ mode: "road" });
+  if (importedRegions.size === 1) mapQuery.set("region", [...importedRegions][0]);
   return (
     <>
       <section className="page-header">
         <h1>Импорт географии ОПС</h1>
-        <a className="button button-subtle" href="/infrastructure-map">
+        <a className="button button-subtle" href="/infrastructure-map?mode=road">
           К карте ОПС
         </a>
       </section>
@@ -248,6 +259,17 @@ function GeographyImport() {
       )}
       {access === "allowed" && (
         <div className="geo-import">
+          <section className="card geo-import-card" aria-labelledby="geo-pilot-heading">
+            <h2 id="geo-pilot-heading">Великий Новгород</h2>
+            <p>Пять ОПС из сверенной выборки. Координаты и источник подставляются при предпросмотре.</p>
+            <div className="geo-import-actions">
+              <button className="button" type="button" disabled={Boolean(busy)}
+                onClick={() => void previewImport(() => ({ pilot: "veliky-novgorod" }))}>
+                Проверить пилотные ОПС
+              </button>
+              <a href="/geography/pilot.csv" download>Скачать CSV</a>
+            </div>
+          </section>
           <form
             className="card geo-import-card"
             onSubmit={checkFile}
@@ -265,9 +287,6 @@ function GeographyImport() {
                 code,name,region_id,address_label,lat,lon,timezone,type
               </code>
             </p>
-            <a href="/geography/pilot.csv" download>
-              Скачать пример CSV
-            </a>
             <fieldset
               className="geo-import-fields registry-edit-grid"
               disabled={Boolean(busy)}
@@ -328,7 +347,7 @@ function GeographyImport() {
           )}
           <p className="registry-message" role="status">
             {busy === "preview"
-              ? "Проверяем файл CSV."
+              ? "Проверяем координаты ОПС."
               : busy === "confirm"
                 ? "Применяем импорт."
                 : applied
@@ -345,8 +364,8 @@ function GeographyImport() {
               <ImportPreview result={result} applied={Boolean(applied)} />
               {applied ? (
                 <div className="geo-import-actions">
-                  <a className="button" href="/infrastructure-map">
-                    Открыть карту ОПС
+                  <a className="button" href={`/infrastructure-map?${mapQuery}`}>
+                    Открыть дорожную карту
                   </a>
                   <a className="button button-subtle" href="/registry">
                     Открыть реестр ОПС

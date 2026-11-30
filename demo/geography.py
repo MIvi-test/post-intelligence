@@ -22,6 +22,8 @@ _COLUMNS = ("code", "name", "region_id", "address_label", "lat", "lon", "timezon
 MAX_CSV = 256 * 1024
 MAX_ROWS = 1000
 PILOT_PATH = Path(__file__).resolve().parents[1] / "dataset" / "geography" / "veliky-novgorod.csv"
+PILOT_SOURCE = {"label": "OpenStreetMap · Великий Новгород", "url": "https://www.openstreetmap.org/copyright",
+                "as_of": "2026-11-30"}
 
 
 def _address_key(address):
@@ -40,11 +42,7 @@ def known_coordinates(address, region_id):
                    if row["region_id"] == region_id and _address_key(row["address_label"]) == address_key]
     if len(matches) != 1:
         return None
-    return {"lat": matches[0]["lat"], "lon": matches[0]["lon"], "source": {
-        "label": "OpenStreetMap · Великий Новгород",
-        "url": "https://www.openstreetmap.org/copyright",
-        "as_of": "2026-11-30",
-    }}
+    return {"lat": matches[0]["lat"], "lon": matches[0]["lon"], "source": PILOT_SOURCE.copy()}
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -218,11 +216,17 @@ class GeographyImport:
                        for public, current, data in proposals]
             canonical = json.dumps([actor, source, changes], sort_keys=True, ensure_ascii=False).encode()
             token = hmac.new(self._key, canonical, sha256).hexdigest()
-        return {"rows": rows, "counts": counts, "token": token}
+        return {"rows": rows, "counts": counts, "token": token, "source": source}
 
     def run(self, payload, actor, *, confirm=False):
-        rows = _rows(payload.get("csv"))
-        source = _source(payload.get("source"))
+        if "pilot" in payload:
+            if payload["pilot"] != "veliky-novgorod" or {"csv", "source"} & payload.keys():
+                raise ValueError("Выберите пилот Великого Новгорода или загрузите свой CSV с источником.")
+            rows = _rows(PILOT_PATH.read_text(encoding="utf-8-sig"))
+            source = PILOT_SOURCE.copy()
+        else:
+            rows = _rows(payload.get("csv"))
+            source = _source(payload.get("source"))
         if not confirm:
             return self._response(_propose(self.registry, rows, source), source, actor)
 

@@ -167,6 +167,8 @@ async function registryOffices(signal: AbortSignal) {
 const params = new URLSearchParams(location.search);
 const officeId = params.get("office_id") || params.get("id");
 const runId = params.get("run_id");
+const requestedRoadRegion = params.get("region") || params.get("region_id");
+const defaultMapMode = !params.has("mode") && !requestedRoadRegion && !runId && !params.has("as_of");
 const regionName = (id: string, regions?: Item[]) =>
   regions?.find((region) => region.id === id)?.name ??
   (id === "RU-NGR" ? "Новгородская область" : id);
@@ -455,7 +457,7 @@ function App() {
     [overuseData, setOveruse] = useState<Overuse | null>(null),
     [status, setStatus] = useState("Загрузка карты…"),
     [mode, setMode] = useState(
-      params.get("mode") === "analytics" || (!params.has("mode") && !!runId)
+      params.get("mode") === "analytics" || (!params.has("mode") && Boolean(runId || params.has("as_of")))
         ? "analytics"
         : "road",
     ),
@@ -568,13 +570,13 @@ function App() {
           setRoads(d);
           if (initialRoadRegion.current) {
             initialRoadRegion.current = false;
-            const requestedRegion = params.get("region") || params.get("region_id");
             const officeRegion = d.offices.find((office) => office.id === officeId)?.region_id;
             const availableRegions = new Set(d.offices.map((office) => office.region_id));
-            const initialRegion = requestedRegion
-              ? requestedRegion
+            const initialRegion = requestedRoadRegion
+              ? requestedRoadRegion
               : officeRegion || (availableRegions.has("RU-NGR") ? "RU-NGR" : "");
             if (initialRegion) setRoadRegionsSelected([initialRegion]);
+            if (defaultMapMode && (!d.offices.length || (officeId && !officeRegion))) setMode("analytics");
           }
           setRoadStatus(
             !d.offices.length
@@ -1471,7 +1473,7 @@ function App() {
             )}
             {registryFailed && (
               <p role="status" className="map-note">
-                ?? ??????? ????????? ?????? ???????. ???????? ?????? ????????? ? ????????????; ??????? ?? ??????? ? ????????????? ??????????? ??????????.
+                Не удалось загрузить список реестра. Доступны точки с координатами; фильтры по группе и статусу временно недоступны.
               </p>
             )}
             {localRoads && (

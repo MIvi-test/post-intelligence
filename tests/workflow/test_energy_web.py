@@ -18,6 +18,24 @@ MONTHLY = {"mode": "monthly", "office_id": "DEMO-OPS-0012", "start": "2026-08-01
 
 
 class WebImportTest(unittest.TestCase):
+    def test_pilot_geography_preview_applies_once_and_preserves_provenance(self):
+        with DemoArchive(ARCHIVE) as archive:
+            app = WebDemo(archive)
+            self.addCleanup(app.close)
+            pilot = {"pilot": "veliky-novgorod"}
+            preview = app.import_geography(pilot)
+            self.assertEqual(preview["counts"]["create"], 5)
+            self.assertEqual(preview["source"]["as_of"], "2026-11-30")
+            self.assertFalse(app.road_offices()["offices"])
+            with self.assertRaises(ValueError):
+                app.import_geography({**pilot, "source": {}})
+            result = app.import_geography({**pilot, "token": preview["token"]}, confirm=True)
+            self.assertEqual(result["counts"]["create"], 5)
+            points = app.road_offices()["offices"]
+            self.assertEqual({point["region_id"] for point in points}, {"RU-NGR"})
+            self.assertEqual({point["geography_source"]["as_of"] for point in points}, {"2026-11-30"})
+            self.assertEqual(app.import_geography(pilot)["counts"]["unchanged"], 5)
+
     def test_forecast_options_use_current_registry_scope(self):
         app = WebDemo.__new__(WebDemo)
         app.archive = SimpleNamespace(offices={"office": SimpleNamespace(group_id="old", region_id="old")})

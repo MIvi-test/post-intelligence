@@ -1709,18 +1709,12 @@ paths:
     post:
       tags: [Карта]
       operationId: previewGeoImport
-      summary: Проверить CSV рабочих координат
+      summary: Проверить пилот Великого Новгорода или CSV рабочих координат
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [csv, source]
-              properties:
-                csv: {type: string, description: CSV в UTF-8 до 256 КиБ и 1000 строк.}
-                source: {$ref: '#/components/schemas/GeographySource'}
-                token: {type: string, pattern: '^[a-f0-9]{64}$'}
+            schema: {$ref: '#/components/schemas/GeographyImportInput'}
       responses:
         '200':
           description: План импорта с построчными действиями
@@ -1737,18 +1731,15 @@ paths:
     post:
       tags: [Карта]
       operationId: confirmGeoImport
-      summary: Применить проверенный CSV рабочих координат
+      summary: Применить проверенные координаты из пилота или CSV
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              required: [csv, source, token]
-              properties:
-                csv: {type: string, description: CSV в UTF-8 до 256 КиБ и 1000 строк.}
-                source: {$ref: '#/components/schemas/GeographySource'}
-                token: {type: string, pattern: '^[a-f0-9]{64}$'}
+              allOf:
+                - {$ref: '#/components/schemas/GeographyImportInput'}
+                - required: [token]
       responses:
         '200':
           description: План импорта с построчными действиями
@@ -2457,6 +2448,21 @@ components:
               calculation_id: {type: string}
               constraints: {type: array, items: {type: string}}
         missing_data: {type: array, items: {type: string}}
+    GeographyImportInput:
+      type: object
+      properties:
+        pilot: {type: string, const: veliky-novgorod}
+        csv: {type: string, description: CSV в UTF-8 до 256 КиБ и 1000 строк.}
+        source: {$ref: '#/components/schemas/GeographySource'}
+        token: {type: string, pattern: '^[a-f0-9]{64}$'}
+      oneOf:
+        - required: [pilot]
+          not:
+            anyOf:
+              - required: [csv]
+              - required: [source]
+        - required: [csv, source]
+          not: {required: [pilot]}
     GeographySource:
       type: object
       required: [label, url, as_of]
@@ -2466,8 +2472,9 @@ components:
         as_of: {type: string, format: date}
     GeographyImport:
       type: object
-      required: [rows, counts, token]
+      required: [rows, counts, token, source]
       properties:
+        source: {$ref: '#/components/schemas/GeographySource'}
         rows:
           type: array
           items:
