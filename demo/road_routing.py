@@ -1,0 +1,133 @@
+"""Road routing through a configured OSRM instance and OR-Tools.
+
+RoadRoutingInputError is a client error (HTTP 400/422); RoadRoutingUnavailable
+means OSRM is unavailable or returned an invalid response (HTTP 502/503).
+The dataset label is operator-supplied provenance, not proof of map freshness.
+"""
+
+import json
+import math
+import os
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+
+from ortools.constraint_solver import pywrapcp, routing_enums_pb2
+
+
+class RoadRoutingInputError(ValueError):
+    """Invalid points or no drivable route between them."""
+
+
+class RoadRoutingUnavailable(RuntimeError):
+    """Routing service is disabled, unreachable, or sent an invalid response."""
+
+
+class RoadRouting:
+    def __init__(self):
+        self._url = os.environ.get("PEI_OSRM_URL", "").strip().rstrip("/")
+        self.dataset = os.environ.get("PEI_OSRM_DATASET", "OSRM").strip() or "OSRM"
+        self.tile_url = os.environ.get("PEI_OSM_TILE_URL", "https://tile.openstreetmap.org/{z}/{x}/{y}.png").strip()
+        self.routing_enabled = bool(self._url)
+        if self._url:
+            parsed = urlsplit(self._url)
+            if (parsed.scheme not in ("http", "https") or not parsed.hostname
+                    or parsed.username or parsed.password or parsed.query or parsed.fragment):
+                raise ValueError("PEI_OSRM_URL must be an HTTP(S) base URL without credentials, query or fragment")
+
+    def _request(self, path):
+        try:
+            req = Request(self._url + path, headers={"Accept": "application/json"})
+            with urlopen(req, timeout=10) as response:
+                payload = json.load(response)
+        except (HTTPError, URLError, TimeoutError, OSError, ValueError) as exc:
+            # OSRM may return its structured NoSegment/NoRoute errors as HTTP 400.
+            if isinstance(exc, HTTPError):
+                try:
+                    payload = json.load(exc)
+                except (ValueError, OSError):
+                    raise RoadRoutingUnavailable("OSRM request failed") from exc
+            else:
+                raise RoadRoutingUnavailable("OSRM request failed") from exc
+        if not isinstance(payload, dict):
+            raise RoadRoutingUnavailable("Invalid OSRM response")
+        if payload.get("code") in ("NoSegment", "NoRoute", "NoTable"):
+            raise RoadRoutingInputError("Для выбранных точек дорожный маршрут недоступен.")
+        if payload.get("code") != "Ok":
+            raise RoadRoutingUnavailable("OSRM returned an error")
+        return payload
+
+    def route(self, offices):
+        if not self.routing_enabled:
+            raise RoadRoutingUnavailable("OSRM is not configured")
+        if not isinstance(offices, list) or not 2 <= len(offices) <= 8:
+            raise RoadRoutingInputError("Выберите от 2 до 8 точек.")
+        ids, coords = [], []
+        for office in offices:
+            if not isinstance(office, dict):
+                raise RoadRoutingInputError("Некорректная точка маршрута.")
+            ident, lat, lon = office.get("id"), office.get("lat"), office.get("lon")
+            if (not isinstance(ident, str) or not ident.strip() or ident in ids
+                    or isinstance(lat, bool) or isinstance(lon, bool)
+                    or not isinstance(lat, (int, float)) or not isinstance(lon, (int, float))
+                    or not math.isfinite(lat) or not math.isfinite(lon)
+                    or not -90 <= lat <= 90 or not -180 <= lon <= 180):
+                raise RoadRoutingInputError("Некорректные или повторяющиеся точки маршрута.")
+            if (lon, lat) in coords:
+                raise RoadRoutingInputError("Точки маршрута должны иметь разные координаты.")
+            ids.append(ident)
+            coords.append((lon, lat))
+        points = ";".join(f"{lon:.7f},{lat:.7f}" for lon, lat in coords)
+        matrix = self._request(f"/table/v1/driving/{points}?annotations=duration").get("durations")
+        n = len(ids)
+        if (not isinstance(matrix, list) or len(matrix) != n or
+                any(not isinstance(row, list) or len(row) != n for row in matrix)):
+            raise RoadRoutingUnavailable("Invalid OSRM duration matrix")
+        for row in matrix:
+            for value in row:
+                if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))
+                                          or not math.isfinite(value) or value < 0 or value > 1e9):
+                    raise RoadRoutingUnavailable("Invalid OSRM duration matrix")
+        manager = pywrapcp.RoutingIndexManager(n, 1, [0], [n - 1])
+        routing = pywrapcp.RoutingModel(manager)
+        def cost(a, b):
+            value = matrix[manager.IndexToNode(a)][manager.IndexToNode(b)]
+            return int(round(value * 1000)) if value is not None else 10**15
+        # Unreachable arcs are forbidden, not merely expensive.
+        for a in range(n - 1):
+            for b in range(1, n):
+                if a != b and matrix[a][b] is None:
+                    source = manager.NodeToIndex(a)
+                    target = routing.End(0) if b == n - 1 else manager.NodeToIndex(b)
+                    routing.NextVar(source).RemoveValue(target)
+        callback = routing.RegisterTransitCallback(cost)
+        routing.SetArcCostEvaluatorOfAllVehicles(callback)
+        params = pywrapcp.DefaultRoutingSearchParameters()
+        params.first_solution_strategy = routing_enums_pb2.FirstSolutionStrategy.PATH_CHEAPEST_ARC
+        params.local_search_metaheuristic = routing_enums_pb2.LocalSearchMetaheuristic.GREEDY_DESCENT
+        params.time_limit.seconds = 2
+        solution = routing.SolveWithParameters(params)
+        if not solution:
+            raise RoadRoutingInputError("Для выбранных точек дорожный маршрут недоступен.")
+        order, index = [], routing.Start(0)
+        while not routing.IsEnd(index):
+            order.append(manager.IndexToNode(index))
+            index = solution.Value(routing.NextVar(index))
+        order.append(manager.IndexToNode(index))
+        if any(matrix[a][b] is None for a, b in zip(order, order[1:])):
+            raise RoadRoutingInputError("Для выбранных точек дорожный маршрут недоступен.")
+        ordered_points = ";".join(f"{coords[i][0]:.7f},{coords[i][1]:.7f}" for i in order)
+        routes = self._request(f"/route/v1/driving/{ordered_points}?overview=full&geometries=geojson").get("routes")
+        try:
+            route = routes[0]
+            duration, distance, geometry = route["duration"], route["distance"], route["geometry"]
+            coordinates = geometry["coordinates"]
+            if (geometry["type"] != "LineString" or not isinstance(coordinates, list) or len(coordinates) < 2
+                    or any(not isinstance(p, list) or len(p) != 2 or any(isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) for x in p) for p in coordinates)
+                    or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0 for v in (duration, distance))):
+                raise ValueError
+        except (TypeError, KeyError, IndexError, ValueError):
+            raise RoadRoutingUnavailable("Invalid OSRM route response") from None
+        return {"office_ids": [ids[i] for i in order], "minutes": duration / 60,
+                "distance_km": distance / 1000, "geometry": geometry,
+                "source": {"id": "osrm", "label": self.dataset}}
