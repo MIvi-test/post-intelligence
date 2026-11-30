@@ -6,6 +6,8 @@ from random import Random
 from statistics import median
 from time import monotonic
 
+import numpy as np
+
 from .runner import Cancelled, _integer, _known, _name, _number, _record
 
 
@@ -77,7 +79,7 @@ def _quantile(ordered, p):
 
 
 def _summary(values, denominator, threshold, unit):
-    ordered = sorted(values)
+    ordered = np.sort(np.asarray(values, dtype=object), kind="stable").tolist()
     count = len(values)
     summary = {
         "unit": unit, "count": count, "missing": denominator - count,
