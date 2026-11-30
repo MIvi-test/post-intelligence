@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from backend.database import Database
 from demo.operations import OperationsStore
-from demo.savings_verification import SavingsVerification, _assessment_period, _month_result, _synthetic_result
+from demo.savings_verification import SavingsVerification, _assessment_period, _month_result, _rate, _synthetic_result
 from backend.analytics.model import Observation
 
 
@@ -46,6 +46,18 @@ class SavingsVerificationTests(unittest.TestCase):
             _month_result(archive, imports, {"id": "OPS-2"}, "electricity", date(2026, 7, 31), payload)
         with self.assertRaises(ValueError):
             _month_result(archive, imports, {"id": "OPS-1"}, "electricity", date(2026, 8, 1), payload)
+        saved["report"]["reference"].update(start="2025-08-02", end_exclusive="2025-09-02")
+        saved["report"]["current"].update(start="2026-08-02", end_exclusive="2026-09-02")
+        with self.assertRaises(ValueError):
+            _month_result(archive, imports, {"id": "OPS-1"}, "electricity", date(2026, 7, 31), payload)
+
+    def test_zero_rate_is_valid_but_nonfinite_and_negative_rates_are_not(self):
+        archive = SimpleNamespace(rates={"zero": {"vat_mode": "gross", "unit_rate": 0},
+                                         "bad": {"vat_mode": "gross", "unit_rate": "NaN"},
+                                         "negative": {"vat_mode": "gross", "unit_rate": "-1"}})
+        self.assertEqual(_rate(archive, "zero"), (Decimal(0), "gross"))
+        self.assertEqual(_rate(archive, "bad"), (None, None))
+        self.assertEqual(_rate(archive, "negative"), (None, None))
 
     def test_synthetic_base_ignores_days_between_intervention_and_post_period(self):
         start = date(2026, 5, 1)

@@ -45,6 +45,9 @@ type Report = {
     model_cost_rub: Value;
     model_cost_known_rub: Value;
     assessed_savings_rub: Value;
+    assessed_savings_known_rub: Value;
+    assessed_savings_by_tax_basis: Record<string, Value>;
+    unpriced_assessments: number;
     assessed_works: number;
     comparable_days: number;
     eligible_days: number;
@@ -84,6 +87,14 @@ function ReportSummary({ report }: { report: Report }) {
           <span className="lab-kpi-label">Экономия по подтверждённым работам</span>
           <strong className="lab-kpi-value">{display(summary.assessed_savings_rub, money)}</strong>
           <span className="lab-kpi-meta">Оценок работ · {summary.assessed_works}</span>
+          {summary.unpriced_assessments > 0 && <span className="lab-kpi-meta">
+            Без денежной оценки или налоговой базы · {summary.unpriced_assessments}.
+            Известная сумма · {display(summary.assessed_savings_known_rub, money)}
+          </span>}
+          {Object.keys(summary.assessed_savings_by_tax_basis).length > 1 && <span className="lab-kpi-meta">
+            Разные налоговые базы: {Object.entries(summary.assessed_savings_by_tax_basis)
+              .map(([basis, value]) => `${basis}: ${display(value, money)}`).join("; ")}. Общая сумма недоступна.
+          </span>}
           {summary.excluded_overlapping_assessments > 0 && (
             <span className="lab-kpi-meta">
               Исключено пересекающихся оценок · {summary.excluded_overlapping_assessments}
