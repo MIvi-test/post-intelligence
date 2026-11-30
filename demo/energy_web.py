@@ -362,7 +362,7 @@ class WebDemo:
         if office["status"] == "archived":
             raise ValueError("Выберите отделение из списка.")
 
-    def _simulation_scope(self, selection, as_of):
+    def _simulation_scope_offices(self, selection):
         if not isinstance(selection, dict) or set(selection) - {"region_id", "group_id"}:
             raise ValueError("Некорректная область расчёта.")
         if not selection or any(not isinstance(value, str) or not value.strip() for value in selection.values()):
@@ -372,6 +372,10 @@ class WebDemo:
                 and all(row.get(key) == value for key, value in selection.items())]
         if not rows:
             raise ValueError("Нет доступных архивных ОПС в выбранной области или группе.")
+        return rows
+
+    def _simulation_scope(self, selection, as_of):
+        rows = self._simulation_scope_offices(selection)
         assets = []
         for row in rows:
             catalog = self.office_simulation.catalog(row["id"], as_of)
@@ -397,6 +401,27 @@ class WebDemo:
         selection = request.pop("scope", None)
         return compare_modernization(request, scoped=None if selection is None else
                                     self._simulation_scope(selection, "2026-01-01"))
+
+    def simulate_crisis(self, payload):
+        from demo.simulation_crisis import compare_crisis
+        from demo.workflow_bridge import archive_rows
+        request = dict(payload)
+        selection = request.pop("scope", None)
+        if selection is None:
+            return compare_crisis(request)
+        rows = self._simulation_scope_offices(selection)
+        office_ids = {row["id"] for row in rows}
+        incidents = [row for row in archive_rows(self.archive, "incidents")
+                     if row["office_id"] in office_ids and row["opened_at"].startswith("2026-01-20")
+                     and row["restoration_minutes"] and row["estimated_loss_rate_rub_hour"]]
+        if not incidents:
+            raise ValueError("Для выбранных ОПС нет архивных аварий 20 января 2026 года с длительностью и оценкой потерь.")
+        if len(incidents) > 500:
+            raise ValueError("Для кризисной модели выберите группу не более чем с 500 архивными авариями.")
+        return compare_crisis(request, scoped={"incidents": incidents,
+            "scope": {**selection, "office_ids": [row["id"] for row in rows], "event_date": "2026-01-20"},
+            "source": {"id": self.archive.manifest["dataset_id"], "origin": "synthetic", "table": "incidents.csv",
+                       "sha256": self.archive.manifest["files"]["incidents.csv"]["sha256"]}})
 
     def simulation_office_assets(self, query):
         office_id = query.get("office_id", [""])[0]

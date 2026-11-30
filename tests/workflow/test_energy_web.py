@@ -62,6 +62,18 @@ class WebImportTest(unittest.TestCase):
             self.assertEqual(result["scope"]["office_ids"], [office_id])
             self.assertEqual(result["variant"]["state"]["data"]["replacements"][0]["id"], result["selected_asset"]["id"])
 
+    def test_crisis_scope_uses_selected_incidents(self):
+        with DemoArchive(ARCHIVE) as archive:
+            app = WebDemo.__new__(WebDemo)
+            app.archive = archive
+            with patch.object(app, "_scoped_offices", return_value=[{"id": "DEMO-OPS-0001", "region_id": "r", "group_id": "g"}]):
+                result = app.simulate_crisis({"delivery_hour": 4, "scope": {"region_id": "r"}})
+            backlog = result["baseline"]["state"]["data"]["events"]["backlog"]
+            self.assertTrue(backlog)
+            self.assertEqual({row["office_id"] for row in backlog}, {"DEMO-OPS-0001"})
+            self.assertEqual(result["scope"]["incident_count"], len(backlog))
+            self.assertEqual(result["sources"][0]["table"], "incidents.csv")
+
     def test_create_office_resolves_verified_address_and_preserves_source(self):
         with DemoArchive(ARCHIVE) as archive:
             app = WebDemo(archive)

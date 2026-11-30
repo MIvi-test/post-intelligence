@@ -12,7 +12,7 @@ from backend.simulation.runner import run
 from demo.simulation_lab import _snapshot
 
 
-def compare_crisis(payload):
+def compare_crisis(payload, *, scoped=None):
     """Compare delivery at hour 24 with a user-selected hour from 0 to 48."""
     delivery = payload.get("delivery_hour", 4)
     if type(delivery) not in (int, float) or not 0 <= delivery <= 48:
@@ -44,13 +44,32 @@ def compare_crisis(payload):
              "parts": {"модуль": 1}, "loss_per_hour": 1200},
         ],
     }
+    if scoped is not None:
+        incidents = scoped["incidents"]
+        events = {"mode": "crisis", "horizon_hours": 48, "sla_hours": 24,
+                  "crews": [{"id": f"Модельная бригада {i}", "office_id": incidents[0]["office_id"],
+                              "skills": ["ремонт"], "shifts": [[0, 8], [24, 32]]} for i in (1, 2)],
+                  "parts": {"модуль": 1}, "deliveries": [{"at": 24, "parts": {"модуль": len(incidents)}}],
+                  "backlog": [{"id": row["id"], "office_id": row["office_id"], "arrival": 0,
+                               "priority": int(row["severity"]), "skill": "ремонт",
+                               "repair_hours": float(row["restoration_minutes"]) / 60, "travel_hours": 0,
+                               "parts": {"модуль": 1}, "loss_per_hour": float(row["estimated_loss_rate_rub_hour"])}
+                              for row in incidents], "arrivals": []}
     snapshot = _snapshot("demo-crisis", "crisis-synthetic/1", [])
-    snapshot["period"]["end"] = "2026-01-03"
+    if scoped is not None:
+        snapshot["id"] = f"{scoped['source']['id']}:crisis:2026-01-20"
+        snapshot["sources"] = [scoped["source"]]
+        snapshot["period"]["start"] = "2026-01-20"
+    snapshot["period"]["end"] = "2026-01-22" if scoped is not None else "2026-01-03"
     snapshot["calendar"]["working_days"] = 2
     snapshot["inputs"].update(horizon_years=2 / 365, working_days=2)
     snapshot["units"]["events_time"] = "hour"
     snapshot["data"] = {"events": events}
     variant = deepcopy(events)
     variant["deliveries"][0]["at"] = delivery
-    return run(snapshot, {"data": {"events": variant}}, analyze,
-               max_nodes=20, max_events=100)
+    result = run(snapshot, {"data": {"events": variant}}, analyze,
+                 max_nodes=1000 if scoped is not None else 20, max_events=10000 if scoped is not None else 100)
+    if scoped is not None:
+        result["scope"] = {**scoped["scope"], "incident_count": len(scoped["incidents"])}
+        result["assumptions"].append("Архивные аварии 20 января считаются одновременно поступившими; историческое время восстановления используется как длительность ремонта, потери — архивная оценка. Две условные бригады, смены, запас и доставка модельные; время пути равно нулю.")
+    return result

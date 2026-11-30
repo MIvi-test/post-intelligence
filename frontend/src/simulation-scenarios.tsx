@@ -7,7 +7,7 @@ type Snapshot = {
   snapshot_id: string;
   snapshot_version: string | number;
   versions: Record<string, string>;
-  scope?: {region_id?: string; group_id?: string; office_ids: string[]; as_of: string};
+  scope?: {region_id?: string; group_id?: string; office_ids: string[]; as_of?: string; event_date?: string; incident_count?: number};
   selected_asset?: {id: string; office_id: string};
 };
 type Value = { value: number | null };
@@ -116,7 +116,7 @@ function Scenario<Result extends Snapshot>(config: ScenarioConfig<Result>) {
   const [region, setRegion] = useState("");
   const [group, setGroup] = useState("");
   useEffect(() => {
-    if (name !== "modernization") return;
+    if (name !== "modernization" && name !== "crisis") return;
     fetch("/api/demo/simulation/office/options").then(response => {
       if (!response.ok) throw new Error("options");
       return response.json();
@@ -136,7 +136,7 @@ function Scenario<Result extends Snapshot>(config: ScenarioConfig<Result>) {
       const response = await fetch(`/api/demo/simulation/${name}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...body, ...(name === "modernization" && (region || group) ? {scope: {...(region ? {region_id: region} : {}), ...(group ? {group_id: group} : {})}} : {}) }),
+        body: JSON.stringify({ ...body, ...((name === "modernization" || name === "crisis") && (region || group) ? {scope: {...(region ? {region_id: region} : {}), ...(group ? {group_id: group} : {})}} : {}) }),
       });
       const payload = await response.json();
       if (!response.ok) {
@@ -186,9 +186,9 @@ function Scenario<Result extends Snapshot>(config: ScenarioConfig<Result>) {
           {related}
           <section className="card lab-card" aria-labelledby="input-title">
             <h2 id="input-title">{inputHeading}</h2>
-            <p className="lab-details">{name === "modernization" && (region || group) ? "Рассчитываются активные архивные позиции выбранных отделений. Вероятность отказа приблизительная; возраст и срок службы взяты из архива." : details}</p>
+            <p className="lab-details">{name === "modernization" && (region || group) ? "Рассчитываются активные архивные позиции выбранных отделений. Вероятность отказа приблизительная; возраст и срок службы взяты из архива." : name === "crisis" && (region || group) ? "Вход модели — архивные аварии выбранных отделений с оценкой потерь и длительностью восстановления." : details}</p>
             <form id={`${name}-form`} className="lab-form" onSubmit={submit}>
-              {name === "modernization" && <>
+              {(name === "modernization" || name === "crisis") && <>
                 <label className="field">Область<select disabled={run.status === "pending"} value={region} onChange={event => { setRegion(event.target.value); setGroup(""); setRun({status: "idle"}); }}>
                   <option value="">Демонстрационный пример</option>
                   {[...new Set(offices.map(office => office.region_id))].sort().map(value => <option key={value} value={value}>{value}</option>)}
@@ -197,7 +197,8 @@ function Scenario<Result extends Snapshot>(config: ScenarioConfig<Result>) {
                   <option value="">Все группы</option>
                   {[...new Set(offices.filter(office => !region || office.region_id === region).map(office => office.group_id).filter((value): value is string => !!value))].sort().map(value => <option key={value} value={value}>{value}</option>)}
                 </select></label>
-                {(region || group) && <p>Замене подлежит самая старая активная позиция выбранных ОПС на 1 января 2026 года; указанная стоимость относится к одной позиции.</p>}
+                {name === "modernization" && (region || group) && <p>Замене подлежит самая старая активная позиция выбранных ОПС на 1 января 2026 года; указанная стоимость относится к одной позиции.</p>}
+                {name === "crisis" && (region || group) && <p>Аварии 20 января 2026 года берутся из архива, считаются одновременно поступившими; бригады, запасы и доставка условные, время пути не учитывается.</p>}
               </>}
               {fields.map((field) => (
                 <label className="field" key={field.name}>
@@ -222,7 +223,7 @@ function Scenario<Result extends Snapshot>(config: ScenarioConfig<Result>) {
             <h2 id="result-title">{resultHeading ?? "Результаты сравнения"}</h2>
             {run.status === "done" && <>
               <p id={`${name}-versions`} className="lab-details">{run.description}</p>
-              {run.result.scope && <p>Выбор: {run.result.scope.region_id || "все доступные области"} · {run.result.scope.group_id || "все группы"} · ОПС: {run.result.scope.office_ids.length} · срез {run.result.scope.as_of}. Замена: {run.result.selected_asset?.id}, ОПС {run.result.selected_asset?.office_id}.</p>}
+              {run.result.scope && <p>Выбор: {run.result.scope.region_id || "все доступные области"} · {run.result.scope.group_id || "все группы"} · ОПС: {run.result.scope.office_ids.length}. {run.result.selected_asset ? `Срез ${run.result.scope.as_of}; замена ${run.result.selected_asset.id}, ОПС ${run.result.selected_asset.office_id}.` : `Аварий на ${run.result.scope.event_date}: ${run.result.scope.incident_count}.`}</p>}
               {run.content}
               <div className="lab-actions">
                 <button id={`${name}-export`} className="button button-subtle" type="button" onClick={() => download(name, run.result)}>
