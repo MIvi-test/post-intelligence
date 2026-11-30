@@ -16,10 +16,13 @@ prepare_model() {
 
 ollama serve &
 server_pid=$!
-prepare_model &
-prepare_pid=$!
-trap 'kill "$server_pid" "$prepare_pid" 2>/dev/null || true' TERM INT
+prepare_pid=
+if [ "${PEI_OLLAMA_AUTO_PULL:-1}" = "1" ]; then
+    prepare_model &
+    prepare_pid=$!
+fi
+trap 'kill "$server_pid" ${prepare_pid:+"$prepare_pid"} 2>/dev/null || true' TERM INT
 status=0
 wait "$server_pid" || status=$?
-kill "$prepare_pid" 2>/dev/null || true
+[ -z "$prepare_pid" ] || kill "$prepare_pid" 2>/dev/null || true
 exit "$status"
