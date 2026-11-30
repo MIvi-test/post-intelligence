@@ -1708,6 +1708,7 @@ components:
       type: object
       properties:
         enabled: {type: boolean}
+        demo_users: {type: boolean, description: Доступен ли быстрый вход в локальном демо}
         username: {anyOf: [{type: string}, {type: 'null'}]}
         role: {anyOf: [{type: string, enum: [employee, office_manager, operations, regional_manager, admin]}, {type: 'null'}]}
         permissions: {type: array, items: {type: string}}

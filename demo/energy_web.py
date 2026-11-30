@@ -16,6 +16,7 @@ from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import BytesIO, StringIO
+from ipaddress import ip_address
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
@@ -228,8 +229,11 @@ def _registry_payload(payload):
 
 
 class WebDemo:
-    def __init__(self, archive, database=None, *, demo_users=False):
+    def __init__(self, archive, database=None, *, demo_users=False, public=False, admin_password=None):
+        if public and demo_users:
+            raise ValueError("Демо-учётные записи недоступны на внешнем стенде.")
         self.archive = archive
+        self.demo_users = demo_users
         self.office_simulation = OfficeSimulation(archive)
         self.infrastructure_map = InfrastructureMap(archive)
         self.previews = OrderedDict()
@@ -245,9 +249,11 @@ class WebDemo:
                 if stored["dataset_id"] != dataset_id:
                     raise ValueError("Эта схема занята другим набором данных. Укажите отдельную схему PostgreSQL.")
                 have_accounts = connection.execute("SELECT to_regclass('access_user') IS NOT NULL AS enabled").fetchone()["enabled"]
-            self.auth = AuthStore(self.database) if demo_users or have_accounts else None
+            self.auth = AuthStore(self.database, public=public) if public or demo_users or have_accounts else None
             if self.auth is not None:
                 lifetime.callback(self.auth.close)
+                if public:
+                    self.auth.initialize_public(admin_password)
             self.registry = OfficeRegistry(self.database)
             lifetime.callback(self.registry.close)
             self.registry.seed(archive_rows(archive, "offices"), dataset_id)
@@ -302,7 +308,7 @@ class WebDemo:
 
     def session(self):
         actor = REQUEST_ACTOR.get()
-        return {"enabled": self.auth is not None, "username": actor.username if actor else None,
+        return {"enabled": self.auth is not None, "demo_users": self.demo_users, "username": actor.username if actor else None,
                 "role": actor.role if actor else None, "permissions": sorted(actor.permissions) if actor else []}
 
     def create_user(self, payload):
@@ -1237,17 +1243,31 @@ def main():
     if not 0 <= args.port <= 65535:
         parser.error("port must be in the range 0–65535")
     try:
+        demo_env = os.environ.get("PEI_DEMO_USERS", "0")
+        if demo_env not in ("0", "1"):
+            raise ValueError("PEI_DEMO_USERS должен быть 0 или 1.")
+        demo_users = args.demo_users or demo_env == "1"
+        public = False
         if args.public_origin is not None:
             origin = urlsplit(args.public_origin)
             if (origin.scheme not in {"http", "https"} or not origin.hostname or origin.username is not None
                     or args.public_origin != f"{origin.scheme}://{origin.netloc}"):
                 raise ValueError("--public-origin должен содержать схему, хост и необязательный порт.")
             _ = origin.port
+            try:
+                public = not ip_address(origin.hostname).is_loopback
+            except ValueError:
+                public = origin.hostname != "localhost"
+            if public and origin.scheme != "https":
+                raise ValueError("Для внешнего стенда требуется HTTPS.")
+            if public and demo_users:
+                raise ValueError("Для внешнего стенда установите PEI_DEMO_USERS=0.")
         elif args.bind != "127.0.0.1":
             raise ValueError("Для внешней привязки укажите --public-origin.")
         database = Database(schema=args.db_schema)
         with DemoArchive(args.archive) as archive:
-            app = WebDemo(archive, database, demo_users=args.demo_users)
+            app = WebDemo(archive, database, demo_users=demo_users, public=public,
+                          admin_password=os.environ.get("PEI_BOOTSTRAP_ADMIN_PASSWORD"))
             try:
                 with DemoHTTPServer((args.bind, args.port), app, public_origin=args.public_origin) as server:
                     print(args.public_origin or f"http://127.0.0.1:{server.server_port}", flush=True)

@@ -16,4 +16,4 @@ COPY dataset/pei-demo-2026q3-v1.zip ./dataset/pei-demo-2026q3-v1.zip
 
 USER pei
 STOPSIGNAL SIGINT
-CMD ["python", "-B", "-m", "demo.energy_web", "--bind", "0.0.0.0", "--demo-users"]
+CMD ["python", "-B", "-m", "demo.energy_web", "--bind", "0.0.0.0"]

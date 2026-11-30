@@ -16,6 +16,22 @@ class AuthStoreTest(unittest.TestCase):
     def open_store(self):
         return closing(AuthStore(self.database, clock=lambda: self.now, session_seconds=60))
 
+    def test_public_bootstrap_is_one_time_and_local_demo_is_rejected(self):
+        with closing(AuthStore(self.database, public=True)) as store:
+            with self.assertRaisesRegex(ValueError, "PEI_BOOTSTRAP_ADMIN_PASSWORD"):
+                store.initialize_public(None)
+            password = "separate-stand-account"
+            store.initialize_public(password)
+            store.initialize_public("another-long-password")
+            self.assertEqual(store.lookup(store.login("admin", password)).role, "admin")
+            with self.assertRaises(InvalidCredentials):
+                store.login("admin", "another-long-password")
+        with self.open_store() as store:
+            store.seed_demo()
+        with closing(AuthStore(self.database, public=True)) as store:
+            with self.assertRaisesRegex(ValueError, "демо-учётные записи"):
+                store.initialize_public(None)
+
     def test_demo_seed_is_explicit_and_keeps_scopes(self):
         with self.open_store() as store:
             with self.assertRaises(InvalidCredentials):
