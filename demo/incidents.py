@@ -117,6 +117,10 @@ class IncidentService:
                      if item["status"] == "potential" and item["id"] == payload.get("recommendation_id")), None)
         if card is None:
             raise ValueError("Сигнал не найден в выбранном отчёте.")
+        return {"incident": self.record_recommendation(card, token=token)}
+
+    def record_recommendation(self, card, *, token=None):
+        office = self.app._work_office(card["office_id"], writing=True, action="operations.create")
         evidence = card["evidence"][0]
         if is_dataclass(evidence):
             evidence = asdict(evidence)
@@ -165,7 +169,7 @@ class IncidentService:
                    VALUES (%s, %s, %s::jsonb) ON CONFLICT DO NOTHING""",
                 (incident_id, evidence_key, evidence_data),
             )
-        return {"incident": self._card(self._get(incident_id))}
+        return self._card(self._get(incident_id))
 
     def create_work(self, payload):
         row = self._get(payload.get("id"))

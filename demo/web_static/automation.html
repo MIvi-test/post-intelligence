@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Конструктор правил ОПС</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/registry.css">
+  <script defer src="/session.js"></script>
+  <script defer src="/automation.js"></script>
+</head>
+<body>
+<main class="office-energy-main content">
+  <header class="topbar">
+    <a href="/">Энергообзор</a>
+    <a href="/anomalies">Суточный перерасход</a>
+    <a href="/incidents">Инциденты</a>
+  </header>
+  <h1>Правила автоматизации</h1>
+  <p id="rules-message" role="status" aria-live="polite"></p>
+  <div id="rules-workspace" hidden>
+    <section class="card registry-card" aria-label="Выбор правила">
+      <div class="registry-edit-grid">
+        <label class="field">Отделение<select id="rule-office"></select></label>
+        <label class="field">Правило<select id="rule-choice"><option value="">Новое правило</option></select></label>
+      </div>
+      <p id="rule-info"></p>
+    </section>
+    <section class="card registry-card">
+      <h2>Когда, если и тогда</h2>
+      <form id="rule-editor">
+        <fieldset id="rule-fields">
+          <div class="registry-edit-grid">
+            <label class="field">Название<input name="name" maxlength="100" required></label>
+            <label class="field">Ресурс<select name="resource"><option value="electricity">Электричество</option><option value="heat">Тепло</option><option value="water">Вода</option><option value="gas">Газ</option></select></label>
+            <label class="field">Условия<select name="logic"><option value="all">Все (И)</option><option value="any">Хотя бы одно (ИЛИ)</option></select></label>
+            <label class="field">Пауза между действиями, дней<input type="number" name="cooldown_days" min="0" max="90" value="0" required></label>
+          </div>
+          <p>Когда суточная диагностика нашла эпизод, сравнить его показатели с заполненными порогами. Хотя бы один порог обязателен.</p>
+          <div class="registry-edit-grid">
+            <label class="field">Превышение, %<input name="relative_percent" inputmode="decimal" placeholder="Например, 25"></label>
+            <label class="field">Превышение, единиц ресурса<input name="excess" inputmode="decimal"></label>
+            <label class="field">Оценка стоимости, ₽<input name="cost_rub" inputmode="decimal"></label>
+            <label class="field">Длительность, дней<input name="days" type="number" min="1" max="366" step="1"></label>
+          </div>
+          <p>Действие после подтверждения запуска — зарегистрировать инцидент.</p>
+          <button type="submit" class="button button-primary">Сохранить черновик</button>
+        </fieldset>
+      </form>
+      <div class="lab-actions">
+        <button id="rule-activate" type="button" class="button button-primary" hidden>Активировать</button>
+        <button id="rule-disable" type="button" class="button button-subtle" hidden>Отключить</button>
+      </div>
+    </section>
+    <section id="rule-test" class="card registry-card" hidden>
+      <h2>Проверка и запуск на архиве</h2>
+      <form id="rule-preview" class="registry-edit-grid">
+        <label class="field">Начало периода<input name="start" type="date" required></label>
+        <label class="field">Конец периода (не включается)<input name="end" type="date" required></label>
+        <div><button class="button button-subtle">Пробный запуск</button></div>
+      </form>
+      <p id="rule-preview-status" aria-live="polite"></p>
+      <ul id="rule-episodes"></ul>
+      <button id="rule-execute" type="button" class="button button-primary" hidden>Применить</button>
+      <ul id="rule-outcomes"></ul>
+    </section>
+    <section id="rule-history" class="card registry-card" hidden>
+      <h2>История правила</h2>
+      <h3>Версии</h3><ol id="rule-versions"></ol>
+      <h3>Журнал действий</h3><ol id="rule-journal"></ol>
+    </section>
+  </div>
+</main>
+</body>
+</html>
