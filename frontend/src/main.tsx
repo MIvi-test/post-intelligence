@@ -380,7 +380,10 @@ function RoadMap({
   }, [roads, route, active, selected, onChoose]);
   useEffect(() => {
     const office = roads.offices.find((o) => o.id === active);
-    if (office && !route) mapRef.current?.panTo([office.lat, office.lon]);
+    if (office && !route) {
+      const map = mapRef.current;
+      if (map) map.setView([office.lat, office.lon], Math.max(map.getZoom(), 12));
+    }
   }, [active, roads, route]);
   return (
     <>
@@ -452,7 +455,9 @@ function App() {
     [overuseData, setOveruse] = useState<Overuse | null>(null),
     [status, setStatus] = useState("Загрузка карты…"),
     [mode, setMode] = useState(
-      params.get("mode") === "road" ? "road" : "analytics",
+      params.get("mode") === "analytics" || (!params.has("mode") && !!runId)
+        ? "analytics"
+        : "road",
     ),
     [overviewRetry, setOverviewRetry] = useState(0),
     [roadRetry, setRoadRetry] = useState(0),
@@ -465,6 +470,7 @@ function App() {
     [roadOfficeStatus, setRoadOfficeStatus] = useState(""),
     [assetType, setAssetType] = useState(""),
     [registry, setRegistry] = useState<RegistryOffice[] | null>(null),
+    [registryFailed, setRegistryFailed] = useState(false),
     [roadOffice, setRoadOffice] = useState(officeId || ""),
     [roadStatus, setRoadStatus] = useState("Загрузка дорожных данных…"),
     [selected, setSelected] = useState<string[]>([]),
@@ -475,6 +481,7 @@ function App() {
   const { zoom, changeZoom } = viewport;
   const overuse = layer === "overuse" && overuseData?.resource === resource ? overuseData : null;
   const initialSelection = useRef(true);
+  const initialRoadRegion = useRef(true);
   const [overviewFailed, setOverviewFailed] = useState(false);
   useEffect(() => {
     let active = true;
@@ -559,6 +566,16 @@ function App() {
       .then((d) => {
         if (!request.signal.aborted) {
           setRoads(d);
+          if (initialRoadRegion.current) {
+            initialRoadRegion.current = false;
+            const requestedRegion = params.get("region") || params.get("region_id");
+            const officeRegion = d.offices.find((office) => office.id === officeId)?.region_id;
+            const availableRegions = new Set(d.offices.map((office) => office.region_id));
+            const initialRegion = requestedRegion
+              ? requestedRegion
+              : officeRegion || (availableRegions.has("RU-NGR") ? "RU-NGR" : "");
+            if (initialRegion) setRoadRegionsSelected([initialRegion]);
+          }
           setRoadStatus(
             !d.offices.length
               ? "Реальные координаты отделений не загружены."
@@ -574,12 +591,16 @@ function App() {
             "Не удалось загрузить дорожную карту. Попробуйте ещё раз.",
           );
       });
+    setRegistryFailed(false);
     registryOffices(request.signal)
       .then((entries) => {
         if (!request.signal.aborted) setRegistry(entries);
       })
       .catch(() => {
-        if (!request.signal.aborted) setRegistry(null);
+        if (!request.signal.aborted) {
+          setRegistry(null);
+          setRegistryFailed(true);
+        }
       });
     return () => request.abort();
   }, [mode, roadRetry]);
@@ -1447,6 +1468,11 @@ function App() {
                     : "Реальные координаты отделений не загружены."}
                 </div>
               )
+            )}
+            {registryFailed && (
+              <p role="status" className="map-note">
+                ?? ??????? ????????? ?????? ???????. ???????? ?????? ????????? ? ????????????; ??????? ?? ??????? ? ????????????? ??????????? ??????????.
+              </p>
             )}
             {localRoads && (
               <p className="map-summary">
