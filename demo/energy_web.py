@@ -1,32 +1,23 @@
 """Serve the PEI browser demo directly or behind Caddy."""
 
-import argparse
 import base64
 import binascii
 import csv
 import json
-import os
 from collections import OrderedDict
 from contextlib import ExitStack
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, DecimalException
-from http import HTTPStatus
-from http.cookies import CookieError, SimpleCookie
-from http.server import BaseHTTPRequestHandler, HTTPServer
-from io import BytesIO, StringIO
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-import segno
-
-from backend.analytics.archive import DemoArchive
 from backend.analytics.anomalies import AnomalyPolicy, analyze_anomalies
-from backend.database import Database, DatabaseError, IntegrityError, write_transaction
+from backend.database import Database, write_transaction
 from backend.resources.file_import import normalize_readings_file
 from backend.resources.file_export import write_charge_xlsx
 from backend.resources.service import write_charge_csv
@@ -35,26 +26,20 @@ from backend.savings.portfolio import plan_portfolio
 from backend.savings.recommendations import recommend_daily
 from backend.simulation.navigation import compare_routes
 from demo import meter_ocr, office_energy, receipt_ocr
-from demo.access import AccountConflict, AuthStore, InvalidCredentials
+from demo.access import AuthStore
 from demo.automation import AutomationRules
-from demo.energy_workflow import _encode
 from demo.import_history import ImportHistory
 from demo.incidents import IncidentService
 from demo.infrastructure_map import InfrastructureMap
 from demo.navigation import reference_case
 from demo.navigation_archive import ARCHIVE_OFFICES, build_archive_case
-from demo.office_registry import OfficeConflict, OfficeRegistry
-from demo.operations import SCHEDULED, TRANSITIONS, OperationsStore, WorkConflict
-from demo.receipt_comparison import ReceiptComparisons, ReceiptConflict
+from demo.office_registry import OfficeRegistry
+from demo.operations import SCHEDULED, TRANSITIONS, OperationsStore
+from demo.receipt_comparison import ReceiptComparisons
 from demo.savings_portfolio_data import portfolio_candidates, portfolio_evidence
 from demo.savings_verification import SavingsVerification
-from demo.simulation_closure import compare_closure
-from demo.simulation_crisis import compare_crisis
 from demo.simulation_history import SimulationHistory
-from demo.simulation_lab import compare_aging, compare_crews
-from demo.simulation_modernization import compare_modernization
-from demo.simulation_monte_carlo import compare_recovery
-from demo.simulation_office import OfficeSimulation, ReplayUnavailable, replay_office_run
+from demo.simulation_office import OfficeSimulation, replay_office_run
 from demo.work_evidence import completion_checklist, prepare_completion
 from demo.workflow_bridge import archive_rows
 from demo.workflow_hourly import prepare_hourly, report_hourly, run_hourly
@@ -994,338 +979,10 @@ class WebDemo:
         return {"receipt": {**summary, "replayed": False}, "report": report}
 
 
-class DemoHTTPServer(HTTPServer):
-    def __init__(self, address, app, *, public_origin=None):
-        self.app = app
-        self.public_origin = public_origin
-        self.secure_cookies = public_origin is not None and public_origin.startswith("https://")
-        super().__init__(address, Handler)
-
-
-class Handler(BaseHTTPRequestHandler):
-    def _send(self, status, body, content_type, *, attachment=None, cookie=None, location=None):
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
-        if attachment is not None:
-            self.send_header("Content-Disposition", f'attachment; filename="{attachment}"')
-        if cookie is not None:
-            self.send_header("Set-Cookie", cookie)
-        if location is not None:
-            self.send_header("Location", location)
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _json(self, status, payload, *, cookie=None):
-        data = json.dumps(payload, ensure_ascii=False, default=_encode, allow_nan=False).encode("utf-8")
-        self._send(status, data, "application/json; charset=utf-8", cookie=cookie)
-
-    def _local_request(self):
-        host, origin = self.headers.get("Host"), self.headers.get("Origin")
-        public_origin = self.server.public_origin
-        if public_origin is not None:
-            return host == urlsplit(public_origin).netloc and origin in (None, public_origin)
-        port = self.server.server_port
-        hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
-        if port == 80:
-            hosts.update(("127.0.0.1", "localhost"))
-        return host in hosts and (origin is None or origin == f"http://{host}")
-
-    def _cookie_token(self):
-        cookies = SimpleCookie()
-        try:
-            cookies.load(self.headers.get("Cookie", ""))
-        except CookieError:
-            return None
-        return cookies[SESSION_COOKIE].value if SESSION_COOKIE in cookies else None
-
-    def _set_cookie(self, value, age):
-        secure = "; Secure" if self.server.secure_cookies else ""
-        return f"{SESSION_COOKIE}={value}; Path=/; Max-Age={age}; HttpOnly; SameSite=Strict{secure}"
-
-    def do_GET(self):
-        if self.path == "/healthz" and (self.client_address[0] == "127.0.0.1" or self._local_request()):
-            try:
-                self.server.app.check_ready()
-            except DatabaseError:
-                self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"status": "unavailable"})
-            else:
-                self._json(HTTPStatus.OK, {"status": "ok"})
-            return
-        if not self._local_request():
-            self._json(HTTPStatus.FORBIDDEN, {"error": "Используйте настроенный адрес сервера."})
-            return
-        url = urlsplit(self.path)
-        path = url.path
-        auth = self.server.app.auth
-        try:
-            actor = auth.lookup(self._cookie_token()) if auth is not None else None
-        except DatabaseError:
-            self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Хранилище PostgreSQL недоступно."})
-            return
-        query = parse_qs(url.query, keep_blank_values=True)
-        if path == "/login" and (auth is None or actor is not None):
-            passport = query.get("passport", [""])[0]
-            location = "/passport?" + urlencode({"office_id": passport}) if passport else "/"
-            self._send(HTTPStatus.SEE_OTHER, b"", "text/plain", location=location)
-            return
-        if auth is not None and actor is None and path not in PUBLIC_PATHS | {"/api/session"}:
-            if path in STATIC_FILES and STATIC_FILES[path][0].endswith(".html"):
-                destination = "/login"
-                if path == "/passport" and query.get("office_id"):
-                    destination += "?" + urlencode({"passport": query["office_id"][0]})
-                self._send(HTTPStatus.SEE_OTHER, b"", "text/plain", location=destination)
-            else:
-                self._json(HTTPStatus.UNAUTHORIZED, {"error": "Войдите в учётную запись."})
-            return
-        context = REQUEST_ACTOR.set(actor)
-        try:
-            self._get(path, query)
-        finally:
-            REQUEST_ACTOR.reset(context)
-
-    def _get(self, path, query):
-        try:
-            if path in STATIC_FILES:
-                filename, content_type = STATIC_FILES[path]
-                self._send(HTTPStatus.OK, (STATIC_ROOT / filename).read_bytes(), content_type)
-            elif path == "/api/session":
-                self._json(HTTPStatus.OK, self.server.app.session())
-            elif path == "/api/office-passport":
-                self._json(HTTPStatus.OK, self.server.app.office_passport(query["office_id"][0]))
-            elif path == "/api/office-passport/qr":
-                office_id = query["office_id"][0]
-                office = self.server.app.registry.get(office_id)
-                self.server.app._require("registry.read", office)
-                origin = self.server.public_origin or "http://" + self.headers["Host"]
-                target = origin.rstrip("/") + "/passport?" + urlencode({"office_id": office_id})
-                image = BytesIO()
-                segno.make_qr(target).save(image, kind="png", scale=7, light="white")
-                self._send(HTTPStatus.OK, image.getvalue(), "image/png")
-            elif path == "/api/offices":
-                self._json(HTTPStatus.OK, {"dataset_id": self.server.app.archive.manifest["dataset_id"],
-                                           "offices": self.server.app.offices})
-            elif path == "/api/demo/simulation/office/options":
-                self._json(HTTPStatus.OK, self.server.app.simulation_office_options())
-            elif path == "/api/demo/simulation/office/assets":
-                self._json(HTTPStatus.OK, self.server.app.simulation_office_assets(query))
-            elif path == "/api/demo/simulation/history":
-                self._json(HTTPStatus.OK, self.server.app.simulation_runs(query))
-            elif path.startswith("/api/demo/simulation/history/"):
-                run_id = path.removeprefix("/api/demo/simulation/history/")
-                self._json(HTTPStatus.OK, self.server.app.simulation_run(run_id))
-            elif path == "/api/demo/navigation/options":
-                self._json(HTTPStatus.OK, self.server.app.navigation_options())
-            elif path == "/api/demo/infrastructure-map":
-                self._json(HTTPStatus.OK, self.server.app.infrastructure_overview(query))
-            elif path == "/api/demo/infrastructure-map/overuse":
-                self._json(HTTPStatus.OK, self.server.app.infrastructure_overuse(query))
-            elif path == "/api/demo/infrastructure-map/office":
-                self._json(HTTPStatus.OK, self.server.app.infrastructure_office(query))
-            elif path == "/api/demo/savings-portfolio/options":
-                self._json(HTTPStatus.OK, self.server.app.savings_portfolio_options())
-            elif path == "/api/operations/offices":
-                self._json(HTTPStatus.OK, self.server.app.operations_offices())
-            elif path == "/api/incidents":
-                self._json(HTTPStatus.OK, self.server.app.incidents.list(query))
-            elif path == "/api/automation":
-                self._json(HTTPStatus.OK, self.server.app.automation.list(query))
-            elif path.startswith("/api/automation/"):
-                self._json(HTTPStatus.OK, self.server.app.automation.details(unquote(path.removeprefix("/api/automation/"))))
-            elif path == "/api/operations":
-                self._json(HTTPStatus.OK, self.server.app.work_list(query))
-            elif path == "/api/operations/notifications":
-                self._json(HTTPStatus.OK, self.server.app.work_notifications(query["office_id"][0]))
-            elif path == "/api/operations/templates":
-                self._json(HTTPStatus.OK, self.server.app.work_templates(query))
-            elif path.startswith("/api/operations/"):
-                work_id, separator, version = path.removeprefix("/api/operations/").partition("/photo/")
-                if separator:
-                    photo = self.server.app.work_photo(unquote(work_id), int(version))
-                    self._send(HTTPStatus.OK, photo, "image/jpeg")
-                else:
-                    self._json(HTTPStatus.OK, self.server.app.work_card(unquote(work_id)))
-            elif path == "/api/registry":
-                self._json(HTTPStatus.OK, self.server.app.registry_list(query))
-            elif path == "/api/registry-export":
-                self._send(HTTPStatus.OK, self.server.app.registry_export(query), "text/csv; charset=utf-8",
-                           attachment="office-registry.csv")
-            elif path == "/api/registry-configuration":
-                self._json(HTTPStatus.OK, self.server.app.registry_configuration())
-            elif path.startswith("/api/registry/"):
-                self._json(HTTPStatus.OK, self.server.app.office_card(unquote(path.removeprefix("/api/registry/"))))
-            elif path == "/api/office-energy":
-                self._json(HTTPStatus.OK, self.server.app.office_ledger({"office_id": query["office_id"][0]}))
-            elif path == "/api/office-energy/receipts":
-                payload = {"office_id": query["office_id"][0]}
-                self._json(HTTPStatus.OK, self.server.app.office_ledger(payload, "receipt-history"))
-            elif path == "/api/reading-options":
-                self._json(HTTPStatus.OK, self.server.app.reading_options(query))
-            elif path == "/api/imports":
-                office_id = query.get("office_id", [""])[0]
-                self._json(HTTPStatus.OK, self.server.app.saved_imports(office_id))
-            elif path.startswith("/api/imports/"):
-                token, _, export = path.removeprefix("/api/imports/").partition("/")
-                if export in {"export.csv", "export.xlsx"}:
-                    extension = export.split(".")[1]
-                    body, content_type = self.server.app.export_import(token, extension)
-                    self._send(HTTPStatus.OK, body, content_type, attachment=f"energy-report.{extension}")
-                elif not export:
-                    self._json(HTTPStatus.OK, self.server.app.saved_import(token))
-                else:
-                    raise LookupError("Формат выгрузки недоступен.")
-            elif path.startswith("/api/sample/"):
-                csv_text = self.server.app.sample(path.removeprefix("/api/sample/"))
-                self._send(HTTPStatus.OK, csv_text.encode("utf-8"), "text/csv; charset=utf-8",
-                           attachment="example-readings.csv")
-            else:
-                self._json(HTTPStatus.NOT_FOUND, {"error": "Страница не найдена."})
-        except PermissionError as error:
-            self._json(HTTPStatus.FORBIDDEN, {"error": str(error)})
-        except KeyError as error:
-            self._json(HTTPStatus.BAD_REQUEST, {"error": f"Нет обязательного параметра: {error.args[0]}."})
-        except LookupError as error:
-            self._json(HTTPStatus.GONE if path.startswith("/api/sample/") else HTTPStatus.NOT_FOUND,
-                       {"error": str(error)})
-        except ValueError as error:
-            self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
-        except DatabaseError:
-            self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Хранилище PostgreSQL недоступно."})
-
-    def do_POST(self):
-        if not self._local_request():
-            self._json(HTTPStatus.FORBIDDEN, {"error": "Используйте настроенный адрес сервера."})
-            return
-        app = self.server.app
-        auth = app.auth
-        try:
-            actor = auth.lookup(self._cookie_token()) if auth is not None else None
-        except DatabaseError:
-            self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Хранилище PostgreSQL недоступно."})
-            return
-        path = self.path
-        if auth is not None and actor is None and path not in {"/api/auth/login", "/api/auth/logout"}:
-            self._json(HTTPStatus.UNAUTHORIZED, {"error": "Войдите в учётную запись."})
-            return
-        context = REQUEST_ACTOR.set(actor)
-        try:
-            self._post(path, app)
-        finally:
-            REQUEST_ACTOR.reset(context)
-
-    def _post(self, path, app):
-        commands = {"/api/demo": app.demo, "/api/preview": app.preview, "/api/confirm": app.confirm,
-                    "/api/registry-configuration/field": app.save_registry_field,
-                    "/api/registry-configuration/dictionary": app.save_registry_dictionary,
-                    "/api/registry/create": app.create_office, "/api/registry/update": app.update_office,
-                    "/api/operations/notifications/read": app.read_work_notification,
-                    "/api/operations/create": app.create_work, "/api/operations/transition": app.transition_work,
-                    "/api/operations/complete": app.complete_work,
-                    "/api/operations/savings": app.work_savings,
-                    "/api/incidents/register": app.incidents.register, "/api/incidents/work": app.incidents.create_work,
-                    "/api/demo/anomalies": app.daily_diagnosis,
-                    "/api/automation/save": app.automation.save, "/api/automation/status": app.automation.set_status,
-                    "/api/automation/preview": app.automation.preview, "/api/automation/execute": app.automation.execute,
-                    "/api/operations/template": app.create_template,
-                    "/api/operations/template/update": app.update_template,
-                    "/api/operations/generate": app.generate_work, "/api/access/users": app.create_user,
-                    "/api/demo/navigation": app.navigation_compare,
-                    "/api/demo/savings-portfolio": app.savings_portfolio,
-                    "/api/demo/simulation": compare_crews, "/api/demo/simulation/aging": compare_aging,
-                    "/api/demo/simulation/closure": compare_closure,
-                    "/api/demo/simulation/crisis": compare_crisis,
-                    "/api/demo/simulation/modernization": compare_modernization,
-                    "/api/demo/simulation/monte-carlo": compare_recovery,
-                    "/api/demo/simulation/history/repeat": app.repeat_simulation,
-                    "/api/demo/simulation/office": app.simulate_office}
-        for command in ("configure", "replace", "tariff", "ocr", "preview", "confirm", "calculate",
-                        "receipt-ocr", "receipt-compare"):
-            commands[f"/api/office-energy/{command}"] = lambda payload, command=command: app.office_ledger(payload, command)
-        auth_paths = {"/api/auth/login", "/api/auth/logout"} if app.auth is not None else set()
-        if path not in commands.keys() | auth_paths:
-            self._json(HTTPStatus.NOT_FOUND, {"error": "Команда не найдена."})
-            return
-        cookie = None
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= MAX_BODY:
-                self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Пустой или слишком большой запрос."})
-                return
-            if self.headers.get_content_type() != "application/json":
-                raise ValueError("Ожидается запрос JSON.")
-            payload = json.loads(self.rfile.read(length))
-            if not isinstance(payload, dict):
-                raise ValueError("Ожидается объект с параметрами сценария.")
-            if path == "/api/auth/login":
-                token = app.auth.login(payload["username"], payload["password"])
-                app.auth.logout(self._cookie_token())
-                cookie = self._set_cookie(token, app.auth.session_seconds)
-                result = {"authenticated": True}
-            elif path == "/api/auth/logout":
-                app.auth.logout(self._cookie_token())
-                cookie = self._set_cookie("", 0)
-                result = {"authenticated": False}
-            else:
-                result = commands[path](payload)
-        except InvalidCredentials:
-            self._json(HTTPStatus.UNAUTHORIZED, {"error": "Неверное имя пользователя или пароль."})
-        except PermissionError as error:
-            self._json(HTTPStatus.FORBIDDEN, {"error": str(error)})
-        except KeyError as error:
-            self._json(HTTPStatus.BAD_REQUEST, {"error": f"Нет обязательного поля: {error.args[0]}."})
-        except (OfficeConflict, WorkConflict, AccountConflict, ReplayUnavailable, ReceiptConflict) as error:
-            self._json(HTTPStatus.CONFLICT, {"error": str(error)})
-        except LookupError as error:
-            self._json(HTTPStatus.GONE if path == "/api/confirm" else HTTPStatus.NOT_FOUND,
-                       {"error": str(error)})
-        except (TypeError, ValueError, OSError, csv.Error, DecimalException,
-                OverflowError, IntegrityError) as error:
-            self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
-        except DatabaseError:
-            self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Хранилище PostgreSQL недоступно."})
-        else:
-            self._json(HTTPStatus.OK, result, cookie=cookie)
-
-    def log_message(self, *_):
-        pass
-
-
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--bind", default="127.0.0.1")
-    parser.add_argument("--public-origin", default=os.environ.get("PEI_PUBLIC_ORIGIN"))
-    parser.add_argument("--archive", type=Path, default=Path("dataset/pei-demo-2026q3-v1.zip"))
-    parser.add_argument("--db-schema", help="PostgreSQL schema (default PEI_DB_SCHEMA or pei_demo)")
-    parser.add_argument("--demo-users", action="store_true", help="seed five accounts and require local login")
-    args = parser.parse_args()
-    if not 0 <= args.port <= 65535:
-        parser.error("port must be in the range 0–65535")
-    try:
-        if args.public_origin is not None:
-            origin = urlsplit(args.public_origin)
-            if (origin.scheme not in {"http", "https"} or not origin.hostname or origin.username is not None
-                    or args.public_origin != f"{origin.scheme}://{origin.netloc}"):
-                raise ValueError("--public-origin должен содержать схему, хост и необязательный порт.")
-            _ = origin.port
-        elif args.bind != "127.0.0.1":
-            raise ValueError("Для внешней привязки укажите --public-origin.")
-        database = Database(schema=args.db_schema)
-        with DemoArchive(args.archive) as archive:
-            app = WebDemo(archive, database, demo_users=args.demo_users)
-            try:
-                with DemoHTTPServer((args.bind, args.port), app, public_origin=args.public_origin) as server:
-                    print(args.public_origin or f"http://127.0.0.1:{server.server_port}", flush=True)
-                    server.serve_forever()
-            finally:
-                app.close()
-    except KeyboardInterrupt:
-        pass
-    except (OSError, ValueError, DatabaseError) as error:
-        parser.error(str(error))
+    from demo.http_api import main as serve
+
+    serve()
 
 
 if __name__ == "__main__":
