@@ -28,6 +28,7 @@ type Evidence = {
 };
 type Options = {
   dataset_id: string;
+  offices: {id: string; name: string}[];
   candidates: Candidate[];
   evidence: Evidence[];
 };
@@ -74,6 +75,7 @@ const scenario = new URLSearchParams(location.search);
 
 function App() {
   const [options, setOptions] = useState<Options>();
+  const [custom, setCustom] = useState<Candidate[]>([]);
   const [budget, setBudget] = useState(
     () => scenario.get("budget_rub") || "60000",
   );
@@ -140,6 +142,7 @@ function App() {
           budget_rub: budget,
           horizon_months: Number(months),
           mode,
+          custom_candidates: custom,
           candidate_ids: included,
           required_ids: required,
         }),
@@ -244,6 +247,22 @@ function App() {
               вычетом вложений. Ручной режим проверяет весь отмеченный набор.
               Меры по одному ОПС и ресурсу требуют совместной оценки эффекта.
             </p>
+            {options && <details><summary>Добавить своё мероприятие в расчёт</summary>
+              <form className="lab-form" onSubmit={(event) => {
+                event.preventDefault();
+                const data = new FormData(event.currentTarget);
+                const field = (name: string) => String(data.get(name) ?? "");
+                const item = {id: "custom-" + custom.length, title: field("title"), office_id: field("office_id"),
+                  resource: field("resource"), capex_rub: field("capex_rub"), annual_net_savings_rub: field("annual_net_savings_rub")};
+                changed(); setCustom([...custom, item]); setIncluded([...included, item.id]); event.currentTarget.reset();
+              }}>
+                <label className="field">Название<input name="title" required maxLength={160} /></label>
+                <label className="field">ОПС<select name="office_id" required>{options.offices.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
+                <label className="field">Ресурс<select name="resource">{Object.entries(resources).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+                <label className="field">Вложения, ₽<input name="capex_rub" type="number" min="0" max="1000000000" step="0.01" required /></label>
+                <label className="field">Чистая экономия, ₽/год<input name="annual_net_savings_rub" type="number" min="0" max="1000000000" step="0.01" required /></label>
+                <button className="button button-subtle" disabled={busy || custom.length >= 12}>Добавить в текущий расчёт</button>
+              </form></details>}
             <form onSubmit={submit}>
               <fieldset
                 disabled={busy}
@@ -315,8 +334,8 @@ function App() {
                       </tr>
                     </thead>
                     <tbody>
-                      {options?.candidates.length ? (
-                        options.candidates.map((item) => (
+                      {options && (options.candidates.length || custom.length) ? (
+                        [...options.candidates, ...custom].map((item) => (
                           <tr key={item.id}>
                             <th scope="row">{item.title}</th>
                             <td>{item.office_id}</td>
@@ -367,7 +386,7 @@ function App() {
                   <button
                     className="button button-primary"
                     type="submit"
-                    disabled={!options?.candidates.length}
+                    disabled={!options || !(options.candidates.length || custom.length)}
                   >
                     Рассчитать портфель
                   </button>

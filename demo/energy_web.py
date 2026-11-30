@@ -22,7 +22,7 @@ from backend.resources.file_import import normalize_readings_file
 from backend.resources.file_export import write_charge_xlsx
 from backend.resources.service import write_charge_csv
 from backend.resources.repository import ResourceStore, utc_text
-from backend.savings.portfolio import plan_portfolio
+from backend.savings.portfolio import MAX_ITEMS, plan_portfolio, validate_amount
 from backend.savings.recommendations import recommend_daily
 from backend.simulation.navigation import compare_routes
 from demo import meter_ocr, office_energy, receipt_ocr
@@ -453,11 +453,26 @@ class WebDemo:
 
     def savings_portfolio_options(self):
         scope = {office["id"] for office in self.offices}
-        return {"dataset_id": self.archive.manifest["dataset_id"], "candidates": portfolio_candidates(scope),
+        return {"dataset_id": self.archive.manifest["dataset_id"], "offices": self.offices, "candidates": portfolio_candidates(scope),
                 "evidence": portfolio_evidence(self.archive, scope)}
 
     def savings_portfolio(self, payload):
-        candidates = portfolio_candidates(office["id"] for office in self.offices)
+        scope = {office["id"] for office in self.offices}
+        candidates = portfolio_candidates(scope)
+        additions = payload.get("custom_candidates", [])
+        if not isinstance(additions, list) or len(additions) > MAX_ITEMS:
+            raise ValueError("Можно добавить до 12 мероприятий.")
+        for index, row in enumerate(additions):
+            if not isinstance(row, dict) or row.get("office_id") not in scope:
+                raise ValueError("Выберите доступное отделение.")
+            title = row.get("title")
+            resource = row.get("resource")
+            if not isinstance(title, str) or not 1 <= len(title.strip()) <= 160 or resource not in ("heat", "electricity", "water"):
+                raise ValueError("Укажите название мероприятия и ресурс.")
+            candidates.append({"id": f"custom-{index}", "office_id": row["office_id"], "title": title.strip(),
+                               "resource": resource, "overlap_key": f"{row['office_id']}/{resource}",
+                               "capex_rub": validate_amount(row.get("capex_rub")),
+                               "annual_net_savings_rub": validate_amount(row.get("annual_net_savings_rub"))})
         return {**plan_portfolio(candidates, payload), "dataset_id": self.archive.manifest["dataset_id"],
                 "source": "illustrative-eco-03/1"}
 

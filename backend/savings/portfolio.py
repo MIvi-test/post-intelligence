@@ -10,7 +10,7 @@ MAX_ITEMS = 12
 CENT = Decimal("0.01")
 
 
-def _budget(value):
+def validate_amount(value):
     if type(value) not in (int, float, str, Decimal):
         raise ValueError("Введите бюджет от 0 до 1 млрд ₽.")
     try:
@@ -46,7 +46,7 @@ def _conflicts(items):
 
 def plan_portfolio(candidates, payload):
     """Compare independent measures with savings net of CAPEX over the horizon."""
-    budget = _budget(payload.get("budget_rub"))
+    budget = validate_amount(payload.get("budget_rub"))
     months = payload.get("horizon_months")
     if type(months) is not int or not 1 <= months <= 60:
         raise ValueError("Укажите целое число месяцев от 1 до 60.")
