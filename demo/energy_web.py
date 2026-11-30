@@ -346,7 +346,11 @@ class WebDemo:
                 for row in self._scoped_offices("energy.read") if row["id"] in self.archive.offices]
 
     def simulation_office_options(self):
-        offices = [{**office, "group_id": self.archive.offices[office["id"]].group_id} for office in self.offices]
+        # Registry membership may have changed since the immutable archive was built.
+        offices = [{"id": row["id"], "code": row["code"], "name": row["name"],
+                    "address_label": row["address_label"], "region_id": row["region_id"],
+                    "group_id": row.get("group_id"), "timezone": row["timezone"]}
+                   for row in self._scoped_offices("energy.read") if row["id"] in self.archive.offices]
         return {"offices": offices, "date_min": self.office_simulation.date_min,
                 "date_max": self.office_simulation.date_max}
 

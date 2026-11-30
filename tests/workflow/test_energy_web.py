@@ -3,6 +3,7 @@ import csv
 import unittest
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from zipfile import ZipFile
 
@@ -17,6 +18,17 @@ MONTHLY = {"mode": "monthly", "office_id": "DEMO-OPS-0012", "start": "2026-08-01
 
 
 class WebImportTest(unittest.TestCase):
+    def test_forecast_options_use_current_registry_scope(self):
+        app = WebDemo.__new__(WebDemo)
+        app.archive = SimpleNamespace(offices={"office": SimpleNamespace(group_id="old", region_id="old")})
+        app.office_simulation = SimpleNamespace(date_min="2025-01-01", date_max="2026-01-01")
+        rows = [{"id": "office", "code": "1", "name": "Office", "address_label": "Address",
+                 "region_id": "new-region", "group_id": "new-group", "timezone": "Europe/Moscow"}]
+        with patch.object(app, "_scoped_offices", return_value=rows) as scoped:
+            office, = app.simulation_office_options()["offices"]
+        scoped.assert_called_once_with("energy.read")
+        self.assertEqual((office["region_id"], office["group_id"]), ("new-region", "new-group"))
+
     def test_create_office_resolves_verified_address_and_preserves_source(self):
         with DemoArchive(ARCHIVE) as archive:
             app = WebDemo(archive)
@@ -77,7 +89,8 @@ class WebImportTest(unittest.TestCase):
     def test_archive_office_options_include_offices_after_first_registry_page(self):
         office_id = MONTHLY["office_id"]
         registry_rows = [{"id": f"new-office-{index}"} for index in range(500)]
-        registry_rows.append({"id": office_id, "code": "0012", "name": "Archive office", "address_label": "Archive address"})
+        registry_rows.append({"id": office_id, "code": "0012", "name": "Archive office", "address_label": "Archive address",
+                              "region_id": "new-region", "group_id": "new-group", "timezone": "Europe/Moscow"})
 
         def page(*, limit, offset=0, **scope):
             return registry_rows[offset:offset + limit]
@@ -90,6 +103,8 @@ class WebImportTest(unittest.TestCase):
                 self.assertEqual([office["id"] for office in options["offices"]], [office_id])
                 self.assertEqual(options["offices"][0]["code"], "0012")
                 self.assertEqual(options["offices"][0]["address_label"], "Archive address")
+                self.assertEqual(options["offices"][0]["region_id"], "new-region")
+                self.assertEqual(options["offices"][0]["group_id"], "new-group")
             finally:
                 app.close()
 
