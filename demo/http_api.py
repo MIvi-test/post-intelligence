@@ -469,7 +469,7 @@ def create_app(web, public_origin=None, *, metrics=None):
         "/api/map/route": web.road_route,
         "/api/demo/simulation": compare_crews, "/api/demo/simulation/aging": web.simulate_aging,
         "/api/demo/simulation/closure": compare_closure, "/api/demo/simulation/crisis": compare_crisis,
-        "/api/demo/simulation/modernization": compare_modernization,
+        "/api/demo/simulation/modernization": web.simulate_modernization,
         "/api/demo/simulation/monte-carlo": compare_recovery,
         "/api/demo/simulation/history/repeat": web.repeat_simulation,
         "/api/demo/simulation/office": web.simulate_office,

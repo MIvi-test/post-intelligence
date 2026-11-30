@@ -48,6 +48,20 @@ class WebImportTest(unittest.TestCase):
             self.assertEqual(result["sources"][0]["table"], "assets.csv")
             self.assertEqual(result["variant"]["state"]["inputs"]["assets"][0]["age_years"], assets[0]["age_years"] + 5)
 
+    def test_modernization_scope_replaces_oldest_in_selected_office(self):
+        with DemoArchive(ARCHIVE) as archive:
+            app = WebDemo.__new__(WebDemo)
+            app.archive = archive
+            from demo.simulation_office import OfficeSimulation
+            app.office_simulation = OfficeSimulation(archive)
+            office_id = MONTHLY["office_id"]
+            with patch.object(app, "_scoped_offices", return_value=[{"id": office_id, "region_id": "r", "group_id": "g"}]):
+                result = app.simulate_modernization({"date": "2026-07-02", "capex": 123, "scope": {"region_id": "r"}})
+            assets = result["baseline"]["state"]["inputs"]["assets"]
+            self.assertEqual(result["selected_asset"], sorted(assets, key=lambda a: (-a["age_years"], a["id"]))[0])
+            self.assertEqual(result["scope"]["office_ids"], [office_id])
+            self.assertEqual(result["variant"]["state"]["data"]["replacements"][0]["id"], result["selected_asset"]["id"])
+
     def test_create_office_resolves_verified_address_and_preserves_source(self):
         with DemoArchive(ARCHIVE) as archive:
             app = WebDemo(archive)

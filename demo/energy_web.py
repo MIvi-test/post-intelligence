@@ -362,12 +362,7 @@ class WebDemo:
         if office["status"] == "archived":
             raise ValueError("Выберите отделение из списка.")
 
-    def simulate_aging(self, payload):
-        from demo.simulation_lab import compare_aging
-        request = dict(payload)
-        selection = request.pop("scope", None)
-        if selection is None:
-            return compare_aging(request)
+    def _simulation_scope(self, selection, as_of):
         if not isinstance(selection, dict) or set(selection) - {"region_id", "group_id"}:
             raise ValueError("Некорректная область расчёта.")
         if not selection or any(not isinstance(value, str) or not value.strip() for value in selection.values()):
@@ -377,7 +372,6 @@ class WebDemo:
                 and all(row.get(key) == value for key, value in selection.items())]
         if not rows:
             raise ValueError("Нет доступных архивных ОПС в выбранной области или группе.")
-        as_of = self.office_simulation.date_max
         assets = []
         for row in rows:
             catalog = self.office_simulation.catalog(row["id"], as_of)
@@ -385,10 +379,24 @@ class WebDemo:
                            "beta": 2, "eta_years": item["life_years"], "life_years": item["life_years"]}
                           for item in catalog["assets"])
         dataset = self.archive.manifest["dataset_id"]
-        return compare_aging(request, scoped={"assets": assets, "as_of": as_of, "dataset_id": dataset,
+        return {"assets": assets, "as_of": as_of, "dataset_id": dataset,
             "scope": {**selection, "office_ids": [row["id"] for row in rows], "as_of": as_of},
             "source": {"id": dataset, "origin": "synthetic", "table": "assets.csv",
-                       "sha256": self.archive.manifest["files"]["assets.csv"]["sha256"], "as_of": as_of}})
+                       "sha256": self.archive.manifest["files"]["assets.csv"]["sha256"], "as_of": as_of}}
+
+    def simulate_aging(self, payload):
+        from demo.simulation_lab import compare_aging
+        request = dict(payload)
+        selection = request.pop("scope", None)
+        return compare_aging(request, scoped=None if selection is None else
+                             self._simulation_scope(selection, self.office_simulation.date_max))
+
+    def simulate_modernization(self, payload):
+        from demo.simulation_modernization import compare_modernization
+        request = dict(payload)
+        selection = request.pop("scope", None)
+        return compare_modernization(request, scoped=None if selection is None else
+                                    self._simulation_scope(selection, "2026-01-01"))
 
     def simulation_office_assets(self, query):
         office_id = query.get("office_id", [""])[0]

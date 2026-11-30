@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 
@@ -7,6 +7,8 @@ type Snapshot = {
   snapshot_id: string;
   snapshot_version: string | number;
   versions: Record<string, string>;
+  scope?: {region_id?: string; group_id?: string; office_ids: string[]; as_of: string};
+  selected_asset?: {id: string; office_id: string};
 };
 type Value = { value: number | null };
 type Comparison = Record<string, { baseline: Value; variant: Value; delta: number | null; unit: string }>;
@@ -110,6 +112,16 @@ type Run<Result> =
 function Scenario<Result extends Snapshot>(config: ScenarioConfig<Result>) {
   const { name, title, heading, description, inputHeading, details, fields, resultHeading, related } = config;
   const [run, setRun] = useState<Run<Result>>({ status: "idle" });
+  const [offices, setOffices] = useState<{id: string; region_id: string; group_id?: string}[]>([]);
+  const [region, setRegion] = useState("");
+  const [group, setGroup] = useState("");
+  useEffect(() => {
+    if (name !== "modernization") return;
+    fetch("/api/demo/simulation/office/options").then(response => {
+      if (!response.ok) throw new Error("options");
+      return response.json();
+    }).then(data => setOffices(data.offices)).catch(() => setOffices([]));
+  }, [name]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -124,7 +136,7 @@ function Scenario<Result extends Snapshot>(config: ScenarioConfig<Result>) {
       const response = await fetch(`/api/demo/simulation/${name}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...body, ...(name === "modernization" && (region || group) ? {scope: {...(region ? {region_id: region} : {}), ...(group ? {group_id: group} : {})}} : {}) }),
       });
       const payload = await response.json();
       if (!response.ok) {
@@ -174,8 +186,19 @@ function Scenario<Result extends Snapshot>(config: ScenarioConfig<Result>) {
           {related}
           <section className="card lab-card" aria-labelledby="input-title">
             <h2 id="input-title">{inputHeading}</h2>
-            <p className="lab-details">{details}</p>
+            <p className="lab-details">{name === "modernization" && (region || group) ? "Рассчитываются активные архивные позиции выбранных отделений. Вероятность отказа приблизительная; возраст и срок службы взяты из архива." : details}</p>
             <form id={`${name}-form`} className="lab-form" onSubmit={submit}>
+              {name === "modernization" && <>
+                <label className="field">Область<select disabled={run.status === "pending"} value={region} onChange={event => { setRegion(event.target.value); setGroup(""); setRun({status: "idle"}); }}>
+                  <option value="">Демонстрационный пример</option>
+                  {[...new Set(offices.map(office => office.region_id))].sort().map(value => <option key={value} value={value}>{value}</option>)}
+                </select></label>
+                <label className="field">Группа из реестра<select disabled={run.status === "pending"} value={group} onChange={event => { setGroup(event.target.value); setRun({status: "idle"}); }}>
+                  <option value="">Все группы</option>
+                  {[...new Set(offices.filter(office => !region || office.region_id === region).map(office => office.group_id).filter((value): value is string => !!value))].sort().map(value => <option key={value} value={value}>{value}</option>)}
+                </select></label>
+                {(region || group) && <p>Замене подлежит самая старая активная позиция выбранных ОПС на 1 января 2026 года; указанная стоимость относится к одной позиции.</p>}
+              </>}
               {fields.map((field) => (
                 <label className="field" key={field.name}>
                   {field.label}
@@ -199,6 +222,7 @@ function Scenario<Result extends Snapshot>(config: ScenarioConfig<Result>) {
             <h2 id="result-title">{resultHeading ?? "Результаты сравнения"}</h2>
             {run.status === "done" && <>
               <p id={`${name}-versions`} className="lab-details">{run.description}</p>
+              {run.result.scope && <p>Выбор: {run.result.scope.region_id || "все доступные области"} · {run.result.scope.group_id || "все группы"} · ОПС: {run.result.scope.office_ids.length} · срез {run.result.scope.as_of}. Замена: {run.result.selected_asset?.id}, ОПС {run.result.selected_asset?.office_id}.</p>}
               {run.content}
               <div className="lab-actions">
                 <button id={`${name}-export`} className="button button-subtle" type="button" onClick={() => download(name, run.result)}>
@@ -279,14 +303,15 @@ const monteCarlo: ScenarioConfig<MonteCarloResult> = {
   renderResult: renderMonteCarlo,
 };
 
-type Risk = { office_id: string; probability: number; novelty_pct: number };
+type Risk = { id: string; office_id: string; probability: number; novelty_pct: number };
 type ModernizationSide = { analytical: { risks: Risk[] }; offices: Record<string, { risks: Risk[] }> };
 type ModernizationResult = ScenarioResult & { baseline: ModernizationSide; variant: ModernizationSide };
 
 function renderModernization(result: ModernizationResult) {
-  const { office_id: officeId } = result.baseline.analytical.risks[0];
-  const baseline = result.baseline.offices[officeId].risks[0];
-  const variant = result.variant.offices[officeId].risks[0];
+  const chosen = result.selected_asset;
+  const officeId = chosen?.office_id ?? result.baseline.analytical.risks[0].office_id;
+  const baseline = result.baseline.offices[officeId].risks.find(risk => !chosen || risk.id === chosen.id)!;
+  const variant = result.variant.offices[officeId].risks.find(risk => !chosen || risk.id === chosen.id)!;
   const rows: Row[] = [
     ["Риск первого отказа за период",
       metric(baseline.probability, "probability"), metric(variant.probability, "probability"),

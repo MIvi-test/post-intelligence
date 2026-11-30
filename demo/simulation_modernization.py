@@ -7,7 +7,7 @@ from backend.simulation.runner import run
 from demo.simulation_lab import _snapshot
 
 
-def compare_modernization(payload):
+def compare_modernization(payload, *, scoped=None):
     """Compare one fixed asset with replacement during the frozen 2026 period."""
     day = payload.get("date", "2026-07-02")
     if not isinstance(day, str):
@@ -23,7 +23,21 @@ def compare_modernization(payload):
         raise ValueError("Укажите стоимость замены от 0 до 100 000 000 ₽.")
     asset = {"id": "Вентиляция", "office_id": "DEMO-A", "age_years": 8,
              "beta": 2, "eta_years": 12, "life_years": 15}
-    snapshot = _snapshot("demo-modernization", "modernization-synthetic/1", [asset])
+    assets = [asset]
+    if scoped is not None:
+        assets = scoped["assets"]
+        if not assets:
+            raise ValueError("В выбранной области нет активных архивных позиций на начало 2026 года.")
+        asset = sorted(assets, key=lambda row: (-row["age_years"], row["id"]))[0]
+    snapshot = _snapshot("demo-modernization", "modernization-synthetic/1", assets)
+    if scoped is not None:
+        snapshot["id"] = f"{scoped['dataset_id']}:modernization:{scoped['as_of']}"
+        snapshot["sources"] = [scoped["source"]]
     snapshot["units"]["asset_age"] = "year"
     replacement = {"id": asset["id"], "date": day, "capex": capex}
-    return run(snapshot, {"data": {"replacements": [replacement]}}, analyze)
+    result = run(snapshot, {"data": {"replacements": [replacement]}}, analyze)
+    if scoped is not None:
+        result["scope"] = scoped["scope"]
+        result["selected_asset"] = asset
+        result["assumptions"].append("Заменяется самая старая активная архивная позиция выбранных ОПС; при равном возрасте используется меньший id. Стоимость задаётся пользователем. beta=2, eta=архивный срок службы; одна строка — одна позиция.")
+    return result
