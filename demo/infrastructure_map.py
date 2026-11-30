@@ -2,10 +2,12 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
+from functools import lru_cache
 from math import fsum
 
 from backend.simulation.reliability import conditional_failure_probability
 from demo.infrastructure_archive import InfrastructureArchive
+from demo.overuse_map import overuse_layer
 from demo.simulation_office import DAYS_PER_YEAR, FORECAST_DAYS, WEIBULL_BETA
 
 
@@ -76,8 +78,10 @@ def _combine(totals):
 
 class InfrastructureMap:
     def __init__(self, archive):
+        self.archive = archive
         self.source = InfrastructureArchive(archive)
         self.dataset_id = archive.manifest["dataset_id"]
+        self._cached_overuse = lru_cache(maxsize=8)(self._overuse_for_scope)
 
     def _assets(self, office_id, day):
         return [_forecast(asset) for asset in self.source.assets_at(office_id, day)]
@@ -108,6 +112,13 @@ class InfrastructureMap:
             "horizon_days": FORECAST_DAYS, "offices": offices, "regions": regions,
             "summary": _combine(office_totals).indicators(),
         }
+
+    def overuse(self, office_ids, resource, as_of=None):
+        day = self.source.validate_date(as_of)
+        return self._cached_overuse(tuple(sorted(office_ids)), resource, day)
+
+    def _overuse_for_scope(self, office_ids, resource, day):
+        return overuse_layer(self.archive, list(self.source.office_points(office_ids)), resource, day)
 
     def office(self, office_id, as_of=None):
         day = self.source.validate_date(as_of)

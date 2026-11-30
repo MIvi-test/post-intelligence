@@ -4,6 +4,8 @@
   const byId = (id) => document.getElementById(id);
   const selectedRun = new URLSearchParams(location.search).get("run_id");
   const state = { data: null, region: null, office: null, layer: "novelty", overviewRequest: 0, officeRequest: 0 };
+  const units = {kWh: "кВт·ч", Gcal: "Гкал", m3: "м³"};
+  let overuseRequest = 0;
   const colors = ["var(--map-good)", "var(--map-warn)", "var(--map-bad)", "var(--map-empty)"];
   const symbols = ["●", "▲", "!", "?"];
   const assetTypes = {
@@ -48,7 +50,89 @@
     return item.id === office?.id || item.id === office?.region_id ? scenario.expected_failures : null;
   }
 
+  function overuseMetric(item) {
+    return state.overuse?.offices[item.id] ?? state.overuse?.regions[item.id];
+  }
+
+  function overuseNumber(value, unit) {
+    return value == null ? "Нет данных" : `${number(Number(value), 2)} ${unit}`;
+  }
+
+  function overuseValues(metric) {
+    const layer = state.overuse;
+    if (!metric) return ["Нет данных", "Нет данных", "Нет данных", "Нет данных"];
+    return [
+      overuseNumber(metric.excess, units[layer.unit] ?? layer.unit),
+      metric.comparable_days ? number(metric.episode_count, 0) : "—",
+      metric.eligible_days ? `${metric.comparable_days} / ${metric.eligible_days}` : "Ресурс неприменим",
+      overuseNumber(metric.estimated_cost_rub, "₽"),
+    ];
+  }
+
+  function updateOfficeOveruse() {
+    const link = byId("office-overuse");
+    const summary = byId("office-overuse-summary");
+    const metric = state.office && overuseMetric(state.office);
+    const visible = state.layer === "overuse" && Boolean(state.overuse && metric);
+    link.hidden = !visible || !metric.applicable;
+    summary.hidden = !visible;
+    if (!visible) return;
+    if (metric.applicable) {
+      const {resource, start, end_exclusive} = state.overuse;
+      link.href = "/anomalies?" + new URLSearchParams({office_id: state.office.id, resource, start, end: end_exclusive});
+    }
+    summary.textContent = metric.applicable
+      ? overuseValues(metric).join(" · ") + " · превышение, эпизоды, сопоставимые дни, оценка стоимости"
+      : "Для этого ОПС выбранный ресурс отсутствует в архиве.";
+  }
+
+  function heatField(points, project) {
+    const width = 144;
+    const height = 88;
+    const radius = 0.17;
+    const field = new Float32Array(width * height);
+    for (const point of points) {
+      const weight = Number(overuseMetric(point)?.excess);
+      if (!Number.isFinite(weight) || weight <= 0) continue;
+      const [originX, originY] = project(point);
+      const minX = Math.max(0, Math.floor((originX - radius) * width));
+      const maxX = Math.min(width - 1, Math.ceil((originX + radius) * width));
+      const minY = Math.max(0, Math.floor((originY - radius) * height));
+      const maxY = Math.min(height - 1, Math.ceil((originY + radius) * height));
+      for (let y = minY; y <= maxY; y++) {
+        for (let x = minX; x <= maxX; x++) {
+          const distance = ((x / width - originX) ** 2 + (y / height - originY) ** 2) / radius ** 2;
+          if (distance < 1) field[y * width + x] += weight * (1 - distance) ** 2;
+        }
+      }
+    }
+    const peak = field.reduce((current, next) => Math.max(current, next), 0);
+    if (!peak) return null;
+    const raster = document.createElement("canvas");
+    raster.className = "map-heat-field";
+    raster.width = width;
+    raster.height = height;
+    raster.setAttribute("aria-hidden", "true");
+    const context = raster.getContext("2d");
+    if (!context) return null;
+    const image = context.createImageData(width, height);
+    field.forEach((value, index) => {
+      const intensity = value / peak;
+      const pixel = index * 4;
+      image.data[pixel] = 245;
+      image.data[pixel + 1] = 180 * (1 - intensity);
+      image.data[pixel + 2] = 32;
+      image.data[pixel + 3] = 190 * Math.sqrt(intensity);
+    });
+    context.putImageData(image, 0, 0);
+    return raster;
+  }
+
   function category(item) {
+    if (state.layer === "overuse") {
+      const metric = overuseMetric(item);
+      return !metric?.comparable_days ? 3 : metric.episode_count ? 2 : 0;
+    }
     if (state.layer === "incidents") return item.open_incidents === 0 ? 0 : item.open_incidents < 3 ? 1 : 2;
     if (state.layer === "scenario") {
       const delta = scenarioMetric(item)?.delta;
@@ -64,12 +148,14 @@
 
   function legend() {
     const labels = {
+      overuse: ["Эпизоды не обнаружены", "", "Есть эпизоды", "Нет оценки"],
       novelty: ["65–100", "35–<65", "<35", "Нет данных"],
       risk: ["<10%", "10–<25%", "≥25%", "Нет данных"],
       incidents: ["Нет открытых", "1–2", "3 и более", "Нет данных"],
       scenario: ["Меньше ожидаемых отказов", "Без изменения", "Больше ожидаемых отказов", "Вне сценария"],
     }[state.layer];
-    byId("map-legend").replaceChildren(...labels.map((label, index) => {
+    byId("map-legend").replaceChildren(...labels.flatMap((label, index) => {
+      if (!label) return [];
       const key = element("span", label, "map-key");
       const symbol = element("span", symbols[index], "map-swatch");
       symbol.setAttribute("aria-hidden", "true");
@@ -104,10 +190,27 @@
     const officeCount = withinRegion ? items.length : state.data.offices.length;
     byId("map-title").textContent = withinRegion ? state.region.name : "Регионы";
     byId("map-back").hidden = !withinRegion;
-    byId("map-summary").textContent = `ОПС ${officeCount} · ${summarize(state.region ?? state.data.summary)}`;
+    const heat = state.layer === "overuse";
+    const totals = withinRegion ? state.overuse?.regions[state.region.id] : state.overuse?.summary;
+    byId("map-summary").textContent = heat
+      ? state.overuse
+        ? `${state.overuse.start} — ${state.overuse.end_exclusive} (конец не включается) · Оценено ОПС ${totals.assessed_offices} из ${totals.applicable_offices} · ${overuseValues(totals).join(" · ")}`
+        : "Данные о перерасходе ещё не загружены."
+      : `ОПС ${officeCount} · ${summarize(state.region ?? state.data.summary)}`;
+    byId("map-heat-note").hidden = !heat;
+    byId("map-resource-field").hidden = !heat;
+    updateOfficeOveruse();
+    const headings = heat
+      ? ["Название", "Перерасход", "Эпизоды", "Сопоставимые дни", "Оценка стоимости", "Переход"]
+      : ["Название", "Новизна", "Макс. риск", "Покрытие", "Критичных с новизной <35", "Инциденты", "Переход"];
+    byId("map-columns").replaceChildren(...headings.map((title) => {
+      const cell = element("th", title);
+      cell.scope = "col";
+      return cell;
+    }));
     legend();
     byId("map-rows").replaceChildren(...items.map((item) => {
-      const tableRow = row(item.name, [
+      const tableRow = row(item.name, heat ? overuseValues(overuseMetric(item)) : [
         percentage(item.novelty_pct), percentage(item.max_asset_probability, 100),
         percentage(item.coverage, 100), number(item.critical_under_35, 0), number(item.open_incidents, 0),
       ], "Открыть", () => choose(item));
@@ -122,20 +225,31 @@
       canvas.replaceChildren(element("p", message, "map-note"));
       return;
     }
-    const lats = valid.map((item) => item.lat);
-    const lons = valid.map((item) => item.lon);
+    const points = heat
+      ? state.data.offices.filter((item) => (!withinRegion || item.region_id === state.region.id) &&
+        Number.isFinite(item.lat) && Number.isFinite(item.lon))
+      : [];
+    const extent = [...valid, ...points];
+    const lats = extent.map((item) => item.lat);
+    const lons = extent.map((item) => item.lon);
     const minLat = Math.min(...lats);
     const maxLat = Math.max(...lats);
     const minLon = Math.min(...lons);
     const maxLon = Math.max(...lons);
-    canvas.replaceChildren(...valid.map((item) => {
+    const project = (item) => [
+      0.1 + (maxLon === minLon ? 0.5 : (item.lon - minLon) / (maxLon - minLon)) * 0.8,
+      0.1 + (maxLat === minLat ? 0.5 : (maxLat - item.lat) / (maxLat - minLat)) * 0.8,
+    ];
+    const raster = heat && state.overuse ? heatField(points, project) : null;
+    const markers = valid.map((item) => {
       const tone = category(item);
       const marker = document.createElement("button");
       marker.className = "map-marker";
       marker.type = "button";
       marker.style.setProperty("--marker", colors[tone]);
-      marker.style.left = `${10 + (maxLon === minLon ? 0.5 : (item.lon - minLon) / (maxLon - minLon)) * 80}%`;
-      marker.style.top = `${10 + (maxLat === minLat ? 0.5 : (maxLat - item.lat) / (maxLat - minLat)) * 80}%`;
+      const [x, y] = project(item);
+      marker.style.left = `${100 * x}%`;
+      marker.style.top = `${100 * y}%`;
       const symbolNode = element("span", symbols[tone]);
       symbolNode.setAttribute("aria-hidden", "true");
       marker.append(symbolNode);
@@ -147,6 +261,7 @@
         marker.append(shortTag);
       }
       const indicator = {
+        overuse: `перерасход ${overuseValues(overuseMetric(item))[0]}`,
         novelty: `новизна ${percentage(item.novelty_pct)}`,
         risk: `максимальный риск ${percentage(item.max_asset_probability, 100)}`,
         incidents: `открытых инцидентов ${number(item.open_incidents, 0)}`,
@@ -157,7 +272,8 @@
       marker.classList.toggle("is-selected", state.office?.id === item.id);
       marker.addEventListener("click", () => choose(item));
       return marker;
-    }));
+    });
+    canvas.replaceChildren(...(raster ? [raster] : []), ...markers);
   }
 
   function selectRegion(region) {
@@ -220,10 +336,33 @@
     }
   }
 
+  async function loadOveruse() {
+    if (!state.data) return;
+    const request = ++overuseRequest;
+    const map = state.data;
+    state.overuse = null;
+    render();
+    byId("map-heat-status").textContent = "Загрузка перерасхода…";
+    const params = new URLSearchParams({as_of: map.as_of, resource: byId("map-resource").value});
+    try {
+      const data = await requestJson(`/api/demo/infrastructure-map/overuse?${params}`);
+      if (request !== overuseRequest || state.data !== map || state.layer !== "overuse") return;
+      state.overuse = data;
+      byId("map-heat-status").textContent = data.summary.assessed_offices ? "" : "На этот период сопоставимых данных нет.";
+      render();
+    } catch (error) {
+      if (request === overuseRequest && state.data === map && state.layer === "overuse") {
+        byId("map-heat-status").textContent = error.message;
+      }
+    }
+  }
+
   async function load() {
     const request = ++state.overviewRequest;
     state.officeRequest += 1;
-    state.region = state.office = state.data = null;
+    state.region = state.office = state.data = state.overuse = null;
+    overuseRequest += 1;
+    byId("map-heat-status").textContent = "";
     byId("office-panel").hidden = true;
     byId("map-card").hidden = true;
     byId("map-status").textContent = "Загрузка карты…";
@@ -251,7 +390,8 @@
       }
       byId("map-status").textContent = data.regions.length ? "Выберите регион." : "Нет доступных регионов.";
       byId("map-card").hidden = false;
-      render();
+      if (state.layer === "overuse") loadOveruse();
+      else render();
     } catch (error) {
       if (request === state.overviewRequest) byId("map-status").textContent = error.message;
     }
@@ -260,8 +400,15 @@
   byId("map-date").addEventListener("change", load);
   byId("map-layer").addEventListener("change", (event) => {
     state.layer = event.target.value;
-    render();
+    if (state.layer === "overuse") {
+      loadOveruse();
+    } else {
+      overuseRequest += 1;
+      byId("map-heat-status").textContent = "";
+      render();
+    }
   });
+  byId("map-resource").addEventListener("change", loadOveruse);
   byId("map-back").addEventListener("click", () => selectRegion(null));
   load();
 })();

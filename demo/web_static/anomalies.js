@@ -97,6 +97,18 @@ window.peiSession.then(async () => {
     fields.start.value = quarter.toISOString().slice(0, 10);
     fields.end.value = last.toISOString().slice(0, 10);
     submit.disabled = !data.offices.length;
+    const params = new URLSearchParams(location.search);
+    const office = params.get("office_id");
+    const resource = params.get("resource");
+    const dates = [params.get("start"), params.get("end")];
+    if (data.offices.some((item) => item.id === office) &&
+        [...fields.resource.options].some((option) => option.value === resource) &&
+        dates.every((value) => /^\d{4}-\d{2}-\d{2}$/.test(value ?? ""))) {
+      fields.office_id.value = office;
+      fields.resource.value = resource;
+      [fields.start.value, fields.end.value] = dates;
+      form.requestSubmit();
+    }
   } catch (error) {
     status.textContent = error.message;
   }

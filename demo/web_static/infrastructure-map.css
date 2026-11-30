@@ -70,3 +70,8 @@
   .map-controls .field { width: 100%; }
   .map-marker-tag { display: none; }
 }
+
+.map-heat-field {
+  position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
+}
+#map-heat-status:empty { display: none; }
