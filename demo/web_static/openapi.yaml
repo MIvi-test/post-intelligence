@@ -1512,6 +1512,62 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/map/geo-import/preview:
+    post:
+      tags: [Карта]
+      operationId: previewGeoImport
+      summary: Проверить CSV рабочих координат
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [csv, source]
+              properties:
+                csv: {type: string, description: CSV в UTF-8 до 256 КиБ и 1000 строк.}
+                source: {$ref: '#/components/schemas/GeographySource'}
+                token: {type: string, pattern: '^[a-f0-9]{64}$'}
+      responses:
+        '200':
+          description: План импорта с построчными действиями
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GeographyImport'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/map/geo-import/confirm:
+    post:
+      tags: [Карта]
+      operationId: confirmGeoImport
+      summary: Применить проверенный CSV рабочих координат
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [csv, source, token]
+              properties:
+                csv: {type: string, description: CSV в UTF-8 до 256 КиБ и 1000 строк.}
+                source: {$ref: '#/components/schemas/GeographySource'}
+                token: {type: string, pattern: '^[a-f0-9]{64}$'}
+      responses:
+        '200':
+          description: План импорта с построчными действиями
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GeographyImport'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /api/map/road-offices:
     get:
       tags: [Карта]
@@ -1525,12 +1581,13 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [offices, routing_enabled, tile_url, dataset]
+                required: [offices, routing_enabled, tile_url, dataset, can_import]
                 properties:
                   offices:
                     type: array
                     items: {$ref: '#/components/schemas/RoadOffice'}
                   routing_enabled: {type: boolean}
+                  can_import: {type: boolean}
                   tile_url: {type: [string, 'null']}
                   dataset: {type: [string, 'null']}
         '401': {$ref: '#/components/responses/Unauthorized'}
@@ -2058,12 +2115,49 @@ components:
               calculation_id: {type: string}
               constraints: {type: array, items: {type: string}}
         missing_data: {type: array, items: {type: string}}
+    GeographySource:
+      type: object
+      required: [label, url, as_of]
+      properties:
+        label: {type: string, minLength: 1, maxLength: 120}
+        url: {type: string, format: uri, maxLength: 500}
+        as_of: {type: string, format: date}
+    GeographyImport:
+      type: object
+      required: [rows, counts, token]
+      properties:
+        rows:
+          type: array
+          items:
+            type: object
+            required: [line, code, name, region_id, lat, lon, action, issue]
+            properties:
+              line: {type: integer, minimum: 2}
+              code: {type: string}
+              name: {type: string}
+              region_id: {type: string}
+              lat: {type: [number, 'null']}
+              lon: {type: [number, 'null']}
+              action: {enum: [create, update, unchanged, blocked]}
+              issue: {type: [string, 'null']}
+        counts:
+          type: object
+          required: [create, update, unchanged, blocked]
+          additionalProperties: {type: integer, minimum: 0}
+        token: {type: [string, 'null']}
     RoadOffice:
       type: object
-      required: [id, name, lat, lon]
+      required: [id, code, name, region_id, address_label, lat, lon, geography_source]
       properties:
         id: {type: string}
+        code: {type: string}
         name: {type: string}
+        region_id: {type: string}
+        address_label: {type: string}
+        geography_source:
+          anyOf:
+            - {$ref: '#/components/schemas/GeographySource'}
+            - {type: 'null'}
         lat: {type: number, minimum: -90, maximum: 90}
         lon: {type: number, minimum: -180, maximum: 180}
     RoadRoute:
@@ -2177,6 +2271,10 @@ components:
     Office:
       type: object
       properties:
+        geography_source:
+          allOf:
+            - {$ref: '#/components/schemas/GeographySource'}
+          readOnly: true
         id: {type: string}
         version: {type: integer, minimum: 1}
         dataset_id: {anyOf: [{type: string}, {type: 'null'}]}

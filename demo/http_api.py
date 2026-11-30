@@ -43,6 +43,7 @@ _FRONTEND_PAGES = {
     "/anomalies": "anomalies.html",
     "/automation": "automation.html",
     "/copilot": "copilot.html",
+    "/geography/import": "geography-import.html",
     "/incidents": "incidents.html",
     "/infrastructure-map": "index.html",
     "/login": "login.html",
@@ -252,12 +253,21 @@ def create_app(web, public_origin=None, *, metrics=None):
         page = frontend / _FRONTEND_PAGES[path] if path in _FRONTEND_PAGES else None
         if page is None or not page.is_file():
             page = STATIC_ROOT / filename
-        if path == "/copilot" and not page.is_file():
+        if path in ("/copilot", "/geography/import") and not page.is_file():
             add(path, "GET", lambda _: _reject(503, "Соберите интерфейс приложения через npm или Compose."))
             continue
         add(path, "GET", lambda request, page=page, content_type=content_type: FileResponse(
             page, media_type=content_type,
         ), public=path in PUBLIC_PATHS)
+
+    pilot = STATIC_ROOT.parents[1] / "dataset" / "geography" / "veliky-novgorod.csv"
+    add("/geography/pilot.csv", "GET", lambda _: FileResponse(
+        pilot, media_type="text/csv", filename=pilot.name,
+    ))
+    for action in ("preview", "confirm"):
+        add(f"/api/map/geo-import/{action}", "POST",
+            lambda _, payload, action=action: web.import_geography(payload, confirm=action == "confirm"),
+            max_body=2 * 1024 * 1024)
 
     def qr(request):
         office_id = _param(request, "office_id")

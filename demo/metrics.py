@@ -10,6 +10,8 @@ _BUCKETS = (0.005, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60)
 _OPERATIONS = {
     "/api/preview": "import",
     "/api/confirm": "import",
+    "/api/map/geo-import/preview": "import",
+    "/api/map/geo-import/confirm": "import",
     "/api/office-energy/preview": "import",
     "/api/office-energy/confirm": "import",
     "/api/office-energy/ocr": "ocr",

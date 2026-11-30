@@ -118,6 +118,8 @@ docker compose up --build -d --wait
 
 Prometheus и Grafana OSS запускаются отдельным профилем. [Настройка мониторинга](docs/integration/MONITORING.md)
 
+Рабочие координаты ОПС загружаются из CSV с указанием источника. [Пилот Великого Новгорода](dataset/geography/README.md)
+
 Дорожные маршруты подключаются через профиль `routing` после подготовки графа OpenStreetMap. [Подготовка графа и запуск OSRM](docs/integration/COMPOSE.md#дорожная-карта-osrm)
 
 Для прямого запуска используйте [команды сборки интерфейса и запуска FastAPI](docs/integration/COMPOSE.md#локальный-запуск). Адрес по умолчанию — `http://127.0.0.1:8765`.

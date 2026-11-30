@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import * as echarts from "./charts";
 import { AnalyticMap, MapLegend } from "./analytic-map";
@@ -70,10 +70,20 @@ type Asset = {
   age_years: number | null;
   life_years: number | null;
 };
-type RoadOffice = { id: string; name: string; lat: number; lon: number };
+type RoadOffice = {
+  id: string;
+  code: string;
+  name: string;
+  region_id: string;
+  address_label: string;
+  lat: number;
+  lon: number;
+  geography_source: { label: string; url: string; as_of: string } | null;
+};
 type Roads = {
   offices: RoadOffice[];
   routing_enabled: boolean;
+  can_import: boolean;
   tile_url: string | null;
   dataset: string | null;
 };
@@ -239,7 +249,7 @@ function RoadMap({ roads, route }: { roads: Roads; route: Route | null }) {
       const point: L.LatLngExpression = [o.lat, o.lon];
       bounds.push(point);
       const label = document.createElement("span");
-      label.textContent = o.name;
+      label.textContent = [o.name, o.address_label].filter(Boolean).join(" · ");
       L.circleMarker(point, { radius: 7, color: "#68429a" })
         .addTo(map)
         .bindTooltip(label);
@@ -274,6 +284,7 @@ function App() {
     [overuse, setOveruse] = useState<Overuse | null>(null),
     [status, setStatus] = useState("Загрузка карты…"),
     [roads, setRoads] = useState<Roads | null>(null),
+    [roadRegion, setRoadRegion] = useState(""),
     [roadStatus, setRoadStatus] = useState("Загрузка дорожных данных…"),
     [selected, setSelected] = useState<string[]>([]),
     [route, setRoute] = useState<Route | null>(null),
@@ -436,6 +447,21 @@ function App() {
           `${n(m.estimated_cost_rub, 2)} ₽`,
         ]
       : ["Нет данных", "Нет данных", "Нет данных", "Нет данных"];
+  const roadRegions = Array.from(
+    new Set(roads?.offices.map((office) => office.region_id)),
+  ).sort();
+  const localRoads = useMemo(
+    () =>
+      roads && roadRegion
+        ? {
+            ...roads,
+            offices: roads.offices.filter(
+              (office) => office.region_id === roadRegion,
+            ),
+          }
+        : roads,
+    [roads, roadRegion],
+  );
   const routeRequest = async () => {
     setRouting(true);
     setRoadStatus("Построение маршрута…");
@@ -745,7 +771,14 @@ function App() {
         </section>
       )}
       <section className="card map-card">
-        <h2>Дорожная карта и маршрут</h2>
+        <div className="map-heading">
+          <h2>Дорожная карта и маршрут</h2>
+          {roads?.can_import && (
+            <a className="button button-subtle" href="/geography/import">
+              Импорт географии ОПС
+            </a>
+          )}
+        </div>
         <p className="map-note">
           Реальные координаты и дорожный граф загружаются отдельно от
           синтетического архива. {roads?.dataset && `Набор: ${roads.dataset}.`}
@@ -755,7 +788,79 @@ function App() {
         </p>
         {roads && roads.offices.length > 0 && (
           <>
-            <RoadMap roads={roads} route={route} />
+            {roadRegions.length > 1 && (
+              <label className="field">
+                Регион дорожной карты
+                <select
+                  value={roadRegion}
+                  disabled={routing}
+                  onChange={(event) => {
+                    setRoadRegion(event.target.value);
+                    setSelected([]);
+                    setRoute(null);
+                  }}
+                >
+                  <option value="">Все доступные</option>
+                  {roadRegions.map((region) => (
+                    <option key={region}>{region}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {localRoads && <RoadMap roads={localRoads} route={route} />}
+            {localRoads && (
+              <details>
+                <summary>
+                  Координаты и источники ({localRoads.offices.length})
+                </summary>
+                <div className="table-wrap" tabIndex={0}>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Отделение</th>
+                        <th>Регион</th>
+                        <th>Широта и долгота</th>
+                        <th>Источник</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {localRoads.offices.map((office) => (
+                        <tr key={office.id}>
+                          <th scope="row">
+                            <a
+                              href={`/registry?${new URLSearchParams({ id: office.id })}`}
+                            >
+                              {office.name} · {office.code}
+                            </a>
+                            <br />
+                            <small>{office.address_label}</small>
+                          </th>
+                          <td>{office.region_id}</td>
+                          <td>
+                            {office.lat}, {office.lon}
+                          </td>
+                          <td>
+                            {office.geography_source ? (
+                              <>
+                                <a
+                                  href={office.geography_source.url}
+                                  rel="noreferrer"
+                                >
+                                  {office.geography_source.label}
+                                </a>{" "}
+                                · {office.geography_source.as_of}
+                              </>
+                            ) : (
+                              "Координаты из карточки"
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            )}
             {!roads.tile_url && (
               <p className="map-note">
                 Подложка карты не настроена; показаны только координаты
@@ -767,6 +872,7 @@ function App() {
                 Добавить отделение
                 <select
                   value=""
+                  disabled={routing}
                   onChange={(e) => {
                     if (e.target.value) {
                       setSelected([...selected, e.target.value]);
@@ -775,7 +881,7 @@ function App() {
                   }}
                 >
                   <option value="">Выберите отделение</option>
-                  {roads.offices
+                  {localRoads?.offices
                     .filter((o) => !selected.includes(o.id))
                     .map((o) => (
                       <option
@@ -783,7 +889,7 @@ function App() {
                         value={o.id}
                         disabled={selected.length >= 8}
                       >
-                        {o.name}
+                        {o.name} · {o.code}
                       </option>
                     ))}
                 </select>
@@ -793,6 +899,7 @@ function App() {
                   <li key={id}>
                     {roads.offices.find((o) => o.id === id)?.name || id}{" "}
                     <button
+                      disabled={routing}
                       onClick={() => {
                         setSelected(selected.filter((x) => x !== id));
                         setRoute(null);

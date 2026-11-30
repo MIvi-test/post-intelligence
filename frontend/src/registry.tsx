@@ -63,12 +63,14 @@ const regions: Record<string, string> = {
   R08: "Республика Татарстан",
   R09: "Удмуртская Республика",
   R10: "Краснодарский край",
+  "RU-NGR": "Новгородская область",
 };
 const kinds: Record<string, string> = {
   rural_small: "Малое сельское",
   settlement: "Поселковое",
   urban_medium: "Среднее городское",
   urban_large: "Крупное городское",
+  postal_office: "Почтовое отделение",
 };
 const statuses: Record<string, string> = {
   active: "Работает",
@@ -766,6 +768,9 @@ function App() {
                           setForm({ ...form, [key]: e.target.value })
                         }
                       >
+                        {key === "region_id" &&
+                          form[key] &&
+                          !regions[form[key]] && <option>{form[key]}</option>}
                         {Object.entries(
                           key === "region_id" ? regions : statuses,
                         ).map(([k, v]) => (
