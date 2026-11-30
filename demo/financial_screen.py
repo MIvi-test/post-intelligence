@@ -141,6 +141,13 @@ def build_financial_screen(archive, points, resource, start, end, assessments, *
             **_savings_total(accepted, archive),
         })
 
+    def rank(office):
+        amount = office["model_cost_rub"]
+        if amount is None and office["model_cost_known_rub"] > 0:
+            amount = office["model_cost_known_rub"]
+        return (amount is None, -(amount if amount is not None else _ZERO), office["id"])
+
+    rows.sort(key=rank)
     model_rows = [row for row in rows if row["applicable"]]
     complete = bool(model_rows) and all(row["model_cost_rub"] is not None for row in model_rows)
     known_cost = sum((row["model_cost_known_rub"] for row in model_rows), _ZERO)

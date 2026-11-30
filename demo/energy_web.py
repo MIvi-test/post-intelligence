@@ -29,6 +29,7 @@ from demo import meter_ocr, office_energy, receipt_ocr
 from demo.access import AuthStore
 from demo.automation import AutomationRules
 from demo.import_history import ImportHistory
+from demo.home_rollup import charge_rollup
 from demo.incidents import IncidentService
 from demo.infrastructure_map import InfrastructureMap
 from demo.navigation import reference_case
@@ -341,7 +342,8 @@ class WebDemo:
     @property
     def offices(self):
         return [{"id": row["id"], "code": row["code"], "name": row["name"], "address_label": row["address_label"],
-                 "region_id": self.archive.offices[row["id"]].region_id, "timezone": self.archive.offices[row["id"]].timezone,
+                 "region_id": row.get("region_id") or self.archive.offices[row["id"]].region_id,
+                 "group_id": row.get("group_id"), "timezone": self.archive.offices[row["id"]].timezone,
                  "resources": [resource for resource in self.archive.resources if (row["id"], resource) in self.archive.applicability]}
                 for row in self._scoped_offices("energy.read") if row["id"] in self.archive.offices]
 
@@ -544,13 +546,40 @@ class WebDemo:
         self._require_simulation_office(office_id)
         return self.infrastructure_map.office(office_id, query.get("as_of", [None])[0])
 
-    def financial_offices(self):
+    def _report_scope(self, query):
+        regions = set(query.get("region", [])) - {""}
+        group = query.get("group", [""])[0]
+        office_id = query.get("office_id", [""])[0]
+        return [row for row in self._scoped_offices("energy.read")
+                if (not regions or row["region_id"] in regions)
+                and (not group or row.get("group_id") == group)
+                and (not office_id or row["id"] == office_id)]
+
+    def home_summary(self, query):
         self._require("operations.read")
-        return [{"id": row["id"], "name": row["name"]} for row in self._scoped_offices("energy.read")
+        points = self._report_scope(query)
+        resource = query.get("resource", ["all"])[0]
+        if resource != "all" and resource not in MONTHLY_RESOURCES:
+            raise ValueError("Выберите один из четырёх ресурсов.")
+        if not all(query.get(key) for key in ("start", "end", "reference_start", "reference_end")):
+            raise ValueError("Укажите даты выбранного периода и периода сравнения.")
+        start, end = (date.fromisoformat(query[key][0]) for key in ("start", "end"))
+        prior_start, prior_end = (date.fromisoformat(query[key][0]) for key in ("reference_start", "reference_end"))
+        ids = {point["id"] for point in points if point["id"] in self.archive.offices}
+        resources = MONTHLY_RESOURCES if resource == "all" else (resource,)
+        return {"office_count": len(points), "archive_office_count": len(ids),
+                "overdue_works": self.operations.count_overdue([point["id"] for point in points]),
+                "current": charge_rollup(self.archive, ids, resources, start, end),
+                "reference": charge_rollup(self.archive, ids, resources, prior_start, prior_end),
+                "source": self.archive.evidence()}
+
+    def financial_offices(self, query=None):
+        self._require("operations.read")
+        return [{"id": row["id"], "name": row["name"]} for row in self._report_scope(query or {})
                 if row["id"] in self.archive.offices]
 
     def financial_inputs(self, query):
-        points = self.financial_offices()
+        points = self.financial_offices(query)
         resource = query.get("resource", ["electricity"])[0]
         if resource not in MONTHLY_RESOURCES or resource not in self.archive.resources:
             raise ValueError("Выберите один из четырёх ресурсов.")

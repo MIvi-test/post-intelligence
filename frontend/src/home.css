@@ -53,3 +53,5 @@
   .home-metrics { gap: .6rem; }
   .home-metric { padding: .7rem; }
 }
+.home-metric strong[data-tone="danger"] { color: var(--danger); }
+.home-metric strong[data-tone="success"] { color: var(--ok, #087553); }

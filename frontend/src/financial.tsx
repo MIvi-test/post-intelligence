@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
+import { calendarMonthContaining, previousCalendarPeriod, previousYearPeriod } from "./resource-periods";
 
 type Value = string | number | null;
 type Period = { start: string; end: string };
@@ -71,26 +72,32 @@ const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 4 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
 const display = (value: Value, formatter = number) =>
   value == null || !Number.isFinite(Number(value)) ? "Нет оценки" : formatter.format(Number(value));
+const estimated = (full: Value, known: Value) => full ?? (known != null && Number(known) > 0 ? known : null);
+type View = "overuse" | "savings" | "charges";
+const query = new URLSearchParams(location.search);
+const scopeQuery = new URLSearchParams();
+query.forEach((value, key) => { if (["region", "group", "office_id"].includes(key)) scopeQuery.append(key, value); });
 
-function ReportSummary({ report }: { report: Report }) {
+function ReportSummary({ report, view }: { report: Report; view: View }) {
   const summary = report.summary;
+  const cost = estimated(summary.model_cost_rub, summary.model_cost_known_rub);
   return (
     <section className="card lab-card" aria-labelledby="financial-summary">
       <h2 id="financial-summary">Итог за период</h2>
       <p>{report.period.start} — {report.period.end_exclusive}, конец не включается.</p>
       <div className="lab-kpi-grid">
-        <div className="lab-kpi">
-          <span className="lab-kpi-label">Модельный перерасход</span>
-          <strong className="lab-kpi-value">{display(summary.model_cost_rub, money)}</strong>
-          <span className="lab-kpi-meta">Оценённые эпизоды · {display(summary.model_cost_known_rub, money)}</span>
+        {view === "overuse" && <div className="lab-kpi">
+          <span className="lab-kpi-label">{summary.model_cost_rub == null ? "Оценено по доступным данным" : "Модельный перерасход"}</span>
+          <strong className="lab-kpi-value">{display(cost, money)}</strong>
+          {summary.model_cost_rub == null && <span className="lab-kpi-meta">Полный итог недоступен. Проверьте покрытие показаний и тарифов по ОПС.</span>}
           <span className="lab-kpi-meta">
             Сопоставимых дней {summary.comparable_days} из {summary.eligible_days}.
             ОПС с неполной оценкой · {summary.unpriced_or_unassessed_offices}
           </span>
-        </div>
-        <div className="lab-kpi">
+        </div>}
+        {view === "savings" && <div className="lab-kpi">
           <span className="lab-kpi-label">Экономия по подтверждённым работам</span>
-          <strong className="lab-kpi-value">{display(summary.assessed_savings_rub, money)}</strong>
+          <strong className="lab-kpi-value">{!summary.assessed_works ? "Нет подтверждённых оценок" : display(summary.assessed_savings_rub, money)}</strong>
           <span className="lab-kpi-meta">Оценок работ · {summary.assessed_works}</span>
           {summary.unpriced_assessments > 0 && (
             <span className="lab-kpi-meta">Без денежной оценки или налоговой базы · {summary.unpriced_assessments}</span>
@@ -107,7 +114,7 @@ function ReportSummary({ report }: { report: Report }) {
               Исключено пересекающихся оценок · {summary.excluded_overlapping_assessments}
             </span>
           )}
-        </div>
+        </div>}
       </div>
       <p className="lab-details">
         Перерасход рассчитан по синтетическому архиву {report.source.dataset_id}, модель {report.model_version}.
@@ -118,16 +125,17 @@ function ReportSummary({ report }: { report: Report }) {
   );
 }
 
-function OfficeFinances({ office, unit }: { office: Office; unit: string }) {
+function OfficeFinances({ office, unit, view }: { office: Office; unit: string; view: View }) {
+  const cost = estimated(office.model_cost_rub, office.model_cost_known_rub);
   return (
     <details className="card lab-card">
       <summary>
-        <strong>{office.name}</strong> · {office.id} · Перерасход {display(office.model_cost_rub, money)}
-        {" · "}Экономия {display(office.assessed_savings_rub, money)}
+        <strong>{office.name}</strong> · {office.id} · {view === "savings" ? display(office.assessed_savings_rub, money)
+          : !office.applicable ? "Ресурс неприменим" : `${display(cost, money)}${cost != null && office.model_cost_rub == null ? " · частично" : ""}`}
       </summary>
-      <p className="lab-details">
+      {view === "overuse" && <><p className="lab-details">
         {office.applicable
-          ? `Сопоставимых дней ${office.comparable_days} из ${office.eligible_days}. Оценённые эпизоды ${display(office.model_cost_known_rub, money)}.`
+          ? `Сопоставимых дней ${office.comparable_days} из ${office.eligible_days}. Оценённые эпизоды ${display(cost, money)}.`
           : "Ресурс неприменим."}
       </p>
       <h4>Эпизоды перерасхода</h4>
@@ -147,8 +155,8 @@ function OfficeFinances({ office, unit }: { office: Office; unit: string }) {
             </li>
           ))}
         </ul>
-      ) : <p>Эпизодов за период нет.</p>}
-      <h4>Оценки работ</h4>
+      ) : <p>Эпизодов за период нет.</p>}</>}
+      {view === "savings" && <><h4>Оценки работ</h4>
       {office.assessments.length ? (
         <ul>
           {office.assessments.map((assessment) => {
@@ -175,13 +183,17 @@ function OfficeFinances({ office, unit }: { office: Office; unit: string }) {
             );
           })}
         </ul>
-      ) : <p>Подходящих сохранённых оценок нет.</p>}
+      ) : <p>Подходящих сохранённых оценок нет.</p>}</>}
     </details>
   );
 }
 
 type Filters = { resource: keyof typeof resources; start: string; end: string };
-const defaults: Filters = { resource: "electricity", start: "", end: "" };
+const initialResource = query.get("resource") ?? "electricity";
+const defaults: Filters = { resource: Object.hasOwn(resources, initialResource) ? initialResource as Filters["resource"] : "electricity",
+  start: query.get("start") ?? "", end: query.get("end") ?? "" };
+type Charge = { amount_rub: Value; known_rub: Value; covered: number; eligible: number };
+type ChargeReport = { current: Charge & { by_resource: Record<string, Charge> }; office_count: number };
 
 function App() {
   const [filters, setFilters] = useState(defaults);
@@ -190,20 +202,39 @@ function App() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(true);
   const [search, setSearch] = useState("");
+  const [view, setView] = useState<View>(query.get("view") === "savings" ? "savings" : query.get("view") === "charges" ? "charges" : "overuse");
+  const [chargeReport, setChargeReport] = useState<ChargeReport>();
+  const [chargeResource, setChargeResource] = useState(initialResource === "all" || Object.hasOwn(resources, initialResource) ? initialResource : "all");
+  const [status, setStatus] = useState("");
+  const [page, setPage] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
-    const params = new URLSearchParams({ resource: applied.resource });
+    const params = new URLSearchParams(scopeQuery);
+    params.set("resource", view === "charges" ? chargeResource : applied.resource);
     if (applied.start) params.set("start", applied.start);
     if (applied.end) params.set("end", applied.end);
     setError("");
     setBusy(true);
     async function load() {
       try {
-        const response = await fetch(`/api/financial?${params}`, { signal: controller.signal });
+        const path = view === "charges" ? "/api/home/summary" : "/api/financial";
+        if (view === "charges") {
+          const end = applied.end || (applied.start ? calendarMonthContaining(applied.start).end : "2026-10-01");
+          const start = applied.start || previousCalendarPeriod(new Date(`${end}T12:00:00`), "month").start;
+          const prior = previousYearPeriod({ start, end });
+          params.set("start", start); params.set("end", end);
+          params.set("reference_start", prior.start); params.set("reference_end", prior.end);
+        }
+        const response = await fetch(`${path}?${params}`, { signal: controller.signal });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Не удалось загрузить финансовый отчёт.");
         if (controller.signal.aborted) return;
+        if (view === "charges") {
+          setChargeReport(data);
+          setFilters({ ...applied, start: params.get("start")!, end: params.get("end")! });
+          return;
+        }
         setReport(data);
         setFilters({
           resource: applied.resource,
@@ -213,6 +244,7 @@ function App() {
       } catch (error) {
         if (!controller.signal.aborted) {
           setReport(undefined);
+          setChargeReport(undefined);
           setError(error instanceof Error ? error.message : "Не удалось загрузить финансовый отчёт.");
         }
       } finally {
@@ -221,25 +253,41 @@ function App() {
     }
     void load();
     return () => controller.abort();
-  }, [applied]);
+  }, [applied, view, chargeResource]);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setPage(0);
     setApplied({ ...filters });
   }
 
   const text = search.trim().toLocaleLowerCase("ru");
-  const offices = report?.offices.filter((office) =>
-    `${office.name} ${office.id}`.toLocaleLowerCase("ru").includes(text),
-  );
+  const offices = report?.offices.filter((office) => {
+    if (!`${office.name} ${office.id}`.toLocaleLowerCase("ru").includes(text)) return false;
+    const amount = view === "savings" ? office.assessed_savings_rub : office.model_cost_rub;
+    if (status === "positive") return view === "savings" ? Number(amount) > 0 : Number(estimated(amount, office.model_cost_known_rub)) > 0;
+    if (status === "negative") return Number(amount) < 0;
+    if (status === "zero") return amount != null && Number(amount) === 0;
+    if (status === "partial") return office.applicable && amount == null && office.comparable_days > 0;
+    if (status === "unknown") return amount == null && (view === "savings" || !office.applicable || office.comparable_days === 0);
+    return view !== "savings" || office.assessments.length > 0;
+  }) ?? [];
+  if (view === "savings") offices.sort((a, b) => Number(a.assessed_savings_rub == null) - Number(b.assessed_savings_rub == null)
+    || Number(b.assessed_savings_rub) - Number(a.assessed_savings_rub));
+  const views: [View, string][] = [["overuse", "Избыточные расходы"], ["savings", "Подтверждённая экономия"], ["charges", "Начисления"]];
   return (
     <>
       <section className="page-header"><h1>Финансы сети</h1></section>
+      <div className="mode-switch" role="group" aria-label="Раздел финансов">
+        {views.map(([key, title]) => <button key={key} type="button" className="button" aria-pressed={key === view}
+          onClick={() => { setStatus(""); setPage(0); setView(key); }}>{title}</button>)}
+      </div>
       <section className="card lab-card" aria-label="Параметры отчёта">
         <form className="lab-form" onSubmit={submit}>
           <label className="field">Ресурс
-            <select value={filters.resource} disabled={busy}
-              onChange={(event) => setFilters({ ...filters, resource: event.target.value as Filters["resource"] })}>
+            <select value={view === "charges" ? chargeResource : filters.resource} disabled={busy}
+              onChange={(event) => view === "charges" ? setChargeResource(event.target.value) : setFilters({ ...filters, resource: event.target.value as Filters["resource"] })}>
+              {view === "charges" && <option value="all">Все ресурсы</option>}
               {Object.entries(resources).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select>
           </label>
@@ -256,18 +304,39 @@ function App() {
         {busy && <p className="lab-details" role="status">Рассчитываем финансовые показатели…</p>}
         {error && <p role="alert">{error}</p>}
       </section>
-      {!busy && report && (
+      {!busy && view === "charges" && chargeReport && <section className="card lab-card">
+        <h2>Переменные начисления по архиву</h2>
+        <p>{display(chargeReport.current.known_rub, money)} · {chargeReport.current.covered}/{chargeReport.current.eligible} начислений · {chargeReport.office_count} ОПС</p>
+        {chargeReport.current.amount_rub == null && <p>Полный итог недоступен. Показаны доступные начисления.</p>}
+        <div className="table-wrap"><table><thead><tr><th>Ресурс</th><th>Сумма по доступным данным</th><th>Покрытие</th></tr></thead>
+          <tbody>{Object.entries(chargeReport.current.by_resource).map(([name, amount]) => <tr key={name}><th scope="row">{resources[name as Filters["resource"]]}</th><td>{display(amount.known_rub, money)}</td><td>{amount.covered}/{amount.eligible}</td></tr>)}</tbody>
+        </table></div>
+      </section>}
+      {!busy && view !== "charges" && report && (
         <>
-          <ReportSummary report={report} />
+          <ReportSummary report={report} view={view} />
           <section className="card lab-card" aria-labelledby="financial-offices">
             <h2 id="financial-offices">Отделения, эпизоды и работы</h2>
             <label className="field">Найти ОПС
-              <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} />
+              <input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }} />
             </label>
+            <label className="field">Результат
+              <select value={status} onChange={(event) => { setStatus(event.target.value); setPage(0); }}>
+                <option value="">Все</option><option value="positive">Положительная сумма</option>
+                {view === "savings" ? <option value="negative">Отрицательный эффект</option> : <option value="partial">Частичные данные</option>}
+                <option value="zero">Ноль</option><option value="unknown">Нет оценки</option>
+              </select>
+            </label>
+            <p>Найдено отделений · {offices.length}</p>
           </section>
-          {offices?.length ? offices.map((office) => (
-            <OfficeFinances key={office.id} office={office} unit={units[report.unit] ?? report.unit} />
+          {offices.length ? offices.slice(page * 20, page * 20 + 20).map((office) => (
+            <OfficeFinances key={office.id} office={office} unit={units[report.unit] ?? report.unit} view={view} />
           )) : <p>Подходящих отделений нет.</p>}
+          {offices.length > 20 && <div className="lab-actions">
+            <button type="button" className="button" disabled={!page} onClick={() => setPage(page - 1)}>Назад</button>
+            <span>Страница {page + 1} из {Math.ceil(offices.length / 20)}</span>
+            <button type="button" className="button" disabled={(page + 1) * 20 >= offices.length} onClick={() => setPage(page + 1)}>Дальше</button>
+          </div>}
         </>
       )}
     </>

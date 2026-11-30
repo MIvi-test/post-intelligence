@@ -331,6 +331,12 @@ class OperationsStore:
         now = self._now() if as_of is None else _timestamp(as_of, "as_of")
         return self._with_due(self._work_row(work_id), now)
 
+    def count_overdue(self, office_ids):
+        return self.db.execute(
+            "SELECT count(*) AS total FROM operations_work WHERE office_id = ANY(%s) AND status = ANY(%s) AND due_at < %s",
+            (list(office_ids), sorted(SCHEDULED), _utc(datetime.now(timezone.utc))),
+        ).fetchone()["total"]
+
     def list_work(self, *, office_id=None, status=None, start=None, end=None, as_of=None):
         now = self._now() if as_of is None else _timestamp(as_of, "as_of")
         left = _date(start, "start") if start is not None else None

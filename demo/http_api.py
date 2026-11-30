@@ -343,6 +343,7 @@ def create_app(web, public_origin=None, *, metrics=None):
             return await anyio.to_thread.run_sync(dispatch, request, recheck, None, False)
 
     add("/api/financial", "GET", lambda r: web.financial_inputs(_query(r)), after=finish_financial)
+    add("/api/home/summary", "GET", lambda r: web.home_summary(_query(r)))
 
     for path, (filename, content_type) in STATIC_FILES.items():
         page = frontend / _FRONTEND_PAGES[path] if path in _FRONTEND_PAGES else None
@@ -392,7 +393,7 @@ def create_app(web, public_origin=None, *, metrics=None):
     for path, handler in {
         "/api/office-passport": lambda r: web.office_passport(_param(r, "office_id")),
         "/api/office-passport/qr": qr,
-        "/api/offices": lambda _: {"dataset_id": web.archive.manifest["dataset_id"], "offices": web.offices},
+        "/api/offices": lambda _: {**web.archive.evidence(), "offices": web.offices},
         "/api/demo/simulation/office/options": lambda _: web.simulation_office_options(),
         "/api/demo/simulation/office/assets": lambda r: web.simulation_office_assets(_query(r)),
         "/api/demo/simulation/history": lambda r: web.simulation_runs(_query(r)),
