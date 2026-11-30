@@ -966,13 +966,19 @@ class WebDemo:
 
     def work_list(self, query):
         values = {key: items[0] for key, items in query.items()}
-        office = self._work_office(values["office_id"])
+        office_id = values.get("office_id")
+        if office_id:
+            office = self._work_office(office_id)
+            offices = {office_id: office}
+        else:
+            offices = {office["id"]: office for office in self._scoped_offices("operations.read")}
         start, end = self._work_range(values)
         now = datetime.now(timezone.utc)
         rows = self.operations.list_work(
-            office_id=office["id"], start=start, end=end, status=values.get("status") or None, as_of=now,
+            office_ids=offices.keys(), start=start, end=end, status=values.get("status") or None, as_of=now,
         )
-        return {"works": [self._work_rights(row, office) for row in rows], "as_of": now, "timezone": office["timezone"]}
+        return {"works": [self._work_rights(row, offices[row["office_id"]]) for row in rows],
+                "as_of": now, "timezone": offices[office_id]["timezone"] if office_id else None}
 
     def work_notifications(self, office_id, *, read_id=None):
         if not isinstance(office_id, str):

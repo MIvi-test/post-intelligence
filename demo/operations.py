@@ -334,10 +334,10 @@ class OperationsStore:
     def count_overdue(self, office_ids):
         return self.db.execute(
             "SELECT count(*) AS total FROM operations_work WHERE office_id = ANY(%s) AND status = ANY(%s) AND due_at < %s",
-            (list(office_ids), sorted(SCHEDULED), _utc(datetime.now(timezone.utc))),
+            (list(office_ids), sorted(SCHEDULED), _utc(self._now())),
         ).fetchone()["total"]
 
-    def list_work(self, *, office_id=None, status=None, start=None, end=None, as_of=None):
+    def list_work(self, *, office_id=None, office_ids=None, status=None, start=None, end=None, as_of=None):
         now = self._now() if as_of is None else _timestamp(as_of, "as_of")
         left = _date(start, "start") if start is not None else None
         right = _date(end, "end") if end is not None else None
@@ -347,6 +347,9 @@ class OperationsStore:
             raise ValueError("unknown status")
         query = "SELECT * FROM operations_work WHERE 1=1"
         params = []
+        if office_ids is not None:
+            query += " AND office_id = ANY(%s)"
+            params.append(list(office_ids))
         for condition, value in (
             ("office_id = %s", office_id), ("status = %s", status),
             ("planned_day >= %s", left.isoformat() if left is not None else None),

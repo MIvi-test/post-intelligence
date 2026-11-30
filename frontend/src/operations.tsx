@@ -169,18 +169,23 @@ function Inbox({ notices, zone, error, openWork, markRead }: {
   </section>;
 }
 
-function WorkListing({ calendar, busy, placeholder, mutate, onComplete }: {
+type WorkView = "calendar" | "list" | "templates" | "acceptance" | "effect";
+
+function WorkListing({ calendar, busy, placeholder, mutate, onComplete, view, offices }: {
   calendar?: Calendar;
   busy: boolean;
   placeholder: string;
   mutate: Mutation;
   onComplete: (id: string) => Promise<void>;
+  view: WorkView;
+  offices: Office[];
 }) {
   const works = calendar?.works ?? [];
   const status = calendar?.status;
   const overdue = works.filter((work) => work.overdue).length;
   const soon = works.filter((work) => work.due_soon).length;
-  const displayed = status === "overdue" || status === "due_soon" ? works.filter((work) => work[status]) : works;
+  const filtered = status === "overdue" || status === "due_soon" ? works.filter((work) => work[status]) : works;
+  const displayed = filtered.filter((work) => view === "acceptance" ? work.status === "completed" : view === "effect" ? work.status === "verified" : true);
   const grouped = new Map<string, Work[]>();
   for (const work of displayed) {
     const day = work.planned_day || work.planned_at.slice(0, 10);
@@ -191,9 +196,10 @@ function WorkListing({ calendar, busy, placeholder, mutate, onComplete }: {
 
   return <section className="card operations-section operations-listing" aria-labelledby="work-title">
     <header className="operations-heading">
-      <h2 id="work-title">Работы за период</h2>
+      <h2 id="work-title">{view === "acceptance" ? "Ожидают приёмки" : view === "effect" ? "Проверка эффекта" : "Работы за период"}</h2>
       <span id="work-count" className="operations-hint">{calendar && `Всего: ${displayed.length}`}</span>
     </header>
+    {view === "effect" && <p className="operations-hint">Показаны принятые работы. Откройте подтверждение экономии в карточке; наличие работы само по себе не подтверждает эффект.</p>}
     {!!(overdue || soon) && <div id="work-deadlines" className="operations-deadlines">
       {!!overdue && <Badge tone="late">Просрочено: {overdue}</Badge>}
       {!!soon && <Badge tone="soon">Срок в течение суток: {soon}</Badge>}
@@ -204,7 +210,7 @@ function WorkListing({ calendar, busy, placeholder, mutate, onComplete }: {
     <div id="work-days" aria-busy={busy}>{Array.from(grouped, ([day, items]) =>
       <section className="operations-day" key={day}>
         <h3>{dateHeading.format(new Date(day + "T12:00:00Z"))}</h3>
-        {items.map((work) => <WorkCard key={`${work.id}:${work.version}`} work={work} zone={calendar?.zone ?? moscow} mutate={mutate} onComplete={onComplete} />)}
+        {items.map((work) => <div key={`${work.id}:${work.version}`}><p className="operations-hint">{offices.find((office) => office.id === work.office_id)?.name ?? work.office_id}</p><WorkCard work={work} zone={offices.find((office) => office.id === work.office_id)?.timezone ?? calendar?.zone ?? moscow} mutate={mutate} onComplete={onComplete} /></div>)}
       </section>)}</div>
   </section>;
 }
@@ -220,6 +226,8 @@ function Operations() {
   const [message, setMessage] = useState<{ text: string; error: boolean }>();
   const [editor, setEditor] = useState<Editor>();
   const [focus, setFocus] = useState<FocusTarget>();
+  const [view, setView] = useState<WorkView>("calendar");
+  const [demoPeriod, setDemoPeriod] = useState<{ start: string; end: string }>();
   const newWork = useRef<HTMLButtonElement>(null);
   const nextCalendar = useRef(0);
   const nextInbox = useRef(0);
@@ -237,7 +245,6 @@ function Operations() {
   }
 
   function valid(range: Range) {
-    if (!range.office_id) return false;
     if (!range.start || !range.end) {
       report("Укажите начальную и конечную даты.", true);
       return false;
@@ -271,7 +278,7 @@ function Operations() {
     try {
       const [work, recurring] = await Promise.all([
         request<{ works: Work[]; timezone?: string }>(`/api/operations?${params}`),
-        request<{ templates: Template[] }>(`/api/operations/templates?${new URLSearchParams({ office_id })}`),
+        office_id ? request<{ templates: Template[] }>(`/api/operations/templates?${new URLSearchParams({ office_id })}`) : Promise.resolve({ templates: [] }),
       ]);
       if (version !== nextCalendar.current) return;
       setCalendar({ works: work.works, templates: recurring.templates, zone: work.timezone || officeZone || moscow, status });
@@ -289,10 +296,15 @@ function Operations() {
       await window.peiSession;
       const { offices } = await request<{ offices: Office[] }>("/api/operations/offices");
       setOffices(offices);
-      const selected = offices.find((item) => item.id === linkedOffice)
-        ?? offices.find((item) => item.id === "DEMO-OPS-0012") ?? offices[0];
-      if (!selected) return;
-      const linked = linkedOffice === selected.id && linkedWork && /^\d{4}-\d{2}-\d{2}$/.test(linkedDay)
+      try {
+        const options = await request<{ date_max: string }>("/api/demo/simulation/office/options");
+        const last = new Date(options.date_max + "T00:00:00Z");
+        const quarter = new Date(Date.UTC(last.getUTCFullYear(), Math.floor(last.getUTCMonth() / 3) * 3, 1));
+        setDemoPeriod({ start: quarter.toISOString().slice(0, 10), end: addDays(options.date_max, 1) });
+      } catch { /* The calendar remains usable without the archive preset. */ }
+      const selected = offices.find((item) => item.id === linkedOffice);
+      if (!offices.length) return;
+      const linked = !!selected && linkedOffice === selected.id && linkedWork && /^\d{4}-\d{2}-\d{2}$/.test(linkedDay)
         && Number.isFinite(new Date(linkedDay + "T12:00:00Z").getTime());
       const params = new URLSearchParams(location.search);
       const start = params.get("start");
@@ -300,12 +312,12 @@ function Operations() {
       const requestedDays = start && end ? (Date.parse(end) - Date.parse(start)) / 86400000 : 0;
       const dates = linked
         ? { start: linkedDay, end: addDays(linkedDay, 1) }
-        : linkedOffice === selected.id && start && end && /^\d{4}-\d{2}-\d{2}$/.test(start)
+        : selected && linkedOffice === selected.id && start && end && /^\d{4}-\d{2}-\d{2}$/.test(start)
           && /^\d{4}-\d{2}-\d{2}$/.test(end) && requestedDays > 0 && requestedDays <= 366
-          ? { start, end } : periodDates(selected.timezone || moscow, 7);
-      const selection = { office_id: selected.id, status: "", ...dates };
+          ? { start, end } : periodDates(selected?.timezone || moscow, 7);
+      const selection = { office_id: selected?.id ?? "", status: "", ...dates };
       change(selection);
-      await refresh(selection, selected.timezone, linked && linkedWork ? { id: linkedWork, open: true } : undefined);
+      await refresh(selection, selected?.timezone, linked && linkedWork ? { id: linkedWork, open: true } : undefined);
       if (linkedOffice === filterValue.current.office_id && recommendation && window.peiCan("operations.create")) {
         setEditor({ start: filterValue.current.start, recommendation: recommendation.slice(0, 350) });
       }
@@ -396,7 +408,7 @@ function Operations() {
 
   async function generate() {
     const range = { office_id, start, end };
-    if (!valid(range)) return;
+    if (!office_id || !valid(range)) return;
     await mutate<{ count?: number; created_count?: number; created?: unknown[]; works?: unknown[] }>(
       "/api/operations/generate", range, (data) => {
         const count = data.count ?? data.created_count ?? data.created?.length ?? data.works?.length ?? 0;
@@ -410,7 +422,7 @@ function Operations() {
     newWork.current?.focus();
   }
 
-  const workPlaceholder = initialError ? "Не удалось загрузить календарь." : office
+  const workPlaceholder = initialError ? "Не удалось загрузить календарь." : offices?.length
     ? "Загружаем работы…" : offices ? "Добавьте отделение в реестр, чтобы планировать работы." : "Загружаем отделения…";
   const templatePlaceholder = initialError ? "Шаблоны недоступны." : calendar ? "Нет шаблонов для этого отделения."
     : offices && !office ? "Нет отделений." : "Загружаем шаблоны…";
@@ -425,8 +437,8 @@ function Operations() {
     {inbox && <Inbox key={office_id} notices={inbox.notices} zone={zone} error={inbox.error} openWork={openWork} markRead={markRead} />}
     <section className="card operations-filters" aria-label="Фильтры календаря">
       <form id="work-filters" className="operations-filter-grid" onSubmit={(event) => { event.preventDefault(); show(filters); }}>
-        <SearchableSelect label="Отделение" id="operations-office" disabled={!office} value={office_id}
-          onChange={changeOffice} options={(offices ?? []).map((item) => ({ value: item.id, label: item.name || item.id }))} />
+        <SearchableSelect label="Отделение" id="operations-office" disabled={!offices?.length} value={office_id}
+          onChange={changeOffice} options={[{ value: "", label: "Все доступные отделения" }, ...(offices ?? []).map((item) => ({ value: item.id, label: item.name || item.id }))]} />
         <label className="field">С даты<input name="start" id="operations-start" type="date" required value={start}
           onChange={(event) => change({ ...filters, start: event.target.value })} /></label>
         <label className="field">До даты<input name="end" id="operations-end" type="date" required value={end}
@@ -439,7 +451,7 @@ function Operations() {
           <option value="">Все статусы</option><option value="overdue">Просрочено</option><option value="due_soon">Срок в течение суток</option>
           {Object.entries(statusNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
-        <button className="button button-subtle" disabled={!office}>Показать</button>
+        <button className="button button-subtle" disabled={!offices?.length}>Показать</button>
       </form>
       <div className="operations-filter-foot">
         <p className="operations-hint">Конечная дата не включается. <span id="operations-zone">{calendar && `Часовой пояс: ${zone}.`}</span></p>
@@ -450,16 +462,15 @@ function Operations() {
               change(selection);
               show(selection);
             }}>{label}</button>)}
+          {demoPeriod && <button className="button button-subtle" type="button" onClick={() => { const selection = { ...filters, ...demoPeriod }; change(selection); show(selection); }}>Период демо</button>}
         </div>
       </div>
     </section>
     <p className="operations-message" id="operations-message" role="status" hidden={!message} data-error={message?.error}>{message?.text}</p>
     {editor && <WorkEditor editor={editor} office={office_id} mutate={mutate} close={closeEditor} />}
-    <div className="operations-layout">
-      <WorkListing calendar={calendar} busy={loading} placeholder={workPlaceholder} mutate={mutate} onComplete={complete} />
-      <Templates key={office_id} templates={calendar?.templates ?? []} placeholder={templatePlaceholder} office={office_id}
-        start={start} mutate={mutate} generate={generate} />
-    </div>
+    <nav className="operations-periods" aria-label="Разделы работ">{([["calendar", "Календарь"], ["list", "Список"], ["templates", "Повторяющиеся"], ["acceptance", "Ожидают приёмки"], ["effect", "Проверка эффекта"]] as [WorkView, string][]).map(([key, label]) => <button key={key} type="button" className="button button-subtle" aria-pressed={view === key} onClick={() => setView(key)}>{label}</button>)}</nav>
+    {view === "templates" ? office_id ? <Templates key={office_id} templates={calendar?.templates ?? []} placeholder={templatePlaceholder} office={office_id} start={start} mutate={mutate} generate={generate} /> : <p>Выберите отделение, чтобы открыть его шаблоны.</p> :
+      <WorkListing calendar={calendar} busy={loading} placeholder={workPlaceholder} mutate={mutate} onComplete={complete} view={view} offices={offices ?? []} />}
   </div>;
 }
 

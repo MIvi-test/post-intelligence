@@ -29,6 +29,35 @@ class OperationsTest(unittest.TestCase):
                 store.create_work({**payload, "title": "Другая работа"}, "operator")
             self.assertEqual(len(store.list_work(office_id="A")), 1)
 
+    def test_network_calendar_limits_rows_to_actor_scope(self):
+        from pathlib import Path
+        from backend.analytics.archive import DemoArchive
+        from demo.access import Actor
+        from demo.energy_web import REQUEST_ACTOR, WebDemo
+
+        path = Path(__file__).resolve().parents[2] / "dataset" / "pei-demo-2026q3-v1.zip"
+        with DemoArchive(path) as archive:
+            app = WebDemo(archive, database=self.database)
+            try:
+                offices = app.operations_offices()["offices"][:2]
+                self.assertEqual(len(offices), 2)
+                for office in offices:
+                    app.operations.create_work({"office_id": office["id"], "work_type": "repair", "title": "Проверка",
+                                                "planned_at": "2026-11-28T09:00:00+03:00",
+                                                "due_at": "2026-11-28T12:00:00+03:00"}, "operator")
+                query = {"start": ["2026-11-28"], "end": ["2026-11-29"]}
+                self.assertEqual(len(app.work_list(query)["works"]), 2)
+                token = REQUEST_ACTOR.set(Actor("employee", "employee", office_id=offices[0]["id"]))
+                try:
+                    result = app.work_list(query)["works"]
+                    self.assertEqual([row["office_id"] for row in result], [offices[0]["id"]])
+                    with self.assertRaises(PermissionError):
+                        app.work_list({**query, "office_id": [offices[1]["id"]]})
+                finally:
+                    REQUEST_ACTOR.reset(token)
+            finally:
+                app.close()
+
     def test_work_transitions_history_and_calendar_indicators(self):
         with self.open_store() as store:
             work = store.create_work({
