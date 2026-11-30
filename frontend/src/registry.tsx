@@ -210,6 +210,7 @@ function App() {
     }),
     [page, setPage] = useState(0),
     [rows, setRows] = useState<Office[]>([]),
+    [loadedQuery, setLoadedQuery] = useState<string | null>(null),
     [total, setTotal] = useState(0),
     [selected, setSelected] = useState<Detail | null>(null),
     [mode, setMode] = useState<"create" | "update" | null>(null),
@@ -254,9 +255,11 @@ function App() {
   });
   if (!applied.status || applied.status === "archived")
     params.set("include_archived", "1");
+  const exportQuery = params.toString();
   useEffect(() => {
     if (!ready) return;
     const id = ++listRequest.current;
+    setLoadedQuery(null);
     const query = new URLSearchParams(params);
     query.set("offset", String(page * pageSize));
     query.set("limit", String(pageSize));
@@ -269,6 +272,7 @@ function App() {
         }
         setRows(d.offices);
         setTotal(d.total);
+        setLoadedQuery(exportQuery);
         setMessage("");
       })
       .catch((e) => {
@@ -431,10 +435,10 @@ function App() {
           <header className="registry-header">
             <h2>Реестр</h2>
             <span className="registry-count">{total || ""}</span>
-            {ready && (
+            {loadedQuery === exportQuery && (
               <a
                 className="button button-subtle"
-                href={`/api/registry-export?${params}`}
+                href={`/api/registry-export?${exportQuery}`}
                 download
               >
                 Скачать выборку CSV
