@@ -70,3 +70,11 @@
 .operations-inbox .operations-actions { justify-content: flex-start; }
 .operations-inbox .operations-template-list:empty { margin: 0; }
 .operations-work:focus { outline: .15rem solid var(--focus); outline-offset: .15rem; }
+
+.operations-checklist {
+  display: grid; gap: .45rem; padding: .55rem .7rem; border: 1px solid var(--border);
+}
+.operations-checklist label { display: flex; align-items: start; gap: .45rem; }
+.operations-checklist input { width: auto; min-height: 0; margin: .2rem 0 0; accent-color: var(--purple); }
+.operations-completion textarea { width: 100%; font: inherit; color: var(--ink); background: var(--paper); }
+.operations-completion-evidence .button { margin-top: .35rem; }

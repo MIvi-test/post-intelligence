@@ -178,6 +178,96 @@ function buildTransition(work) {
   return panel;
 }
 
+function readCompletionPhoto(file) {
+  if (file.size > 4 * 1024 * 1024) throw new Error("Выберите фото размером до 4 МБ.");
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(",", 2)[1]);
+    reader.onerror = () => reject(new Error("Не удалось прочитать фото."));
+    reader.readAsDataURL(file);
+  });
+}
+
+function buildCompletion(work) {
+  if (!work.completion_checklist?.length) return null;
+  const panel = element("details", "operations-transition operations-completion");
+  const form = element("form");
+  const checklist = element("fieldset", "operations-checklist");
+  checklist.append(element("legend", "", "Чек-лист выполнения"));
+  for (const entry of work.completion_checklist) {
+    const label = element("label");
+    const checkbox = element("input");
+    checkbox.type = "checkbox";
+    checkbox.name = "checked";
+    checkbox.value = entry.id;
+    checkbox.required = true;
+    label.append(checkbox, " ", entry.label);
+    checklist.append(label);
+  }
+  const photoLabel = element("label", "field", "Фото результата (JPEG или PNG, до 4 МБ)");
+  const photo = element("input");
+  photo.type = "file";
+  photo.accept = "image/jpeg,image/png";
+  photo.setAttribute("capture", "environment");
+  photo.required = true;
+  photoLabel.append(photo);
+  const noteLabel = element("label", "field", "Комментарий");
+  const note = element("textarea");
+  note.required = true;
+  note.maxLength = 400;
+  note.rows = 3;
+  noteLabel.append(note);
+  const status = element("p", "operations-hint");
+  status.setAttribute("role", "status");
+  const submit = element("button", "button button-primary", "Отправить на проверку");
+  submit.type = "submit";
+  form.append(checklist, photoLabel, noteLabel, submit, status);
+  panel.append(element("summary", "", "Отчёт о выполнении"), form);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    submit.disabled = true;
+    status.textContent = "Отправляем отчёт…";
+    try {
+      const image = await readCompletionPhoto(photo.files[0]);
+      try {
+        await request("/api/operations/complete", {
+          id: work.id, expected_version: work.version, checked: new FormData(form).getAll("checked"),
+          note: note.value.trim(), photo_base64: image,
+        });
+      } catch (error) {
+        if (error instanceof TypeError) {
+          throw new Error("Не удалось подтвердить отправку. Проверьте связь и повторите запрос.");
+        }
+        throw error;
+      }
+      report("Отчёт сохранён. Работа передана на проверку.");
+      try {
+        await refresh();
+        $("work-" + work.id)?.focus();
+      } catch {
+        status.textContent = "Отчёт сохранён. Обновите страницу, чтобы увидеть статус.";
+      }
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  return panel;
+}
+
+function renderCompletionEvidence(completion) {
+  const section = element("div", "operations-completion-evidence");
+  const checklist = element("ul", "operations-events");
+  checklist.append(...completion.checklist.map(({label}) => element("li", "", label)));
+  const link = element("a", "button button-subtle", "Открыть фото результата");
+  link.href = completion.photo_url;
+  link.target = "_blank";
+  link.rel = "noopener";
+  section.append(checklist, link);
+  return section;
+}
+
 function buildHistory(work) {
   const panel = element("details", "operations-transition");
   const content = element("div", "operations-history");
@@ -194,6 +284,7 @@ function buildHistory(work) {
         const item = element("li", "", (statusNames[event.status] || event.status) + " · "
           + localTime(event.recorded_at, {date: true}) + " · " + event.actor);
         if (event.note) item.append(element("p", "operations-hint", event.note));
+        if (event.completion) item.append(renderCompletionEvidence(event.completion));
         list.append(item);
       }
       content.replaceChildren(list);
@@ -388,6 +479,8 @@ function renderWork(work) {
   row.append(content, states);
   const transition = buildTransition(work);
   const lower = element("div", "operations-work-actions");
+  const completion = buildCompletion(work);
+  if (completion) lower.append(completion);
   if (transition) lower.append(transition);
   lower.append(buildHistory(work));
   if (work.status === "verified") lower.append(buildSavings(work));
@@ -666,7 +759,7 @@ async function initialize() {
     if (card) {
       card.focus({preventScroll: true});
       card.scrollIntoView({block: "center"});
-      const details = card.querySelector("details");
+      const details = card.querySelector(".operations-completion") || card.querySelector("details");
       if (details) details.open = true;
     } else report("Работа отсутствует в календаре выбранного отделения.", true);
   }

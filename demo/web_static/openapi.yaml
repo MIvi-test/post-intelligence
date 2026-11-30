@@ -1083,6 +1083,55 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/operations/complete:
+    post:
+      tags: [Эксплуатация]
+      operationId: completeWorkWithReport
+      summary: Отправить чек-лист, фото и комментарий на проверку
+      description: Для работы в статусе in_progress. Повтор идентичного отчёта с исходной версией работы возвращает её текущую карточку.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, expected_version, note, checked, photo_base64]
+              properties:
+                id: {type: string}
+                expected_version: {type: integer, minimum: 1}
+                note: {type: string, minLength: 1, maxLength: 400}
+                checked: {type: array, minItems: 2, maxItems: 2, uniqueItems: true, items: {type: string, enum: [task_done, result_checked]}}
+                photo_base64: {type: string, contentEncoding: base64, description: Один кадр JPEG или PNG до 4 МБ и 16 Мп.}
+      responses:
+        '200':
+          description: Карточка работы с записью о завершении
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/WorkCard'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/operations/{work_id}/photo/{version}:
+    get:
+      tags: [Эксплуатация]
+      operationId: getWorkCompletionPhoto
+      summary: Открыть фото из отчёта о выполнении
+      parameters:
+        - {name: work_id, in: path, required: true, schema: {type: string}}
+        - {name: version, in: path, required: true, schema: {type: integer, minimum: 1}}
+      responses:
+        '200':
+          description: Фото завершения работы
+          content:
+            image/jpeg: {}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /api/operations/templates:
     get:
       tags:
@@ -1969,6 +2018,25 @@ components:
         - label
         - expected_version
         - options
+    CompletionCheck:
+      type: object
+      required: [id, label]
+      properties:
+        id: {type: string, enum: [task_done, result_checked]}
+        label: {type: string}
+    WorkEvent:
+      type: object
+      properties:
+        version: {type: integer, minimum: 1}
+        actor: {type: string}
+        recorded_at: {type: string, format: date-time}
+        note: {type: [string, 'null']}
+        completion:
+          type: object
+          required: [checklist, photo_url]
+          properties:
+            checklist: {type: array, items: {$ref: '#/components/schemas/CompletionCheck'}}
+            photo_url: {type: string}
     Work:
       type: object
       properties:
@@ -1986,6 +2054,7 @@ components:
         version: {type: integer, minimum: 1}
         overdue: {type: boolean}
         due_soon: {type: boolean}
+        completion_checklist: {type: array, items: {$ref: '#/components/schemas/CompletionCheck'}}
         allowed_transitions: {type: array, items: {type: string, enum: [planned, assigned, accepted, in_progress, completed,
               verified, rejected, cancelled]}}
       required:
@@ -2002,7 +2071,7 @@ components:
       type: object
       properties:
         work: {$ref: '#/components/schemas/Work'}
-        history: {type: array, items: {type: object}}
+        history: {type: array, items: {$ref: '#/components/schemas/WorkEvent'}}
       required:
         - work
         - history

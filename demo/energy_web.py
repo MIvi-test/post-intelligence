@@ -54,6 +54,7 @@ from demo.simulation_lab import compare_aging, compare_crews
 from demo.simulation_modernization import compare_modernization
 from demo.simulation_monte_carlo import compare_recovery
 from demo.simulation_office import OfficeSimulation, ReplayUnavailable, replay_office_run
+from demo.work_evidence import completion_checklist, prepare_completion
 from demo.workflow_bridge import archive_rows
 from demo.workflow_hourly import prepare_hourly, report_hourly, run_hourly
 from demo.workflow_monthly import prepare_monthly, report_monthly, run_monthly
@@ -695,11 +696,45 @@ class WebDemo:
             raise ValueError("Неверный идентификатор уведомления.")
         return self.work_notifications(payload["office_id"], read_id=notice)
 
+    @staticmethod
+    def _may_read_completion(work):
+        actor = REQUEST_ACTOR.get()
+        return actor is None or actor.role != "employee" or work["assignee"] == actor.username
+
     def work_card(self, work_id):
         row = self.operations.get_work(work_id)
         office = self._work_office(row["office_id"])
-        return {"work": self._work_rights(row, office), "history": self.operations.history(work_id),
+        history = self.operations.history(work_id)
+        if self._may_read_completion(row):
+            reports = self.operations.completion_reports(work_id)
+            for event in history:
+                version = event["version"]
+                if version in reports:
+                    event["completion"] = {"checklist": reports[version],
+                                           "photo_url": f"/api/operations/{work_id}/photo/{version}"}
+        return {"work": self._work_rights(row, office), "history": history,
                 "savings": self.savings_verification.get(work_id)}
+
+    def complete_work(self, payload):
+        work_id = payload["id"]
+        if not isinstance(work_id, str) or not work_id:
+            raise ValueError("Укажите идентификатор работы.")
+        row = self.operations.get_work(work_id)
+        self._work_office(row["office_id"], writing=True, action="operations.work")
+        if not self._may_read_completion(row):
+            raise PermissionError("Сотрудник может выполнять только назначенные ему работы.")
+        checklist, note, photo = prepare_completion(payload)
+        self.operations.complete_with_report(
+            work_id, payload["expected_version"], self._actor_name(), checklist=checklist, note=note, photo=photo,
+        )
+        return self.work_card(work_id)
+
+    def work_photo(self, work_id, version):
+        work = self.operations.get_work(work_id)
+        self._work_office(work["office_id"])
+        if not self._may_read_completion(work):
+            raise PermissionError("Фото доступно исполнителю и ответственным в области ОПС.")
+        return self.operations.completion_photo(work_id, version)
 
     def work_savings(self, payload):
         row = self.operations.get_work(payload["id"])
@@ -740,7 +775,10 @@ class WebDemo:
             if actor is not None and actor.role == "employee" and row["assignee"] != actor.username:
                 continue
             allowed.append(status)
-        return {**row, "allowed_transitions": allowed}
+        result = {**row, "allowed_transitions": allowed}
+        if "completed" in allowed:
+            result["completion_checklist"] = completion_checklist()
+        return result
 
     def transition_work(self, payload):
         work_id = payload["id"]
@@ -1092,7 +1130,12 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/operations/templates":
                 self._json(HTTPStatus.OK, self.server.app.work_templates(query))
             elif path.startswith("/api/operations/"):
-                self._json(HTTPStatus.OK, self.server.app.work_card(unquote(path.removeprefix("/api/operations/"))))
+                work_id, separator, version = path.removeprefix("/api/operations/").partition("/photo/")
+                if separator:
+                    photo = self.server.app.work_photo(unquote(work_id), int(version))
+                    self._send(HTTPStatus.OK, photo, "image/jpeg")
+                else:
+                    self._json(HTTPStatus.OK, self.server.app.work_card(unquote(work_id)))
             elif path == "/api/registry":
                 self._json(HTTPStatus.OK, self.server.app.registry_list(query))
             elif path == "/api/registry-export":
@@ -1165,6 +1208,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/registry/create": app.create_office, "/api/registry/update": app.update_office,
                     "/api/operations/notifications/read": app.read_work_notification,
                     "/api/operations/create": app.create_work, "/api/operations/transition": app.transition_work,
+                    "/api/operations/complete": app.complete_work,
                     "/api/operations/savings": app.work_savings,
                     "/api/incidents/register": app.incidents.register, "/api/incidents/work": app.incidents.create_work,
                     "/api/demo/anomalies": app.daily_diagnosis,
