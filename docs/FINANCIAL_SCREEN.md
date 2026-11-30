@@ -1,0 +1,7 @@
+﻿# Financial network screen
+
+The screen uses `GET /api/financial?resource=electricity&start=YYYY-MM-DD&end=YYYY-MM-DD`, with a half-open interval no longer than 366 days. Omitted dates use the latest quarter of the demo archive. Open `/financial` after starting the demo. Access is limited to the caller's authorized offices.
+
+The detector uses the synthetic archive, its historical regression and its episode rules. The ruble total sums only episode costs; an office total is unavailable when any day lacks a validated comparison or an episode lacks a tariff. The known subtotal includes only complete offices, and is not a network total when coverage is incomplete. Training and validation periods, tariffs, model version and archive evidence accompany the drill-down. The estimate covers the variable component and is not a bill.
+
+Work savings include only frozen `assessed` records from `approved_import` after a verified work, for the selected resource and authorized office, whose entire post-period lies in the selected window. Synthetic previews are excluded. Assessments whose post-periods overlap within one office/resource are all excluded, as are repeated work IDs. Signed savings are retained; negative values indicate higher consumption. The base period, import and tariff provenance remain attached. This is an assessment from uploaded data, not proof of causation. Model excess and assessed savings are never netted or added together.

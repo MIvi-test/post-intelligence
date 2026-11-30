@@ -231,3 +231,13 @@ class SavingsVerification:
                 (work["id"], office["id"], resource, result["start"], result["end"], serialized),
             )
         return json.loads(serialized)
+
+    def list_for_offices(self, office_ids):
+        """Return frozen assessments only for an already-authorized office scope."""
+        ids = list(set(office_ids))
+        if not ids:
+            return []
+        rows = self.db.execute(
+            "SELECT assessment FROM operations_savings WHERE office_id = ANY(%s)", (ids,),
+        ).fetchall()
+        return [row["assessment"] for row in rows]
