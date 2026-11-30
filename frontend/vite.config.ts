@@ -5,6 +5,7 @@ import { defineConfig } from "vite";
 const pages = [
   "index",
   "copilot",
+  "financial",
   "geography-import",
   "automation",
   "operations",

@@ -41,6 +41,7 @@ const NAV_GROUPS = [
   {
     title: "Аналитика и модели",
     items: [
+      { href: "/financial", label: "Финансы сети", icon: "portfolio", permission: "energy.read", match: (p) => p === "/financial" },
       { href: "/savings-portfolio", label: "Портфель экономии", icon: "portfolio", match: (p) => p === "/savings-portfolio" },
       { href: "/simulation", label: "Симуляция", icon: "simulation", match: (p) => p === "/simulation" || p.startsWith("/simulation/") },
       { href: "/navigation", label: "Маршрут бригады", icon: "navigation", match: (p) => p === "/navigation" },

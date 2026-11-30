@@ -159,6 +159,7 @@ function WorkDraft({ action, office, offices, listId }: {
   const [link, setLink] = useState("");
   const form = useRef<HTMLFormElement>(null);
   const creating = useRef(false);
+  const requestId = useRef<string | null>(null);
   async function create() {
     if (creating.current || !form.current?.reportValidity()) return;
     creating.current = true;
@@ -166,6 +167,7 @@ function WorkDraft({ action, office, offices, listId }: {
     new FormData(form.current).forEach((value, key) => {
       data[key] = value;
     });
+    data.request_id = requestId.current ??= crypto.randomUUID();
     setBusy(true);
     setError("");
     try {
@@ -191,19 +193,22 @@ function WorkDraft({ action, office, offices, listId }: {
   return (
     <section className="copilot-notes">
       <h4>Черновик работы</h4>
-      <form ref={form} onChange={() => setConfirming(false)} onSubmit={(event) => {
+      <form ref={form} onChange={() => {
+        requestId.current = null;
+        setConfirming(false);
+      }} onSubmit={(event) => {
         event.preventDefault();
         if (event.currentTarget.reportValidity()) setConfirming(true);
       }}>
         <div className="copilot-fields">
           <label className="field">Отделение
-            <input name="office_id" list={listId} required defaultValue={office} />
+            <input name="office_id" list={listId} required defaultValue={office} readOnly={busy} />
             <datalist id={listId}>
               {offices.map((row) => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}
             </datalist>
           </label>
           <label className="field">Вид работы
-            <select name="work_type" defaultValue="diagnosis">
+            <select name="work_type" defaultValue="diagnosis" disabled={busy}>
               <option value="diagnosis">Диагностика</option>
               <option value="inspection">Осмотр</option>
               <option value="maintenance">Обслуживание</option>
@@ -213,11 +218,11 @@ function WorkDraft({ action, office, offices, listId }: {
               <option value="modernization">Модернизация</option>
             </select>
           </label>
-          <label className="field">Название<input name="title" required maxLength={160} defaultValue={action.slice(0, 160)} /></label>
-          <label className="field">Описание<input name="description" maxLength={400} defaultValue={action.slice(0, 400)} /></label>
-          <label className="field">Начало<input name="planned_at" type="datetime-local" required /></label>
-          <label className="field">Срок<input name="due_at" type="datetime-local" required /></label>
-          <label className="field">Исполнитель<input name="assignee" maxLength={120} /></label>
+          <label className="field">Название<input name="title" required maxLength={160} defaultValue={action.slice(0, 160)} readOnly={busy} /></label>
+          <label className="field">Описание<input name="description" maxLength={400} defaultValue={action.slice(0, 400)} readOnly={busy} /></label>
+          <label className="field">Начало<input name="planned_at" type="datetime-local" required readOnly={busy} /></label>
+          <label className="field">Срок<input name="due_at" type="datetime-local" required readOnly={busy} /></label>
+          <label className="field">Исполнитель<input name="assignee" maxLength={120} readOnly={busy} /></label>
         </div>
         {!confirming && <button className="button button-primary" type="submit">Проверить и продолжить</button>}
         {confirming && <div>

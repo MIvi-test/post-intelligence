@@ -231,15 +231,17 @@ function Chart({
 }
 function RoadMap({ roads, route }: { roads: Roads; route: Route | null }) {
   const el = useRef<HTMLDivElement>(null);
+  const [tileFailed, setTileFailed] = useState(false);
   useEffect(() => {
     if (!el.current || !roads.offices.length) return;
+    setTileFailed(false);
     const map = L.map(el.current);
     if (roads.tile_url)
       L.tileLayer(roads.tile_url, {
         attribution:
           '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
         maxZoom: 19,
-      }).addTo(map);
+      }).on("tileerror", () => setTileFailed(true)).addTo(map);
     else
       map.attributionControl.addAttribution(
         '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
@@ -267,7 +269,12 @@ function RoadMap({ roads, route }: { roads: Roads; route: Route | null }) {
     };
   }, [roads, route]);
   return (
-    <div ref={el} className="road-map" aria-label="Дорожная карта отделений" />
+    <>
+      <div ref={el} className="road-map" aria-label="Дорожная карта отделений" />
+      {tileFailed && (
+        <p className="map-note" role="status">Часть подложки недоступна. Точки ОПС и рассчитанная линия остаются на карте.</p>
+      )}
+    </>
   );
 }
 function App() {
@@ -350,7 +357,7 @@ function App() {
             !d.offices.length
               ? "Реальные координаты отделений не загружены."
               : !d.routing_enabled
-                ? "Дорожный граф недоступен; построение маршрута отключено."
+                ? "Сервис OSRM не настроен. Доступны точки и источники координат."
                 : "Выберите от двух до восьми отделений по порядку. Первое и последнее останутся началом и концом маршрута.",
           );
         }
@@ -813,6 +820,9 @@ function App() {
                 <summary>
                   Координаты и источники ({localRoads.offices.length})
                 </summary>
+                <p className="map-note">
+                  Источник координат указан для {localRoads.offices.filter((office) => office.geography_source).length} из {localRoads.offices.length} ОПС.
+                </p>
                 <div className="table-wrap" tabIndex={0}>
                   <table>
                     <thead>

@@ -232,12 +232,15 @@ class SavingsVerification:
             )
         return json.loads(serialized)
 
-    def list_for_offices(self, office_ids):
-        """Return frozen assessments only for an already-authorized office scope."""
-        ids = list(set(office_ids))
-        if not ids:
+    def list_for_offices(self, office_ids, resource, start, end):
+        """Return frozen assessments on verified works within an authorized window."""
+        if not office_ids:
             return []
         rows = self.db.execute(
-            "SELECT assessment FROM operations_savings WHERE office_id = ANY(%s)", (ids,),
+            """SELECT s.assessment, w.title, w.planned_day FROM operations_savings AS s
+               JOIN operations_work AS w ON w.id = s.work_id AND w.office_id = s.office_id
+               WHERE s.office_id = ANY(%s) AND s.resource = %s AND w.status = 'verified'
+                 AND s.period_start >= %s AND s.period_end <= %s""",
+            (office_ids, resource, start, end),
         ).fetchall()
-        return [row["assessment"] for row in rows]
+        return [{**row["assessment"], "work_title": row["title"], "planned_day": row["planned_day"]} for row in rows]
