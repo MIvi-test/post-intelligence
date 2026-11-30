@@ -235,7 +235,6 @@ function Settings() {
               <label className="field">
                 Ключ
                 <input
-                  placeholder="Например, building_types"
                   value={dictionary.key}
                   onChange={(event) =>
                     setDictionary({ ...dictionary, key: event.target.value })
@@ -249,7 +248,6 @@ function Settings() {
               <label className="field">
                 Название
                 <input
-                  placeholder="Например, Тип здания"
                   value={dictionary.label}
                   onChange={(event) =>
                     setDictionary({ ...dictionary, label: event.target.value })
@@ -303,7 +301,6 @@ function Settings() {
               <label className="field">
                 Ключ
                 <input
-                  placeholder="Например, floor_count"
                   value={field.key}
                   onChange={(event) =>
                     setField({ ...field, key: event.target.value })
@@ -317,7 +314,6 @@ function Settings() {
               <label className="field">
                 Название
                 <input
-                  placeholder="Например, Количество этажей"
                   value={field.label}
                   onChange={(event) =>
                     setField({ ...field, label: event.target.value })
