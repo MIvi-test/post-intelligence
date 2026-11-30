@@ -1,6 +1,15 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { init } from "./charts";
+import { SearchableSelect } from "./entity-search";
+import {
+  isCalendarDate,
+  periodDays,
+  previousCalendarPeriod,
+  previousYearPeriod,
+  type CalendarPreset,
+} from "./resource-periods";
+import "./resources.css";
 
 declare global {
   interface Window {
@@ -24,6 +33,7 @@ type Period = {
   quantity: string | null;
   variable_charge_rub: string | null;
   unit: string;
+  tariff_ids?: string[];
   issues?: unknown[];
   missing_exact_boundaries?: unknown[];
 };
@@ -45,7 +55,7 @@ type Recommendation = {
 };
 type Report = {
   mode: "monthly" | "hourly";
-  resource: string;
+  resource?: string;
   unit: string;
   current?: Period;
   reference?: Period;
@@ -54,7 +64,7 @@ type Report = {
   comparison?: {
     daily_normalized: boolean;
     quantity_unit: string;
-    quantity: { current: string; reference: string; relative: number | null };
+    quantity: { current: string | null; reference: string | null; relative: number | null };
   };
   analytics?: {
     days: {
@@ -114,6 +124,72 @@ const fmt = (v: string | number | null | undefined, digits = 2) =>
   v == null || v === "" || !Number.isFinite(Number(v))
     ? "—"
     : Number(v).toLocaleString("ru-RU", { maximumFractionDigits: digits });
+const shortDate = new Intl.DateTimeFormat("ru-RU", { timeZone: "UTC" });
+const displayDate = (date: string) => shortDate.format(new Date(date));
+const displayPeriod = (start: string, end: string) =>
+  `${displayDate(start)} — ${displayDate(end)}`;
+const presets: { value: CalendarPreset; label: string }[] = [
+  { value: "month", label: "Прошлый месяц" },
+  { value: "quarter", label: "Прошлый квартал" },
+  { value: "year", label: "Прошлый год" },
+];
+
+function archiveSelection(mode: Selection["mode"]): Selection {
+  return {
+    mode,
+    office_id: "",
+    start: mode === "hourly" ? "2026-07-06" : "2026-08-01",
+    end: mode === "hourly" ? "2026-07-23" : "2026-09-01",
+    resource: "electricity",
+    reference_start: "2025-08-01",
+    reference_end: "2025-09-01",
+    normalize_daily: false,
+  };
+}
+
+function initialSelection(): Selection {
+  const filters = new URLSearchParams(location.search);
+  const defaults = archiveSelection(filters.get("mode") === "hourly" ? "hourly" : "monthly");
+  const resource = filters.get("resource") ?? "";
+  const date = (key: string, fallback: string) => {
+    const value = filters.get(key) ?? "";
+    return isCalendarDate(value) ? value : fallback;
+  };
+  const range = { start: date("start", defaults.start), end: date("end", defaults.end) };
+  const reference = previousYearPeriod(range);
+  return {
+    ...defaults,
+    ...range,
+    office_id: filters.get("office_id") ?? "",
+    resource: defaults.mode === "monthly" && Object.hasOwn(names, resource) ? resource : defaults.resource,
+    reference_start: date("reference_start", isCalendarDate(reference.start) ? reference.start : defaults.reference_start),
+    reference_end: date("reference_end", isCalendarDate(reference.end) ? reference.end : defaults.reference_end),
+    normalize_daily: filters.get("normalize_daily") === "true",
+  };
+}
+
+function periodError(start: string, end: string) {
+  if (!isCalendarDate(start) || !isCalendarDate(end)) return "Укажите обе даты.";
+  const days = periodDays(start, end);
+  if (days <= 0) return "Конец периода должен быть позже начала.";
+  if (days > 366) return "Период должен быть не длиннее 366 дней.";
+  return "";
+}
+
+function archiveNotice(report: Report) {
+  if (report.reason === "resource_not_applicable")
+    return "Этот ресурс не учитывается для выбранного отделения.";
+  if (report.reason === "no_primary_cumulative_meter")
+    return "Для этого периода нет основного прибора.";
+  if (report.mode === "hourly" && !report.analytics?.days.some((day) => day.quantity != null))
+    return "За этот период нет интервальных показаний. Можно проверить месячные данные.";
+  const account = report.mode === "monthly" ? report.current : report.accounting;
+  if (account?.quantity == null) return "В показаниях есть пропуски. Итог за весь период неизвестен.";
+  if (report.mode === "monthly" && report.reference?.quantity == null)
+    return "За период сравнения недостаточно показаний.";
+  return "";
+}
+
 const origin = (source: string) =>
   (
     ({ manual: "Ручной ввод", file: "Показания из файла" }) as Record<
@@ -121,12 +197,13 @@ const origin = (source: string) =>
       string
     >
   )[source] || "Синтетические данные";
-async function request<T>(path: string, payload?: unknown): Promise<T> {
+async function request<T>(path: string, payload?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(
     path,
     payload === undefined
-      ? {}
+      ? { signal }
       : {
+          signal,
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
@@ -151,11 +228,63 @@ function encodeFile(
     reader.readAsDataURL(file);
   });
 }
+function ReportTable({ report, selection }: { report: Report; selection: Selection }) {
+  const monthly = report.mode === "monthly";
+  const quantityUnit = unit(report.comparison?.quantity_unit || report.unit || "kWh");
+  const rows = [
+    { label: "Выбранный период", row: report.current, compared: report.comparison?.quantity.current },
+    { label: "Период сравнения", row: report.reference, compared: report.comparison?.quantity.reference },
+  ];
+  return (
+    <details className="resources-chart-data">
+      <summary>{monthly ? "Показания и переменные начисления по периодам" : "Суточные значения в таблице"}</summary>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">{monthly ? "Период (конец не включён)" : "Дата"}</th>
+              <th scope="col" className="numeric">Расход, {quantityUnit}</th>
+              <th scope="col" className="numeric">{monthly ? "Переменная часть, ₽" : `База, ${quantityUnit}`}</th>
+              {monthly && <th scope="col">Тарифы</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {monthly ? rows.map(({ label, row, compared }, index) => {
+              const fallbackStart = index === 0 ? selection.start : selection.reference_start;
+              const fallbackEnd = index === 0 ? selection.end : selection.reference_end;
+              return (
+                <tr key={label}>
+                  <th scope="row">{label}<br />{displayPeriod(row?.start ?? fallbackStart, row?.end_exclusive ?? fallbackEnd)}</th>
+                  <td className="numeric">{fmt(report.comparison?.daily_normalized ? compared : row?.quantity)}</td>
+                  <td className="numeric">{fmt(row?.variable_charge_rub)}</td>
+                  <td>{row?.tariff_ids?.join(", ") || "—"}</td>
+                </tr>
+              );
+            }) : report.analytics?.days.map((day) => (
+              <tr key={day.day}>
+                <th scope="row">{displayDate(day.day)}</th>
+                <td className="numeric">{fmt(day.quantity)}</td>
+                <td className="numeric">{fmt(day.expected_quantity)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
+}
+
 function Chart({ report }: { report: Report }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!ref.current) return;
     const chart = init(ref.current);
+    const quantityUnit = unit(report.comparison?.quantity_unit || report.unit);
+    const tooltip = {
+      trigger: "axis" as const,
+      renderMode: "richText" as const,
+      valueFormatter: (value: unknown) => typeof value === "number" ? `${fmt(value)} ${quantityUnit}` : "Нет показаний",
+    };
     if (report.mode === "monthly") {
       const points = [report.reference, report.current];
       const values = points.map((p, i) => {
@@ -167,15 +296,16 @@ function Chart({ report }: { report: Report }) {
         return value == null ? null : Number(value);
       });
       chart.setOption({
-        tooltip: { trigger: "axis", renderMode: "richText" },
+        tooltip,
         grid: { left: 130, right: 25, top: 20, bottom: 35 },
-        xAxis: { type: "value" },
+        xAxis: { type: "value", axisLabel: { formatter: (value: number) => fmt(value) } },
         yAxis: {
           type: "category",
           data: ["Период сравнения", "Выбранный период"],
         },
         series: [
           {
+            name: "Расход",
             type: "bar",
             data: values,
             itemStyle: { color: "#8060bc" },
@@ -186,14 +316,14 @@ function Chart({ report }: { report: Report }) {
     } else {
       const days = report.analytics?.days || [];
       chart.setOption({
-        tooltip: { trigger: "axis", renderMode: "richText" },
-        grid: { left: 50, right: 20, top: 20, bottom: 55 },
+        tooltip,
+        grid: { left: 60, right: 20, top: 20, bottom: 70 },
         xAxis: {
           type: "category",
           data: days.map((d) => d.day),
-          axisLabel: { rotate: 45 },
+          axisLabel: { rotate: 45, formatter: displayDate },
         },
-        yAxis: { type: "value" },
+        yAxis: { type: "value", axisLabel: { formatter: (value: number) => fmt(value) } },
         series: [
           {
             name: "База",
@@ -216,10 +346,10 @@ function Chart({ report }: { report: Report }) {
         ],
       });
     }
-    const resize = () => chart.resize();
-    window.addEventListener("resize", resize);
+    const observer = new ResizeObserver(() => chart.resize());
+    observer.observe(ref.current);
     return () => {
-      window.removeEventListener("resize", resize);
+      observer.disconnect();
       chart.dispose();
     };
   }, [report]);
@@ -232,21 +362,24 @@ function Chart({ report }: { report: Report }) {
           ? "Сравнение потребления по периодам"
           : "Суточное потребление и база в закрытые часы"
       }
-      style={{ height: 280, width: "100%" }}
+      className="resources-chart"
     />
   );
 }
 function App() {
-  const [selection, setSelection] = useState<Selection>({
-    mode: "monthly",
-    office_id: "",
-    start: "2026-08-01",
-    end: "2026-09-01",
-    resource: "electricity",
-    reference_start: "2025-08-01",
-    reference_end: "2025-09-01",
-    normalize_daily: false,
-  });
+  const [selection, setSelection] = useState(initialSelection);
+  const [catalogRetry, retryCatalog] = useState(0);
+  const [reportRetry, retryReport] = useState(0);
+  const [catalogError, setCatalogError] = useState("");
+  const [reportError, setReportError] = useState("");
+  const [linkNotice, setLinkNotice] = useState("");
+  const savedSelection = useRef<Selection | null>(null);
+  const requestController = useRef<AbortController | null>(null);
+  const currentError = periodError(selection.start, selection.end);
+  const referenceError = selection.mode === "monthly"
+    ? periodError(selection.reference_start, selection.reference_end)
+    : "";
+  const valid = Boolean(selection.office_id && !currentError && !referenceError);
   const [offices, setOffices] = useState<Office[]>([]),
     [dataset, setDataset] = useState(""),
     [ready, setReady] = useState(false),
@@ -269,23 +402,21 @@ function App() {
     });
   const filterForm = useRef<HTMLFormElement>(null);
   const reportVersion = useRef(0),
+    savedVersion = useRef(0),
     importVersion = useRef(0),
     historyVersion = useRef(0),
     selectionRef = useRef(selection);
   useEffect(() => {
-    selectionRef.current = selection;
-  }, [selection]);
-  useEffect(() => {
     let active = true;
     (async () => {
-      await window.peiSession;
-      if (!active) return;
-      setPermissions({
-        import: window.peiCan("energy.import"),
-        approve: window.peiCan("energy.approve"),
-        operations: window.peiCan("operations.create"),
-      });
       try {
+        await window.peiSession;
+        if (!active) return;
+        setPermissions({
+          import: window.peiCan("energy.import"),
+          approve: window.peiCan("energy.approve"),
+          operations: window.peiCan("operations.create"),
+        });
         const c = await request<{ offices: Office[]; dataset_id: string }>(
           "/api/offices",
         );
@@ -293,27 +424,67 @@ function App() {
         setOffices(c.offices);
         setDataset(c.dataset_id);
         const office =
-          c.offices.find((o) => o.id === "DEMO-OPS-0012") || c.offices[0];
+          c.offices.find((o) => o.id === selectionRef.current.office_id) ||
+          c.offices.find((o) => o.id === "DEMO-OPS-0012") ||
+          c.offices[0];
+        if (selectionRef.current.office_id && selectionRef.current.office_id !== office?.id)
+          setLinkNotice("Отделение из ссылки недоступно. Проверьте выбранное отделение.");
         if (office) {
           const next = { ...selectionRef.current, office_id: office.id };
           selectionRef.current = next;
           setSelection(next);
-          void calculate(next);
+          setBusy(!periodError(next.start, next.end) &&
+            (next.mode === "hourly" || !periodError(next.reference_start, next.reference_end)));
           void loadHistory(office.id);
         }
+        if (!office) setSelection({ ...selectionRef.current, office_id: "" });
         setReady(true);
       } catch (e) {
-        setNotice((e as Error).message);
+        if (active) setCatalogError((e as Error).message);
       }
     })();
     return () => {
       active = false;
     };
-  }, []);
+  }, [catalogRetry]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const importView = new URLSearchParams(location.search).get("view") === "import";
+    const id = location.hash === "#import" || (!location.hash && importView)
+      ? "reading-import"
+      : location.hash.slice(1);
+    if (id) document.getElementById(id)?.scrollIntoView();
+  }, [ready]);
+
+  useEffect(() => {
+    if (!ready || !valid) return;
+    const url = new URL(location.href);
+    const filters = {
+      ...selection,
+      resource: selection.mode === "hourly" ? "electricity" : selection.resource,
+    };
+    Object.entries(filters).forEach(([key, value]) => url.searchParams.set(key, String(value)));
+    window.history.replaceState(window.history.state, "", url);
+    if (savedSelection.current === selection) return;
+    const version = reportVersion.current;
+    const timer = window.setTimeout(() => {
+      if (version === reportVersion.current) void calculate(selection);
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+      requestController.current?.abort();
+    };
+  }, [ready, valid, selection, reportRetry]);
+
   function update(next: Selection) {
     reportVersion.current++;
+    requestController.current?.abort();
     importVersion.current++;
-    setBusy(false);
+    setBusy(Boolean(next.office_id && !periodError(next.start, next.end) &&
+      (next.mode === "hourly" || !periodError(next.reference_start, next.reference_end))));
+    setReportError("");
+    setLinkNotice("");
     setImportBusy(false);
     selectionRef.current = next;
     setSelection(next);
@@ -322,62 +493,55 @@ function App() {
     setPartial(false);
     setImportStatus("");
     setReport(null);
-    setNotice("Нажмите «Рассчитать», чтобы обновить отчёт.");
+    setNotice("");
     if (next.office_id !== selection.office_id)
       void loadHistory(next.office_id);
   }
   function changeMode(mode: Selection["mode"]) {
-    const next = {
-      ...selection,
-      mode,
-      start: mode === "monthly" ? "2026-08-01" : "2026-07-06",
-      end: mode === "monthly" ? "2026-09-01" : "2026-07-23",
-      reference_start: "2025-08-01",
-      reference_end: "2025-09-01",
-    };
-    update(next);
-    void calculate(next);
+    if (selection.mode !== mode) update({ ...selection, mode });
   }
+
+  function usePreset(preset: CalendarPreset) {
+    const range = previousCalendarPeriod(new Date(), preset);
+    const reference = previousYearPeriod(range);
+    update({
+      ...selection,
+      ...range,
+      reference_start: reference.start,
+      reference_end: reference.end,
+    });
+  }
+
   async function calculate(source: Selection) {
     const stamp = ++reportVersion.current;
+    const controller = new AbortController();
+    requestController.current = controller;
     setBusy(true);
     setNotice("");
+    setReportError("");
     setReport(null);
+    const payload = {
+      ...source,
+      resource: source.mode === "monthly" ? source.resource : "electricity",
+    };
     try {
-      const r = await request<Report>("/api/demo", {
-        ...source,
-        resource: source.mode === "monthly" ? source.resource : "electricity",
-      });
+      const result = await request<Report>("/api/demo", payload, controller.signal);
       if (stamp === reportVersion.current) {
-        setReport(r);
-        setReportSource({
-          ...source,
-          resource: source.mode === "monthly" ? source.resource : "electricity",
-        });
-        setNotice(
-          r.reason === "resource_not_applicable"
-            ? "Выбранный ресурс не учитывается для этого отделения."
-            : r.reason === "no_primary_cumulative_meter"
-              ? "Для этого периода нет основного прибора."
-              : (r.mode === "monthly"
-                    ? r.current?.missing_exact_boundaries
-                    : r.accounting?.issues
-                  )?.length &&
-                  (r.mode === "monthly"
-                    ? r.current?.quantity
-                    : r.accounting?.quantity) == null
-                ? "В показаниях есть пропуски. Итог за весь период неизвестен."
-                : "",
-        );
+        setReport(result);
+        setReportSource(payload);
+        setNotice(archiveNotice(result));
       }
     } catch (e) {
-      if (stamp === reportVersion.current) setNotice((e as Error).message);
+      if (stamp === reportVersion.current && !controller.signal.aborted)
+        setReportError((e as Error).message);
     } finally {
-      if (stamp === reportVersion.current) setBusy(false);
+      if (stamp === reportVersion.current && !controller.signal.aborted) setBusy(false);
     }
   }
+
   async function loadHistory(office: string) {
     const stamp = ++historyVersion.current;
+    setHistory([]);
     setHistoryStatus("Загружаем журнал…");
     try {
       const d = await request<{ imports: ImportEntry[] }>(
@@ -395,7 +559,7 @@ function App() {
     }
   }
   async function previewImport(file?: File, readings?: unknown[]) {
-    if (!filterForm.current?.reportValidity()) return;
+    if (!valid || !filterForm.current?.reportValidity()) return;
     const stamp = ++importVersion.current;
     setPreview(null);
     setPartial(false);
@@ -437,7 +601,7 @@ function App() {
       setManual([]);
       return;
     }
-    if (!filterForm.current?.reportValidity()) return;
+    if (!valid || !filterForm.current?.reportValidity()) return;
     const stamp = ++importVersion.current;
     setPreview(null);
     setImportBusy(true);
@@ -484,7 +648,12 @@ function App() {
       }>("/api/confirm", { token: preview.token, partial });
       if (stamp !== importVersion.current) return;
       if (result.report) {
+        savedVersion.current++;
         reportVersion.current++;
+        requestController.current?.abort();
+        setBusy(false);
+        setReportError("");
+        setNotice(archiveNotice(result.report));
         setReport(result.report);
         setReportSource({ import_token: preview.token });
         setManual([]);
@@ -504,11 +673,14 @@ function App() {
     }
   }
   async function openSaved(token: string) {
+    const requestedSelection = selectionRef.current;
+    const stamp = ++savedVersion.current;
     try {
       const result = await request<{ office_id: string; report: Report }>(
         `/api/imports/${encodeURIComponent(token)}`,
       );
-      if (result.office_id !== selectionRef.current.office_id) return;
+      if (stamp !== savedVersion.current || selectionRef.current !== requestedSelection ||
+          result.office_id !== requestedSelection.office_id) return;
       const r = result.report,
         p = r.mode === "monthly" ? r.current : r.period;
       const next: Selection = {
@@ -521,18 +693,27 @@ function App() {
         reference_end: r.reference?.end_exclusive || "2025-09-01",
         normalize_daily: r.comparison?.daily_normalized === true,
       };
+      savedSelection.current = next;
       update(next);
-      reportVersion.current++;
+      setBusy(false);
       setReport(r);
       setReportSource({ import_token: token });
       setNotice("Открыт сохранённый расчёт из журнала импорта.");
       document.getElementById("overview")?.scrollIntoView();
     } catch (e) {
-      setNotice((e as Error).message);
+      if (stamp === savedVersion.current && selectionRef.current === requestedSelection)
+        setNotice((e as Error).message);
     }
   }
   const account =
       report?.mode === "monthly" ? report.current : report?.accounting,
+    resource = selection.mode === "hourly" ? "electricity" : selection.resource,
+    comparisonUnavailable = report?.mode === "monthly" && report.reference?.quantity == null,
+    status = catalogError || reportError ||
+      (!ready ? "Загружаем отделения…" : !offices.length ? "Нет доступных отделений."
+        : !valid ? "Проверьте даты для расчёта."
+        : busy ? "Обновляем отчёт…"
+        : notice),
     signal = report?.recommendations?.find((c) => c.status === "potential"),
     errors = preview?.issues.some((i) => i.severity === "error"),
     office = offices.find((o) => o.id === selection.office_id);
@@ -540,7 +721,7 @@ function App() {
     <>
       <section className="page-header" id="overview">
         <div>
-          <h1>Энергопотребление</h1>
+          <h1>Потребление и расходы</h1>
           <p>Расход, начисления и отклонения по отделению связи.</p>
         </div>
         <div className="mode-switch" role="group" aria-label="Детализация">
@@ -561,31 +742,24 @@ function App() {
         </div>
       </section>
       <form
-        className="card filter-card"
+        className="card filter-card resources-filter"
         ref={filterForm}
-        onSubmit={(e) => {
-          e.preventDefault();
-          void calculate(selection);
-        }}
+        onSubmit={(e) => e.preventDefault()}
       >
         <div className="filter-grid">
-          <label className="field office-field">
-            Отделение
-            <select
-              required
-              value={selection.office_id}
-              disabled={!ready}
-              onChange={(e) =>
-                update({ ...selection, office_id: e.target.value })
-              }
-            >
-              {offices.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.name} · {o.region_id}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SearchableSelect
+            id="resources-office"
+            label="Отделение"
+            value={selection.office_id}
+            disabled={!ready || !offices.length}
+            placeholder="Поиск по коду или адресу"
+            onChange={(office_id) => update({ ...selection, office_id })}
+            options={offices.map((office) => ({
+              value: office.id,
+              label: `${office.id} · ${office.name}`,
+              search: office.region_id,
+            }))}
+          />
           {selection.mode === "monthly" && (
             <label className="field resource-field">
               Ресурс
@@ -605,9 +779,11 @@ function App() {
           )}
           <fieldset className="date-group">
             <legend>Выбранный период</legend>
-            <div className="date-pair">
+            <div className="date-pair date-field">
               <input
                 aria-label="Начало периода"
+                aria-invalid={Boolean(currentError)}
+                aria-describedby={currentError ? "current-period-error" : undefined}
                 type="date"
                 required
                 value={selection.start}
@@ -618,19 +794,24 @@ function App() {
               <span>—</span>
               <input
                 aria-label="Конец периода"
+                aria-invalid={Boolean(currentError)}
+                aria-describedby={currentError ? "current-period-error" : undefined}
                 type="date"
                 required
                 value={selection.end}
                 onChange={(e) => update({ ...selection, end: e.target.value })}
               />
             </div>
+            {currentError && <p className="empty-message" id="current-period-error">{currentError}</p>}
           </fieldset>
           {selection.mode === "monthly" && (
             <fieldset className="date-group">
               <legend>Период сравнения</legend>
-              <div className="date-pair">
+              <div className="date-pair date-field">
                 <input
                   aria-label="Начало периода сравнения"
+                  aria-invalid={Boolean(referenceError)}
+                  aria-describedby={referenceError ? "reference-period-error" : undefined}
                   type="date"
                   required
                   value={selection.reference_start}
@@ -641,6 +822,8 @@ function App() {
                 <span>—</span>
                 <input
                   aria-label="Конец периода сравнения"
+                  aria-invalid={Boolean(referenceError)}
+                  aria-describedby={referenceError ? "reference-period-error" : undefined}
                   type="date"
                   required
                   value={selection.reference_end}
@@ -649,49 +832,89 @@ function App() {
                   }
                 />
               </div>
+              {referenceError && <p className="empty-message" id="reference-period-error">{referenceError}</p>}
             </fieldset>
           )}
+        </div>
+        <div className="resources-presets" role="group" aria-label="Быстрый выбор периода">
+          {presets.map((preset) => {
+            const range = previousCalendarPeriod(new Date(), preset.value);
+            return (
+              <button
+                key={preset.value}
+                type="button"
+                className="button button-subtle"
+                aria-pressed={range.start === selection.start && range.end === selection.end}
+                onClick={() => usePreset(preset.value)}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
           <button
-            className="button button-primary calculate"
-            disabled={busy || !ready}
+            type="button"
+            className="button button-subtle"
+            onClick={() => update({ ...archiveSelection(selection.mode), office_id: selection.office_id })}
           >
-            Рассчитать
+            Сбросить фильтры
           </button>
         </div>
         <div className="filter-meta">
-          <span>{office?.timezone}</span>
+          {office && <span>Местное время ОПС · {office.timezone}</span>}
           <span>Конечная дата не включается</span>
-          {selection.mode === "monthly" && (
-            <label className="check-label">
-              <input
-                type="checkbox"
-                checked={selection.normalize_daily}
-                onChange={(e) =>
-                  update({ ...selection, normalize_daily: e.target.checked })
-                }
-              />{" "}
-              Сравнивать среднее за день
-            </label>
-          )}
+          <span>Демоархив покрывает ограниченный диапазон дат</span>
           <span>
             {dataset}
             {report &&
               ` · ${origin(report.source.readings === "manual_cumulative_registers" ? "manual" : report.source.data_origin === "uploaded_unverified" ? "file" : "archive")}`}
           </span>
         </div>
+        {selection.mode === "monthly" && (
+          <details className="resources-filter-options">
+            <summary>Параметры сравнения</summary>
+            <label className="check-label">
+              <input
+                type="checkbox"
+                checked={selection.normalize_daily}
+                onChange={(e) => update({ ...selection, normalize_daily: e.target.checked })}
+              />
+              Сравнивать среднее за день
+            </label>
+          </details>
+        )}
       </form>
-      {notice && (
-        <div className="notice" role="status">
-          {notice}
+      {linkNotice && <p className="notice" role="status">{linkNotice}</p>}
+      {status && (
+        <div className="notice resources-report-status" data-tone={catalogError || reportError ? "error" : undefined}>
+          <span role="status">{status}</span>
+          {(catalogError || reportError) && (
+            <button type="button" className="button button-subtle" onClick={() => {
+              if (catalogError) {
+                setCatalogError("");
+                retryCatalog((attempt) => attempt + 1);
+              } else {
+                setReportError("");
+                setBusy(true);
+                retryReport((attempt) => attempt + 1);
+              }
+            }}>
+              Повторить
+            </button>
+          )}
+          {report?.mode === "hourly" && !report.analytics?.days.some((day) => day.quantity != null) && (
+            <button type="button" className="button button-subtle" onClick={() => changeMode("monthly")}>
+              Проверить месячные данные
+            </button>
+          )}
         </div>
       )}
-      <section className="metrics" aria-label="Показатели">
+      <section className="metrics resources-metrics" aria-label="Показатели">
         <article className="card metric">
           <div className="metric-label">Потребление</div>
           <div className="metric-number">
             <strong>{fmt(account?.quantity)}</strong>
             <span>
-              {unit(report?.unit || resourceUnits[selection.resource])}
+              {unit(report?.unit || resourceUnits[resource])}
             </span>
           </div>
           <p className="metric-caption">
@@ -708,9 +931,9 @@ function App() {
           </div>
           <p className="metric-caption">
             {account?.variable_charge_rub == null
-              ? "Переменное начисление неизвестно"
+              ? "Переменная часть неизвестна"
               : report?.reference?.variable_charge_rub != null
-                ? `Период сравнения: ${fmt(report.reference.variable_charge_rub)} ₽`
+                ? `Переменная часть · в периоде сравнения ${fmt(report.reference.variable_charge_rub)} ₽`
                 : "Переменная часть"}
           </p>
         </article>
@@ -734,12 +957,25 @@ function App() {
           </div>
           <p className="metric-caption">
             {selection.mode === "monthly"
-              ? "Относительно периода сравнения"
+              ? selection.normalize_daily
+                ? "По среднему расходу за день"
+                : periodDays(selection.start, selection.end) !== periodDays(selection.reference_start, selection.reference_end)
+                  ? "Периоды разной длительности"
+                  : "Относительно периода сравнения"
               : "Сумма по выявленному эпизоду"}
           </p>
         </article>
+        <article className="card metric resources-completeness">
+          <div className="metric-label">Полнота показаний</div>
+          <div className="metric-number">
+            <strong>{!report ? "—" : account?.quantity == null || comparisonUnavailable ? "Есть пропуски" : "Достаточно"}</strong>
+          </div>
+          <p className="metric-caption">
+            {selection.mode === "monthly" ? "Для сравнения двух периодов" : "Для итога за выбранный период"}
+          </p>
+        </article>
       </section>
-      <div className="analysis-grid">
+      <div className="analysis-grid resources-analysis">
         <section className="card chart-card">
           <div className="section-heading">
             <div>
@@ -750,13 +986,27 @@ function App() {
               </h2>
               <p>
                 {selection.mode === "monthly"
-                  ? `${report?.comparison?.daily_normalized ? "Средний расход за день" : "Потребление"}, ${unit(report?.comparison?.quantity_unit || report?.unit)}`
-                  : "Суточные суммы из почасовых показаний, кВт·ч"}
+                  ? `${selection.normalize_daily ? "Средний расход за день" : names[resource]}, ${unit(report?.comparison?.quantity_unit ?? resourceUnits[resource])}`
+                  : `Суточные суммы из почасовых показаний, кВт·ч${office ? ` · ${office.timezone}` : ""}`}
+              </p>
+              <p>
+                {office?.name}{valid && ` · ${displayPeriod(selection.start, selection.end)}`}
               </p>
             </div>
           </div>
-          {report ? (
-            <Chart report={report} />
+          {report && (report.mode === "monthly" && (report.current?.quantity != null || report.reference?.quantity != null) ||
+            report.mode === "hourly" && report.analytics?.days.some((day) => day.quantity != null)) ? (
+            <>
+              {report.mode === "hourly" && (
+                <p className="legend" aria-label="Легенда графика">
+                  <span>Серый · база</span>
+                  <span>Фиолетовый · расход</span>
+                  <span>Оранжевый · расход выше базы</span>
+                </p>
+              )}
+              <Chart report={report} />
+              <ReportTable report={report} selection={selection} />
+            </>
           ) : (
             <p className="empty-message">
               {busy ? "Выполняется расчёт…" : "Нет данных для отображения."}
@@ -863,7 +1113,8 @@ function App() {
           )}
         </section>
       </div>
-      <section className="card import-card" id="import">
+      <section className="card import-card resources-import-anchor" id="reading-import">
+        <div id="import" />
         <div className="section-heading import-heading">
           <div>
             <h2>Импорт показаний</h2>
@@ -874,7 +1125,7 @@ function App() {
               <button
                 type="button"
                 className="button button-subtle"
-                disabled={!permissions.import || importBusy}
+                disabled={!permissions.import || importBusy || !ready || !valid}
                 onClick={openManual}
               >
                 Ввести вручную
@@ -883,7 +1134,7 @@ function App() {
             <button
               type="button"
               className="button button-subtle"
-              disabled={!permissions.import || importBusy}
+              disabled={!permissions.import || importBusy || !ready || !valid}
               onClick={() => previewImport()}
             >
               Подставить пример
@@ -893,7 +1144,7 @@ function App() {
               <input
                 type="file"
                 accept=".csv,.xlsx"
-                disabled={!permissions.import || importBusy}
+                disabled={!permissions.import || importBusy || !ready || !valid}
                 onChange={(e) => {
                   const f = e.target.files?.[0];
                   if (f) void previewImport(f);
