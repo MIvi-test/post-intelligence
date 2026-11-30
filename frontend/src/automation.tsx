@@ -141,6 +141,7 @@ function Automation() {
   const [officeId, setOfficeId] = useState("");
   const [offices, setOffices] = useState<OfficeOptions["offices"]>([]);
   const [rules, setRules] = useState<Rule[]>([]);
+  const [rulesLoaded, setRulesLoaded] = useState(false);
   const [record, setRecord] = useState<RecordDetails>();
   const [draft, setDraft] = useState(makeDraft);
   const [range, setRange] = useState<Range>({ start: "", end: "" });
@@ -181,12 +182,14 @@ function Automation() {
   }
 
   async function loadRules(id: string) {
+    setRulesLoaded(false);
     setRules([]);
     showRecord();
     const data = await request<{ rules: Rule[] }>(
       api + "?" + new URLSearchParams({ office_id: id }),
     );
     setRules(data.rules);
+    setRulesLoaded(true);
   }
 
   useEffect(() => {
@@ -235,7 +238,7 @@ function Automation() {
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (current?.status === "active") return;
+    if (!rulesLoaded || current?.status === "active") return;
     void perform(async () => {
       const conditions = metricKeys
         .filter((key) => draft.thresholds[key].trim())
@@ -371,18 +374,17 @@ function Automation() {
                 <select
                   id="rule-choice"
                   value={current?.id ?? ""}
-                  disabled={busy}
+                  disabled={busy || !rulesLoaded}
                   onChange={(event) => {
                     const id = event.target.value;
-                    void perform(async () =>
-                      showRecord(
-                        id
-                          ? await request<RecordDetails>(
-                              api + "/" + encodeURIComponent(id),
-                            )
-                          : undefined,
-                      ),
-                    );
+                    void perform(async () => {
+                      showRecord();
+                      if (id) {
+                        showRecord(await request<RecordDetails>(
+                          api + "/" + encodeURIComponent(id),
+                        ));
+                      }
+                    });
                   }}
                 >
                   <option value="">Новое правило</option>
@@ -397,15 +399,24 @@ function Automation() {
             <p id="rule-info">
               {current
                 ? `${statuses[current.status]} · версия ${current.version} · владелец ${current.owner}`
-                : "Настройте условие и сохраните черновик."}
+                : rulesLoaded && "Настройте условие и сохраните черновик."}
             </p>
+            {!busy && !rulesLoaded && (
+              <button
+                type="button"
+                className="button button-subtle"
+                onClick={() => void perform(() => loadRules(officeId))}
+              >
+                Загрузить правила снова
+              </button>
+            )}
           </section>
           <section className="card registry-card">
             <h2>Когда, если и тогда</h2>
             <form id="rule-editor" onSubmit={save}>
               <fieldset
                 id="rule-fields"
-                disabled={busy || current?.status === "active"}
+                disabled={busy || !rulesLoaded || current?.status === "active"}
               >
                 <div className="registry-edit-grid">
                   <label className="field">

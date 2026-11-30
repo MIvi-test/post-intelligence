@@ -25,4 +25,4 @@ COPY dataset/geography/veliky-novgorod.csv ./dataset/geography/veliky-novgorod.c
 
 USER pei
 STOPSIGNAL SIGINT
-CMD ["python", "-B", "-m", "demo.http_api", "--bind", "0.0.0.0", "--demo-users"]
+CMD ["python", "-B", "-m", "demo.http_api", "--bind", "0.0.0.0"]

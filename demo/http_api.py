@@ -9,6 +9,7 @@ import csv
 import json
 import logging
 import os
+from ipaddress import ip_address
 from pathlib import Path
 
 import anyio
@@ -116,8 +117,10 @@ def create_app(web, public_origin=None, *, metrics=None):
     language_model = CopilotModel()
     log = logging.getLogger("uvicorn.error")
     policies = dict(_POLICIES)
+    image_sources = "'self' blob:"
     if web.road_routing.tile_origin:
-        policies["Content-Security-Policy"] += f"; img-src 'self' {web.road_routing.tile_origin}"
+        image_sources += f" {web.road_routing.tile_origin}"
+    policies["Content-Security-Policy"] += f"; img-src {image_sources}"
     frontend = STATIC_ROOT.parents[1] / "frontend" / "dist"
     assets = frontend / "assets"
     if assets.is_dir():
@@ -401,17 +404,31 @@ def main():
     if args.port and args.port == args.metrics_port:
         parser.error("the HTTP and Prometheus ports must differ")
     try:
+        demo_env = os.environ.get("PEI_DEMO_USERS", "0")
+        if demo_env not in ("0", "1"):
+            raise ValueError("PEI_DEMO_USERS должен быть 0 или 1.")
+        demo_users = args.demo_users or demo_env == "1"
+        public = False
         if args.public_origin is not None:
             origin = urlsplit(args.public_origin)
             if (origin.scheme not in {"http", "https"} or not origin.hostname or origin.username is not None
                     or args.public_origin != f"{origin.scheme}://{origin.netloc}"):
                 raise ValueError("--public-origin должен содержать схему, хост и необязательный порт.")
             _ = origin.port
+            try:
+                public = not ip_address(origin.hostname).is_loopback
+            except ValueError:
+                public = origin.hostname != "localhost"
+            if public and origin.scheme != "https":
+                raise ValueError("Для внешнего стенда требуется HTTPS.")
+            if public and demo_users:
+                raise ValueError("Для внешнего стенда установите PEI_DEMO_USERS=0.")
         elif args.bind != "127.0.0.1":
             raise ValueError("Для внешней привязки укажите --public-origin.")
         database = Database(schema=args.db_schema)
         with DemoArchive(args.archive) as archive:
-            web = WebDemo(archive, database, demo_users=args.demo_users)
+            web = WebDemo(archive, database, demo_users=demo_users, public=public,
+                          admin_password=os.environ.get("PEI_BOOTSTRAP_ADMIN_PASSWORD"))
             metrics_server = None
             try:
                 metrics = Metrics() if args.metrics_port else None

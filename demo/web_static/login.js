@@ -4,6 +4,13 @@ const form = document.getElementById("login-form");
 const errorMessage = document.getElementById("login-error");
 const roleButtons = document.querySelectorAll("[data-demo-user]");
 
+fetch("/api/session").then((response) => response.json()).then((state) => {
+  if (state?.demo_users) {
+    document.querySelector(".demo-roles").hidden = false;
+    form.elements.username.setAttribute("list", "demo-accounts");
+  }
+}).catch(() => {});
+
 for (const button of roleButtons) {
   button.addEventListener("click", () => {
     form.elements.username.value = button.dataset.demoUser;

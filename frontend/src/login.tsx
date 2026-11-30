@@ -30,9 +30,17 @@ function Login() {
   const [activeRole, setActiveRole] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [demoUsers, setDemoUsers] = useState(false);
   const [theme, setTheme] = useState<Theme>(savedTheme);
   const passwordInput = useRef<HTMLInputElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    void fetch("/api/session")
+      .then((response) => response.ok ? response.json() : null)
+      .then((session) => setDemoUsers(session?.demo_users === true))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     const system = window.matchMedia("(prefers-color-scheme: dark)");
@@ -139,7 +147,9 @@ function Login() {
         </div>
         <h1>Вход в систему</h1>
         <p>
-          Выберите демонстрационную роль или введите учётные данные вручную.
+          {demoUsers
+            ? "Выберите демонстрационную роль или введите учётные данные вручную."
+            : "Введите учётные данные."}
         </p>
         <form onSubmit={login}>
           <label className="field">
@@ -148,8 +158,8 @@ function Login() {
               name="username"
               autoComplete="username"
               required
-              list="demo-accounts"
-              placeholder="Например, office_manager"
+              list={demoUsers ? "demo-accounts" : undefined}
+              placeholder={demoUsers ? "Например, office_manager" : undefined}
               value={username}
               onChange={(event) => {
                 setUsername(event.target.value);
@@ -157,13 +167,13 @@ function Login() {
               }}
             />
           </label>
-          <datalist id="demo-accounts">
+          {demoUsers && <datalist id="demo-accounts">
             {roles.map(([id, name]) => (
               <option key={id} value={id}>
                 {name}
               </option>
             ))}
-          </datalist>
+          </datalist>}
           <label className="field">
             Пароль
             <input
@@ -191,7 +201,7 @@ function Login() {
             Войти
           </button>
         </form>
-        <div
+        {demoUsers && <div
           className="demo-roles"
           aria-label="Быстрый выбор демонстрационной роли"
         >
@@ -220,7 +230,7 @@ function Login() {
             Клик по роли подставит логин и демо-пароль{" "}
             <code>pei-demo-only</code>.
           </p>
-        </div>
+        </div>}
       </section>
     </main>
   );

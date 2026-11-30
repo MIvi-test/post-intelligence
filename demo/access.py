@@ -122,7 +122,7 @@ def _token_digest(token):
 
 
 class AuthStore:
-    def __init__(self, database: Database, *, clock=None, session_seconds=SESSION_SECONDS):
+    def __init__(self, database: Database, *, clock=None, session_seconds=SESSION_SECONDS, public=False):
         if type(session_seconds) is not int or session_seconds < 1:
             raise ValueError("session_seconds must be a positive integer")
         self.db = database.connect()
@@ -133,6 +133,7 @@ class AuthStore:
             raise
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.session_seconds = session_seconds
+        self.public = public
         self._dummy_salt = secrets.token_bytes(16)
         self._dummy_digest = secrets.token_bytes(32)
 
@@ -162,6 +163,8 @@ class AuthStore:
         password_bytes = _password_bytes(password)
         if password_bytes is None:
             raise ValueError("password must contain 8 to 1024 Unicode characters")
+        if self.public and password == DEMO_PASSWORD:
+            raise ValueError("Для внешнего стенда используйте индивидуальный пароль.")
         with write_transaction(self.db):
             existing = self.db.execute("SELECT 1 FROM access_user WHERE username=%s", (username,)).fetchone()
             if existing:
@@ -169,8 +172,30 @@ class AuthStore:
             self._insert_user(actor, password_bytes, self._now())
         return actor
 
+    def initialize_public(self, password):
+        """Bootstrap a private administrator once and reject demo schemas."""
+        with write_transaction(self.db):
+            rows = self.db.execute(
+                "SELECT salt,password_digest,iterations FROM access_user WHERE username=ANY(%s)",
+                (list(DEMO_ROLES),),
+            ).fetchall()
+            if any(hmac.compare_digest(
+                _password_digest(DEMO_PASSWORD.encode(), row["salt"], row["iterations"]), row["password_digest"],
+            ) for row in rows):
+                raise ValueError("В схеме есть демо-учётные записи. Укажите отдельную схему для внешнего стенда.")
+            if self.db.execute("SELECT 1 FROM access_user WHERE role='admin' LIMIT 1").fetchone():
+                return
+            if self.db.execute("SELECT 1 FROM access_user LIMIT 1").fetchone():
+                raise ValueError("В схеме внешнего стенда отсутствует администратор.")
+            encoded = _password_bytes(password)
+            if encoded is None or len(password) < 16 or password == DEMO_PASSWORD:
+                raise ValueError("Для пустой внешней схемы задайте PEI_BOOTSTRAP_ADMIN_PASSWORD длиной от 16 символов.")
+            self._insert_user(_actor("admin", "admin", None, None), encoded, self._now())
+
     def seed_demo(self, office_id="DEMO-OPS-0012", region_id="R01"):
         """Explicitly create five synthetic accounts without changing existing users."""
+        if self.public:
+            raise ValueError("Демо-учётные записи недоступны на внешнем стенде.")
         actors = (
             _actor("employee", "employee", office_id, None),
             _actor("office_manager", "office_manager", office_id, None),
@@ -198,7 +223,7 @@ class AuthStore:
         expected = row["password_digest"] if row is not None else self._dummy_digest
         iterations = row["iterations"] if row is not None else PASSWORD_ITERATIONS
         digest = _password_digest(encoded or b"", salt, iterations)
-        if not hmac.compare_digest(digest, expected) or row is None or encoded is None:
+        if not hmac.compare_digest(digest, expected) or row is None or encoded is None or (self.public and password == DEMO_PASSWORD):
             raise InvalidCredentials("Invalid username or password.")
 
         token = secrets.token_urlsafe(32)

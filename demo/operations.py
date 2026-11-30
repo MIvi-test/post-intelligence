@@ -340,8 +340,7 @@ class OperationsStore:
                      ON w.id = n.work_id AND w.due_at = n.due_at
                    LEFT JOIN operations_notification_read r ON r.notification_id = n.id AND r.username = %(user)s
                    WHERE w.office_id = %(office)s AND w.status = ANY(%(active)s)
-                     AND ((n.kind = 'escalation' AND w.due_at < %(now)s AND %(manager)s
-                           AND (%(demo)s OR w.assignee IS DISTINCT FROM %(user)s))
+                     AND ((n.kind = 'escalation' AND w.due_at < %(now)s AND %(manager)s)
                        OR (n.kind = 'reminder' AND w.due_at >= %(now)s AND w.due_at <= %(until)s
                            AND (%(demo)s OR w.assignee = %(user)s OR (w.assignee IS NULL AND %(manager)s))))
                      AND CASE WHEN %(read_id)s::text IS NULL THEN r.notification_id IS NULL ELSE n.id = %(read_id)s END

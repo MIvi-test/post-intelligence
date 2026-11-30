@@ -10,7 +10,7 @@ from backend.analytics.archive import DemoArchive
 from backend.analytics.model import HourlyObservation, Office
 from backend.analytics.night import detect_night_overuse
 from backend.database import Database
-from backend.resources.accounting import Meter
+from backend.resources.accounting import Interval, Meter, clip
 from backend.resources.repository import RegisteredMeter, ResourceStore, utc_text
 from backend.resources.service import calculate_charges
 from backend.savings.recommendations import recommend_night
@@ -146,8 +146,9 @@ def report_hourly(store, archive, office, prepared, *, imported, uploaded=False)
         start=start, end=end, lookback_days=prepared.lookback_days,
     )
 
-    report_rows = [row for row in rows if start <= row.day < end]
-    observed_total = sum((row.quantity for row in report_rows), Decimal(0)) if report_rows else None
+    report_intervals = [piece for row in rows
+                        if (piece := clip(Interval(row.start, row.end, row.quantity), start_bound, end_bound)) is not None]
+    observed_total = sum((piece.quantity for piece in report_intervals), Decimal(0)) if report_intervals else None
     if observed_total is not None and Decimal(charge["observed_quantity_subtotal"]) != observed_total:
         raise ValueError("hourly accounting subtotal and imported analytics volume disagree")
     issues = list(charge["issues"])
@@ -172,6 +173,7 @@ def report_hourly(store, archive, office, prepared, *, imported, uploaded=False)
             "unit": charge["unit"],
             "quantity": charge["quantity"],
             "observed_quantity_subtotal": charge["observed_quantity_subtotal"],
+            "estimated": charge["estimated"],
             "variable_charge_rub": charge["variable_charge_rub"] if tax_basis is not None else None,
             "tariff_ids": tariff_ids,
             "tariffs": [{"id": tariff_id, "unit_rate": archive.rates[tariff_id]["unit_rate"],
@@ -181,8 +183,8 @@ def report_hourly(store, archive, office, prepared, *, imported, uploaded=False)
             "issues": issues,
         },
         "analytics_input": {
-            "stored_training_intervals": len(rows) - len(report_rows),
-            "stored_period_intervals": len(report_rows),
+            "stored_training_intervals": len(rows) - len(report_intervals),
+            "stored_period_intervals": len(report_intervals),
             "period_quantity_subtotal": observed_total,
             "meter_id": prepared.meter_id,
             "closed_hours_source": "registered opening time and daily opening duration",

@@ -267,30 +267,42 @@ const photo = byId("meter-photo");
 const preview = byId("meter-photo-preview");
 const recognize = byId("recognize");
 const candidates = byId("ocr-candidates");
+const ocrMessage = byId("ocr-message");
+const meterSelect = byId("manual").elements.meter_id;
 let photoUrl;
+let recognitionRequest = 0;
+
+function resetRecognition() {
+  ++recognitionRequest;
+  recognize.disabled = !photo.files.length;
+  candidates.replaceChildren();
+  ocrMessage.textContent = "";
+}
+
+meterSelect.addEventListener("change", resetRecognition);
 photo.addEventListener("change", () => {
   if (photoUrl) URL.revokeObjectURL(photoUrl);
   preview.removeAttribute("src");
   const file = photo.files[0];
   preview.hidden = !file;
-  recognize.disabled = !file;
-  candidates.replaceChildren();
+  resetRecognition();
   photoUrl = file ? URL.createObjectURL(file) : null;
   if (photoUrl) preview.src = photoUrl;
 });
 recognize.addEventListener("click", async () => {
   const file = photo.files[0];
   const manual = byId("manual");
-  const meterId = manual.elements.meter_id.value;
+  const meterId = meterSelect.value;
   if (!file || !meterId) return;
+  const version = ++recognitionRequest;
   recognize.disabled = true;
   candidates.replaceChildren();
-  message("Распознаём показание…");
+  ocrMessage.textContent = "Распознаём показание…";
   try {
     const data = await request(api + "/ocr", { meter_id: meterId, content_base64: await readUpload(file, 4) });
-    if (photo.files[0] !== file || manual.elements.meter_id.value !== meterId) return;
-    message(data.candidates.length ? "Сверьте число с фото и выберите подходящее." :
-      "Число не распознано. Обрежьте фото до строки показания или введите число вручную.");
+    if (version !== recognitionRequest || meterSelect.value !== meterId) return;
+    ocrMessage.textContent = data.candidates.length ? "Сверьте число с фото и выберите подходящее." :
+      "Число не распознано. Обрежьте фото до строки показания или введите число вручную.";
     candidates.replaceChildren(...data.candidates.map((candidate) => {
       const item = document.createElement("li");
       const button = document.createElement("button");
@@ -299,20 +311,20 @@ recognize.addEventListener("click", async () => {
       button.textContent = "Использовать " + candidate.value + " · OCR " + candidate.confidence + "%";
       button.addEventListener("click", () => {
         if (manual.elements.meter_id.value !== meterId) {
-          message("Счётчик изменился. Сверьте выбранный прибор и повторите распознавание.");
+          ocrMessage.textContent = "Счётчик изменился. Сверьте выбранный прибор и повторите распознавание.";
           return;
         }
         manual.elements.value.value = candidate.value;
         manual.elements.value.focus();
-        message("Проверьте число и дату, затем отправьте показание на проверку партии.");
+        ocrMessage.textContent = "Проверьте число и дату, затем отправьте показание на проверку партии.";
       });
       item.append(button);
       return item;
     }));
   } catch (error) {
-    message(error.message);
+    if (version === recognitionRequest && meterSelect.value === meterId) ocrMessage.textContent = error.message;
   } finally {
-    recognize.disabled = !photo.files.length;
+    if (version === recognitionRequest) recognize.disabled = !photo.files.length;
   }
 });
 

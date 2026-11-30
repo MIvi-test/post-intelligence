@@ -231,12 +231,19 @@ class AutomationRules:
         earlier = self.db.execute(
             """SELECT episode,episode_start,episode_end,incident_id FROM automation_execution
                WHERE rule_id=%s AND version=%s AND (episode=%s OR (episode_start < %s AND episode_end > %s))
-               ORDER BY (episode=%s) DESC, episode_start LIMIT 1""",
-            (*key, entry["episode"], end + cooldown, start - cooldown, entry["episode"]),
+               ORDER BY (episode=%s) DESC, (episode_start < %s AND episode_end > %s) DESC, episode_start LIMIT 1""",
+            (*key, entry["episode"], end + cooldown, start - cooldown, entry["episode"], end, start),
         ).fetchone()
         if earlier:
             overlaps = earlier["episode_start"] < end and earlier["episode_end"] > start
-            status = "duplicate" if earlier["episode"] == entry["episode"] or overlaps else "cooldown"
+            duplicate = earlier["episode"] == entry["episode"] or overlaps
+            if duplicate:
+                self.db.execute(
+                    """UPDATE automation_execution SET episode_start=LEAST(episode_start,%s),
+                       episode_end=GREATEST(episode_end,%s) WHERE rule_id=%s AND version=%s AND episode=%s""",
+                    (start, end, *key, earlier["episode"]),
+                )
+            status = "duplicate" if duplicate else "cooldown"
             return {"episode": entry["episode"], "status": status, "incident_id": earlier["incident_id"]}
         incident = self.app.incidents.record_recommendation(card)
         self.db.execute("INSERT INTO automation_execution VALUES (%s,%s,%s,%s,%s,%s)",

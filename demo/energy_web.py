@@ -220,8 +220,11 @@ def _registry_payload(payload):
 
 
 class WebDemo:
-    def __init__(self, archive, database=None, *, demo_users=False):
+    def __init__(self, archive, database=None, *, demo_users=False, public=False, admin_password=None):
+        if public and demo_users:
+            raise ValueError("Демо-учётные записи недоступны на внешнем стенде.")
         self.archive = archive
+        self.demo_users = demo_users
         self.office_simulation = OfficeSimulation(archive)
         self.infrastructure_map = InfrastructureMap(archive)
         self.road_routing = RoadRouting()
@@ -238,9 +241,11 @@ class WebDemo:
                 if stored["dataset_id"] != dataset_id:
                     raise ValueError("Эта схема занята другим набором данных. Укажите отдельную схему PostgreSQL.")
                 have_accounts = connection.execute("SELECT to_regclass('access_user') IS NOT NULL AS enabled").fetchone()["enabled"]
-            self.auth = AuthStore(self.database) if demo_users or have_accounts else None
+            self.auth = AuthStore(self.database, public=public) if public or demo_users or have_accounts else None
             if self.auth is not None:
                 lifetime.callback(self.auth.close)
+                if public:
+                    self.auth.initialize_public(admin_password)
             self.registry = OfficeRegistry(self.database)
             lifetime.callback(self.registry.close)
             self.registry.seed(archive_rows(archive, "offices"), dataset_id)
@@ -297,7 +302,7 @@ class WebDemo:
 
     def session(self):
         actor = REQUEST_ACTOR.get()
-        return {"enabled": self.auth is not None, "username": actor.username if actor else None,
+        return {"enabled": self.auth is not None, "demo_users": self.demo_users, "username": actor.username if actor else None,
                 "role": actor.role if actor else None, "permissions": sorted(actor.permissions) if actor else []}
 
     def create_user(self, payload):
@@ -315,13 +320,22 @@ class WebDemo:
         return {"username": actor.username, "role": actor.role,
                 "office_id": actor.office_id, "region_id": actor.region_id}
 
+    def _scoped_offices(self, action):
+        scope = self._scope_filters(action)
+        page_size = 500
+        offset = 0
+        while True:
+            rows = self.registry.list_offices(limit=page_size, offset=offset, **scope)
+            yield from rows
+            if len(rows) < page_size:
+                return
+            offset += page_size
+
     @property
     def offices(self):
-        scope = self._scope_filters("energy.read")
-        rows = self.registry.list_offices(limit=500, **scope)
         return [{"id": row["id"], "name": row["name"], "region_id": self.archive.offices[row["id"]].region_id,
                  "timezone": self.archive.offices[row["id"]].timezone}
-                for row in rows if row["id"] in self.archive.offices]
+                for row in self._scoped_offices("energy.read") if row["id"] in self.archive.offices]
 
     def simulation_office_options(self):
         return {"offices": self.offices, "date_min": self.office_simulation.date_min,
@@ -604,10 +618,12 @@ class WebDemo:
             entry = report["current"]
             dates = entry or {}
             resource, unit = report["resource"], report["unit"]
+            estimated_key = "estimated_allocation_present"
         else:
             entry = report["accounting"]
             dates = report["period"]
             resource, unit = entry["resource"], entry["unit"]
+            estimated_key = "estimated"
         if entry is None:
             raise LookupError("Для этой партии нет расчёта выбранного периода.")
         calculation = {
@@ -616,7 +632,7 @@ class WebDemo:
             "resources": [{
                 "resource": resource, "unit": unit, "quantity": entry["quantity"],
                 "variable_charge_rub": entry["variable_charge_rub"], "issues": entry["issues"],
-                "estimated": bool(entry.get("estimated_allocation_present")),
+                "estimated": bool(entry.get(estimated_key)),
             }],
         }
         if format_name == "csv":
@@ -631,12 +647,8 @@ class WebDemo:
         raise LookupError("Формат выгрузки недоступен.")
 
     def operations_offices(self):
-        offices = []
-        offset = 0
-        filters = self._scope_filters("operations.read")
-        while rows := self.registry.list_offices(limit=100, offset=offset, **filters):
-            offices.extend({key: row[key] for key in ("id", "name", "region_id", "timezone")} for row in rows)
-            offset += len(rows)
+        offices = [{key: row[key] for key in ("id", "name", "region_id", "timezone")}
+                   for row in self._scoped_offices("operations.read")]
         return {"dataset_id": self.archive.manifest["dataset_id"], "offices": offices}
 
     @staticmethod

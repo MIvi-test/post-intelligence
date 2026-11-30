@@ -25,6 +25,7 @@ const NAV_GROUPS = [
     items: [
       { href: "/", label: "Энергообзор", icon: "overview", match: (p) => p === "/" },
       { href: "/infrastructure-map", label: "Карта ОПС", icon: "map", match: (p) => p === "/infrastructure-map" },
+      { href: "/anomalies", label: "Суточный перерасход", icon: "overview", match: (p) => p === "/anomalies" },
       { href: "/copilot", label: "ИИ-помощник", icon: "overview", match: (p) => p === "/copilot" },
     ],
   },
@@ -33,6 +34,8 @@ const NAV_GROUPS = [
     items: [
       { href: "/registry", label: "Реестр ОПС", icon: "registry", match: (p) => p === "/registry" || p === "/registry/settings" || p === "/office-energy" },
       { href: "/operations", label: "Календарь работ", icon: "operations", match: (p) => p === "/operations" },
+      { href: "/incidents", label: "Инциденты", icon: "operations", match: (p) => p === "/incidents" },
+      { href: "/automation", label: "Правила", icon: "operations", permission: "automation.manage", match: (p) => p === "/automation" },
     ],
   },
   {
@@ -83,6 +86,10 @@ function hydrateNavigation() {
         for (const item of group.items) {
           const link = document.createElement("a");
           link.href = item.href;
+          if (item.permission) {
+            link.dataset.navPermission = item.permission;
+            link.hidden = true;
+          }
           if (item.match(path)) {
             link.className = "rail-current";
             link.setAttribute("aria-current", "page");
@@ -147,6 +154,9 @@ window.peiCan = (action) => Boolean(currentSession && (
 ));
 window.peiSession = fetch("/api/session").then((response) => response.json()).then((state) => {
   currentSession = state;
+  for (const link of document.querySelectorAll("[data-nav-permission]")) {
+    link.hidden = !window.peiCan(link.dataset.navPermission);
+  }
   if (state.enabled && !state.role) {
     location.replace("/login");
     return;

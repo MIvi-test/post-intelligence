@@ -1,7 +1,9 @@
 import base64
+import csv
 import unittest
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from backend.analytics.archive import DemoArchive
@@ -15,6 +17,43 @@ MONTHLY = {"mode": "monthly", "office_id": "DEMO-OPS-0012", "start": "2026-08-01
 
 
 class WebImportTest(unittest.TestCase):
+    def test_archive_office_options_include_offices_after_first_registry_page(self):
+        office_id = MONTHLY["office_id"]
+        registry_rows = [{"id": f"new-office-{index}"} for index in range(500)]
+        registry_rows.append({"id": office_id, "name": "Archive office"})
+
+        def page(*, limit, offset=0, **scope):
+            return registry_rows[offset:offset + limit]
+
+        with DemoArchive(ARCHIVE) as archive:
+            app = WebDemo(archive)
+            try:
+                with patch.object(app.registry, "list_offices", side_effect=page):
+                    options = app.simulation_office_options()
+                self.assertEqual([office["id"] for office in options["offices"]], [office_id])
+            finally:
+                app.close()
+
+    def test_uploaded_interval_crossing_report_start_counts_only_its_overlap(self):
+        source = ("meter_id,measured_at,value,unit,interval_start\n"
+                  "DEMO-OPS-0012/electricity/hourly-demo,2026-07-06T00:30:00+03:00,4,kWh,2026-07-05T23:30:00+03:00\n")
+        with DemoArchive(ARCHIVE) as archive:
+            app = WebDemo(archive)
+            try:
+                staged = app.preview({"mode": "hourly", "office_id": "DEMO-OPS-0012", "start": "2026-07-06",
+                                      "end": "2026-07-07", "file": {"name": "intervals.csv",
+                                      "content_base64": base64.b64encode(source.encode()).decode()}})
+                result = app.confirm({"token": staged["token"]})
+                self.assertEqual(result["receipt"]["applied"], 1)
+                self.assertEqual(result["report"]["accounting"]["observed_quantity_subtotal"], "2")
+                self.assertTrue(result["report"]["accounting"]["estimated"])
+                self.assertEqual(result["report"]["analytics_input"]["stored_period_intervals"], 1)
+                content, _ = app.export_import(staged["token"], "csv")
+                exported, = csv.DictReader(content.decode("utf-8-sig").splitlines())
+                self.assertEqual(exported["estimated"], "True")
+            finally:
+                app.close()
+
     def test_uploaded_rows_require_confirmation_and_keep_provenance(self):
         with DemoArchive(ARCHIVE) as archive:
             app = WebDemo(archive)

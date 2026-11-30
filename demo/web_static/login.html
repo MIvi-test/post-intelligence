@@ -26,10 +26,10 @@
         </label>
       </div>
       <h1>Вход в систему</h1>
-      <p>Выберите демонстрационную роль или введите учётные данные вручную.</p>
+      <p>Введите логин и пароль.</p>
       <form id="login-form">
         <label class="field">Учётная запись
-          <input name="username" autocomplete="username" required list="demo-accounts" placeholder="Например, office_manager">
+          <input name="username" autocomplete="username" required>
         </label>
         <datalist id="demo-accounts">
           <option value="employee">Сотрудник отделения</option>
@@ -44,7 +44,7 @@
         <p id="login-error" class="login-error" role="alert" hidden></p>
         <button class="button button-primary" type="submit">Войти</button>
       </form>
-      <div class="demo-roles" aria-label="Быстрый выбор демонстрационной роли">
+      <div class="demo-roles" aria-label="Быстрый выбор демонстрационной роли" hidden>
         <p class="demo-roles-title">Быстрый выбор роли (демо)</p>
         <div class="demo-roles-grid">
           <button type="button" class="demo-role-btn" data-demo-user="employee">

@@ -285,6 +285,7 @@ function App() {
     [photo, setPhoto] = useState<File | null>(null),
     [candidates, setCandidates] = useState<Candidate[]>([]),
     [candidateMeter, setCandidateMeter] = useState(""),
+    [meterOcrStatus, setMeterOcrStatus] = useState(""),
     [meterBusy, setMeterBusy] = useState(false);
   const [receiptPhoto, setReceiptPhoto] = useState<File | null>(null),
     [receiptBusy, setReceiptBusy] = useState(false),
@@ -300,7 +301,7 @@ function App() {
   });
   const receiptVersion = useRef(0),
     receiptRequestId = useRef<string | undefined>(undefined),
-    photoRef = useRef<File | null>(null),
+    meterOcrVersion = useRef(0),
     receiptPhotoRef = useRef<File | null>(null),
     meterRef = useRef("");
   const configured = Array.from(
@@ -322,6 +323,7 @@ function App() {
       const id = ledger.meters[0]?.id || "";
       setMeterId(id);
       meterRef.current = id;
+      resetMeterRecognition();
     }
     if (!configured.includes(receipt.resource))
       setReceipt((r) => ({ ...r, resource: configured[0] || "" }));
@@ -374,30 +376,35 @@ function App() {
       setMessage((e as Error).message);
     }
   }
+  function resetMeterRecognition() {
+    meterOcrVersion.current += 1;
+    setCandidates([]);
+    setMeterOcrStatus("");
+    setMeterBusy(false);
+  }
   async function recognizeMeter() {
     if (!photo || !meterId) return;
-    const file = photo,
-      id = meterId;
+    const version = ++meterOcrVersion.current;
     setMeterBusy(true);
     setCandidates([]);
-    setMessage("Распознаём показание…");
+    setMeterOcrStatus("Распознаём показание…");
     try {
       const result = await request<{ candidates: Candidate[] }>(`${api}/ocr`, {
-        meter_id: id,
-        content_base64: await readUpload(file, 4),
+        meter_id: meterId,
+        content_base64: await readUpload(photo, 4),
       });
-      if (photoRef.current !== file || meterRef.current !== id) return;
-      setCandidateMeter(id);
+      if (version !== meterOcrVersion.current) return;
+      setCandidateMeter(meterId);
       setCandidates(result.candidates);
-      setMessage(
+      setMeterOcrStatus(
         result.candidates.length
           ? "Сверьте число с фото и выберите подходящее."
           : "Число не распознано. Обрежьте фото или введите число вручную.",
       );
     } catch (e) {
-      setMessage((e as Error).message);
+      if (version === meterOcrVersion.current) setMeterOcrStatus((e as Error).message);
     } finally {
-      setMeterBusy(false);
+      if (version === meterOcrVersion.current) setMeterBusy(false);
     }
   }
   async function recognizeReceipt() {
@@ -613,7 +620,7 @@ function App() {
                       onChange={(v) => {
                         setMeterId(v);
                         meterRef.current = v;
-                        setCandidates([]);
+                        resetMeterRecognition();
                       }}
                     />
                   </label>
@@ -789,10 +796,8 @@ function App() {
                     type="file"
                     accept="image/jpeg,image/png"
                     onChange={(e) => {
-                      const f = e.target.files?.[0] || null;
-                      photoRef.current = f;
-                      setPhoto(f);
-                      setCandidates([]);
+                      setPhoto(e.target.files?.[0] || null);
+                      resetMeterRecognition();
                     }}
                   />
                 </label>
@@ -801,11 +806,12 @@ function App() {
                 )}
                 <button
                   className="button button-subtle"
-                  disabled={!photo || meterBusy}
+                  disabled={!photo || !meterId || meterBusy}
                   onClick={recognizeMeter}
                 >
                   Распознать
                 </button>
+                <p role="status">{meterOcrStatus}</p>
                 <ul aria-live="polite">
                   {candidates.map((c, i) => (
                     <li key={i}>
@@ -813,13 +819,13 @@ function App() {
                         className="button button-subtle"
                         onClick={() => {
                           if (meterRef.current !== candidateMeter) {
-                            setMessage(
+                            setMeterOcrStatus(
                               "Счётчик изменился. Повторите распознавание.",
                             );
                             return;
                           }
                           setReading(c.value);
-                          setMessage(
+                          setMeterOcrStatus(
                             "Проверьте число и дату, затем отправьте показание на проверку партии.",
                           );
                         }}

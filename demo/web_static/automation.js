@@ -13,6 +13,7 @@ const number = new Intl.NumberFormat("ru", { maximumFractionDigits: 4 });
 let current = null;
 let plan = null;
 let busy = false;
+let rulesLoaded = false;
 
 function message(text) { el("rules-message").textContent = text; }
 
@@ -33,17 +34,22 @@ async function request(url, body) {
   return data;
 }
 
+function updateControls() {
+  office.disabled = busy;
+  choice.disabled = busy || !rulesLoaded;
+  el("rule-fields").disabled = busy || !rulesLoaded || current?.status === "active";
+  el("rule-reload").hidden = busy || rulesLoaded;
+}
+
 async function perform(callback) {
   if (busy) return;
   busy = true;
-  el("rule-fields").disabled = true;
-  office.disabled = choice.disabled = true;
+  updateControls();
   message("");
   try { await callback(); } catch (error) { message(error.message); }
   finally {
     busy = false;
-    office.disabled = choice.disabled = false;
-    el("rule-fields").disabled = current?.status === "active";
+    updateControls();
   }
 }
 
@@ -70,9 +76,9 @@ function render(record) {
   current = record?.rule ?? null;
   editor.reset();
   if (current) fillSpec(current.spec);
-  el("rule-fields").disabled = busy || current?.status === "active";
   el("rule-info").textContent = current ?
-    statuses[current.status] + " · версия " + current.version + " · владелец " + current.owner : "Настройте условие и сохраните черновик.";
+    statuses[current.status] + " · версия " + current.version + " · владелец " + current.owner :
+    rulesLoaded ? "Настройте условие и сохраните черновик." : "";
   el("rule-test").hidden = el("rule-history").hidden = !current;
   el("rule-activate").hidden = !current || current.status === "active" || !window.peiCan("operations.create");
   el("rule-disable").hidden = current?.status !== "active";
@@ -102,17 +108,32 @@ function render(record) {
 }
 
 async function loadRules(selected = "") {
+  rulesLoaded = false;
+  choice.replaceChildren();
+  render(null);
   const query = new URLSearchParams({ office_id: office.value });
   const data = await request("/api/automation?" + query);
+  const record = selected ? await request("/api/automation/" + encodeURIComponent(selected)) : null;
   choice.replaceChildren(new Option("Новое правило", ""), ...data.rules.map((rule) =>
     new Option(rule.spec.name + " · " + statuses[rule.status], rule.id)));
   choice.value = selected;
-  render(selected ? await request("/api/automation/" + encodeURIComponent(selected)) : null);
+  rulesLoaded = true;
+  render(record);
 }
 
 office.addEventListener("change", () => perform(() => loadRules()));
+el("rule-reload").addEventListener("click", () => perform(() => loadRules()));
 choice.addEventListener("change", () => perform(async () => {
-  render(choice.value ? await request("/api/automation/" + encodeURIComponent(choice.value)) : null);
+  const selected = choice.value;
+  render(null);
+  if (selected) {
+    try {
+      render(await request("/api/automation/" + encodeURIComponent(selected)));
+    } catch (error) {
+      choice.value = "";
+      throw error;
+    }
+  }
 }));
 editor.addEventListener("submit", (event) => {
   event.preventDefault();
