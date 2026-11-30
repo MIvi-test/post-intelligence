@@ -242,6 +242,11 @@ class WebDemo:
                 stored = connection.execute("SELECT dataset_id FROM demo_dataset WHERE singleton").fetchone()
                 if stored["dataset_id"] != dataset_id:
                     raise ValueError("Эта схема занята другим набором данных. Укажите отдельную схему PostgreSQL.")
+                connection.execute("""CREATE TABLE IF NOT EXISTS portfolio_measure (
+                    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    owner text NOT NULL, office_id text NOT NULL, title text NOT NULL,
+                    resource text NOT NULL, capex_rub numeric(14,2) NOT NULL,
+                    annual_net_savings_rub numeric(14,2) NOT NULL)""")
                 have_accounts = connection.execute("SELECT to_regclass('access_user') IS NOT NULL AS enabled").fetchone()["enabled"]
             self.auth = AuthStore(self.database, public=public) if public or demo_users or have_accounts else None
             if self.auth is not None:
@@ -452,30 +457,40 @@ class WebDemo:
         )
         return points, resource, start, end, assessments
 
+    def _portfolio_catalog(self, scope):
+        with self.database.connect() as connection:
+            rows = connection.execute("""SELECT 'user-' || id AS id, office_id, title, resource,
+                capex_rub, annual_net_savings_rub, office_id || '/' || resource AS overlap_key
+                FROM portfolio_measure WHERE owner = %s AND office_id = ANY(%s) ORDER BY id""",
+                (self._simulation_owner(), list(scope))).fetchall()
+        return [*portfolio_candidates(scope), *rows]
+
     def savings_portfolio_options(self):
+        offices = self.offices
+        scope = {office["id"] for office in offices}
+        return {"dataset_id": self.archive.manifest["dataset_id"], "offices": offices,
+                "candidates": self._portfolio_catalog(scope), "evidence": portfolio_evidence(self.archive, scope)}
+
+    def save_portfolio_measure(self, payload):
         scope = {office["id"] for office in self.offices}
-        return {"dataset_id": self.archive.manifest["dataset_id"], "offices": self.offices, "candidates": portfolio_candidates(scope),
-                "evidence": portfolio_evidence(self.archive, scope)}
+        office = payload.get("office_id")
+        if not isinstance(office, str) or office not in scope:
+            raise ValueError("Выберите доступное отделение.")
+        title, resource = payload.get("title"), payload.get("resource")
+        if not isinstance(title, str) or not 1 <= len(title.strip()) <= 160 or resource not in ("heat", "electricity", "water"):
+            raise ValueError("Укажите название мероприятия и ресурс.")
+        with self.database.connect() as connection:
+            return connection.execute("""INSERT INTO portfolio_measure
+                (owner,office_id,title,resource,capex_rub,annual_net_savings_rub)
+                VALUES (%s,%s,%s,%s,%s,%s) RETURNING 'user-' || id AS id,
+                office_id,title,resource,capex_rub,annual_net_savings_rub""",
+                (self._simulation_owner(), office, title.strip(), resource,
+                 validate_amount(payload.get("capex_rub")), validate_amount(payload.get("annual_net_savings_rub")))).fetchone()
 
     def savings_portfolio(self, payload):
-        scope = {office["id"] for office in self.offices}
-        candidates = portfolio_candidates(scope)
-        additions = payload.get("custom_candidates", [])
-        if not isinstance(additions, list) or len(additions) > MAX_ITEMS:
-            raise ValueError("Можно добавить до 12 мероприятий.")
-        for index, row in enumerate(additions):
-            if not isinstance(row, dict) or row.get("office_id") not in scope:
-                raise ValueError("Выберите доступное отделение.")
-            title = row.get("title")
-            resource = row.get("resource")
-            if not isinstance(title, str) or not 1 <= len(title.strip()) <= 160 or resource not in ("heat", "electricity", "water"):
-                raise ValueError("Укажите название мероприятия и ресурс.")
-            candidates.append({"id": f"custom-{index}", "office_id": row["office_id"], "title": title.strip(),
-                               "resource": resource, "overlap_key": f"{row['office_id']}/{resource}",
-                               "capex_rub": validate_amount(row.get("capex_rub")),
-                               "annual_net_savings_rub": validate_amount(row.get("annual_net_savings_rub"))})
+        candidates = self._portfolio_catalog({office["id"] for office in self.offices})
         return {**plan_portfolio(candidates, payload), "dataset_id": self.archive.manifest["dataset_id"],
-                "source": "illustrative-eco-03/1"}
+                "source": "illustrative-eco-03/1 + user catalog"}
 
     def _registry_filters(self, query):
         scope = self._scope_filters("registry.read")

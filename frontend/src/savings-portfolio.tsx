@@ -75,7 +75,6 @@ const scenario = new URLSearchParams(location.search);
 
 function App() {
   const [options, setOptions] = useState<Options>();
-  const [custom, setCustom] = useState<Candidate[]>([]);
   const [budget, setBudget] = useState(
     () => scenario.get("budget_rub") || "60000",
   );
@@ -100,7 +99,7 @@ function App() {
         setIncluded(
           data.candidates
             .filter((item) => !linkedOffice || item.office_id === linkedOffice)
-            .map((item) => item.id),
+            .slice(0, 12).map((item) => item.id),
         );
         setStatus(`Каталог загружен · Набор данных ${data.dataset_id}`);
       })
@@ -142,7 +141,6 @@ function App() {
           budget_rub: budget,
           horizon_months: Number(months),
           mode,
-          custom_candidates: custom,
           candidate_ids: included,
           required_ids: required,
         }),
@@ -247,21 +245,33 @@ function App() {
               вычетом вложений. Ручной режим проверяет весь отмеченный набор.
               Меры по одному ОПС и ресурсу требуют совместной оценки эффекта.
             </p>
-            {options && <details><summary>Добавить своё мероприятие в расчёт</summary>
-              <form className="lab-form" onSubmit={(event) => {
+            {options && <details><summary>Добавить мероприятие в мой каталог</summary>
+              <form className="lab-form" onSubmit={async (event) => {
                 event.preventDefault();
+                const form = event.currentTarget;
                 const data = new FormData(event.currentTarget);
                 const field = (name: string) => String(data.get(name) ?? "");
-                const item = {id: "custom-" + custom.length, title: field("title"), office_id: field("office_id"),
+                const item = {title: field("title"), office_id: field("office_id"),
                   resource: field("resource"), capex_rub: field("capex_rub"), annual_net_savings_rub: field("annual_net_savings_rub")};
-                changed(); setCustom([...custom, item]); setIncluded([...included, item.id]); event.currentTarget.reset();
+                setBusy(true);
+                try {
+                  const saved = await request<Candidate>("/api/demo/savings-portfolio/measures", {
+                    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(item),
+                  });
+                  setResult(undefined);
+                  setOptions({...options, candidates: [...options.candidates, saved]});
+                  setIncluded(current => current.length < 12 ? [...current, saved.id] : current);
+                  setStatus("Мероприятие сохранено в вашем каталоге."); form.reset();
+                } catch (error) {
+                  setStatus(error instanceof Error ? error.message : "Не удалось сохранить мероприятие.");
+                } finally { setBusy(false); }
               }}>
                 <label className="field">Название<input name="title" required maxLength={160} /></label>
                 <label className="field">ОПС<select name="office_id" required>{options.offices.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
                 <label className="field">Ресурс<select name="resource">{Object.entries(resources).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select></label>
                 <label className="field">Вложения, ₽<input name="capex_rub" type="number" min="0" max="1000000000" step="0.01" required /></label>
                 <label className="field">Чистая экономия, ₽/год<input name="annual_net_savings_rub" type="number" min="0" max="1000000000" step="0.01" required /></label>
-                <button className="button button-subtle" disabled={busy || custom.length >= 12}>Добавить в текущий расчёт</button>
+                <button className="button button-subtle" disabled={busy}>Сохранить мероприятие</button>
               </form></details>}
             <form onSubmit={submit}>
               <fieldset
@@ -334,8 +344,8 @@ function App() {
                       </tr>
                     </thead>
                     <tbody>
-                      {options && (options.candidates.length || custom.length) ? (
-                        [...options.candidates, ...custom].map((item) => (
+                      {options?.candidates.length ? (
+                        options.candidates.map((item) => (
                           <tr key={item.id}>
                             <th scope="row">{item.title}</th>
                             <td>{item.office_id}</td>
@@ -386,7 +396,7 @@ function App() {
                   <button
                     className="button button-primary"
                     type="submit"
-                    disabled={!options || !(options.candidates.length || custom.length)}
+                    disabled={!options?.candidates.length}
                   >
                     Рассчитать портфель
                   </button>
