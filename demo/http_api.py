@@ -40,7 +40,8 @@ from demo.simulation_office import ReplayUnavailable
 
 
 _FRONTEND_PAGES = {
-    "/": "resources.html",
+    "/": "home.html",
+    "/resources": "resources.html",
     "/anomalies": "anomalies.html",
     "/automation": "automation.html",
     "/copilot": "copilot.html",

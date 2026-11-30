@@ -60,3 +60,12 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.resources-chart-legend {
+  display: flex; flex-wrap: wrap; gap: .45rem 1rem; padding: 0; margin: .65rem 0 0;
+  list-style: none; color: var(--muted); font-size: .875rem;
+}
+.resources-chart-legend li { display: inline-flex; align-items: center; gap: .38rem; }
+.resources-chart-key { width: .8rem; height: .5rem; border-radius: 2px; background: var(--purple); }
+.resources-chart-key.expected { background: var(--purple-light); }
+.resources-chart-key.elevated { background: var(--error); }

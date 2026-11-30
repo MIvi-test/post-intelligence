@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { SearchableSelect } from "./entity-search";
@@ -51,20 +51,16 @@ type Diagnosis = {
 async function request<T>(
   path: string,
   body?: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<T> {
-  const response = await fetch(
-    path,
-    body
-      ? {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        }
-      : {},
-  );
-  const data = await response.json();
-  if (!response.ok)
-    throw new Error(data.error || "Не удалось выполнить запрос.");
+  const response = await fetch(path, {
+    signal,
+    ...(body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || data == null) {
+    throw new Error(data?.error || "Сервер не вернул результат диагностики. Повторите загрузку.");
+  }
   return data;
 }
 
@@ -76,10 +72,7 @@ function isDate(value: string | null): value is string {
   );
 }
 
-function initialSelection(options: Options): {
-  selection: Selection;
-  run: boolean;
-} {
+function initialSelection(options: Options): Selection {
   const params = new URLSearchParams(location.search);
   const office = options.offices.find(
     (item) => item.id === params.get("office_id"),
@@ -94,15 +87,7 @@ function initialSelection(options: Options): {
     isDate(start) &&
     isDate(end)
   ) {
-    return {
-      selection: {
-        office_id: office.id,
-        resource: resource as Resource,
-        start,
-        end,
-      },
-      run: true,
-    };
+    return { office_id: office.id, resource: resource as Resource, start, end };
   }
   const last = new Date(options.date_max + "T00:00:00Z");
   const quarter = new Date(
@@ -110,13 +95,10 @@ function initialSelection(options: Options): {
   );
   last.setUTCDate(last.getUTCDate() + 1);
   return {
-    selection: {
-      office_id: options.offices[0]?.id ?? "",
-      resource: "electricity",
-      start: quarter.toISOString().slice(0, 10),
-      end: last.toISOString().slice(0, 10),
-    },
-    run: false,
+    office_id: options.offices[0]?.id ?? "",
+    resource: "electricity",
+    start: quarter.toISOString().slice(0, 10),
+    end: last.toISOString().slice(0, 10),
   };
 }
 
@@ -214,6 +196,8 @@ function Anomalies() {
   }>();
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [canManageRules, setCanManageRules] = useState(false);
   const diagnosisRevision = useRef(0);
 
@@ -222,35 +206,55 @@ function Anomalies() {
     setSelection((previous) => ({ ...previous, [key]: value }));
     setResult(undefined);
     setStatus("");
-    setBusy(false);
+    setFailed(false);
   }
 
-  async function diagnose(selected: Selection) {
+  useEffect(() => {
+    if (!selection.office_id) return;
+    if (!isDate(selection.start) || !isDate(selection.end) || selection.start >= selection.end) {
+      setStatus("Выберите начало и конец периода. Конец должен быть позже начала.");
+      setBusy(false);
+      return;
+    }
+    const controller = new AbortController();
     const revision = ++diagnosisRevision.current;
     setBusy(true);
     setResult(undefined);
+    setFailed(false);
     setStatus("Ищем отклонения…");
-    try {
-      const data = await request<Diagnosis>("/api/demo/anomalies", selected);
-      if (revision !== diagnosisRevision.current) return;
-      const count = data.analysis.episodes?.length ?? 0;
-      setStatus(
-        {
-          not_applicable: "В архиве для отделения нет этого ресурса.",
-          unavailable: "Данных для сопоставления нет.",
-          low_confidence: "Истории для надёжной оценки недостаточно.",
-          available: count
-            ? `Обнаружено эпизодов ${count}`
-            : "Эпизоды не обнаружены.",
-        }[data.analysis.status],
-      );
-      setResult({ cards: data.recommendations, selection: selected, revision });
-    } catch (error) {
-      if (revision === diagnosisRevision.current) setStatus((error as Error).message);
-    } finally {
-      if (revision === diagnosisRevision.current) setBusy(false);
+    const timer = window.setTimeout(diagnose, 350);
+
+    async function diagnose() {
+      try {
+        const data = await request<Diagnosis>("/api/demo/anomalies", selection, controller.signal);
+        if (revision !== diagnosisRevision.current) return;
+        const count = data.analysis.episodes?.length ?? 0;
+        setStatus(
+          {
+            not_applicable: "В архиве для отделения нет этого ресурса.",
+            unavailable: "Данных для сопоставления нет.",
+            low_confidence: "Истории для надёжной оценки недостаточно.",
+            available: count
+              ? `Обнаружено эпизодов ${count}`
+              : "Эпизоды не обнаружены.",
+          }[data.analysis.status],
+        );
+        setResult({ cards: data.recommendations, selection, revision });
+      } catch (error) {
+        if (!controller.signal.aborted && revision === diagnosisRevision.current) {
+          setFailed(true);
+          setStatus(error instanceof TypeError ? "Нет связи с сервером. Повторите загрузку." : (error as Error).message);
+        }
+      } finally {
+        if (!controller.signal.aborted && revision === diagnosisRevision.current) setBusy(false);
+      }
     }
-  }
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [selection, attempt]);
 
   useEffect(() => {
     async function load() {
@@ -260,21 +264,15 @@ function Anomalies() {
         const options = await request<Options>(
           "/api/demo/simulation/office/options",
         );
-        const initial = initialSelection(options);
         setOffices(options.offices);
-        setSelection(initial.selection);
-        if (initial.run) await diagnose(initial.selection);
+        setSelection(initialSelection(options));
+        if (!options.offices.length) setStatus("В вашей области доступа нет отделений для диагностики.");
       } catch (error) {
         setStatus((error as Error).message);
       }
     }
     void load();
   }, []);
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!busy && selection.office_id) void diagnose(selection);
-  }
 
   return (
     <>
@@ -283,13 +281,11 @@ function Anomalies() {
           <a href="/automation">Правила</a>,
           document.getElementById("anomalies-topbar-links")!,
         )}
-      <h1>Суточный перерасход ОПС</h1>
-      <section className="card registry-card">
-        <form
-          id="diagnosis-form"
-          className="registry-edit-grid"
-          onSubmit={submit}
-        >
+      <header className="page-header">
+        <div><h1>Суточный перерасход ОПС</h1><p>Сравнение показаний с ожидаемым расходом</p></div>
+      </header>
+      <section className="card registry-card" aria-busy={busy}>
+        <form id="diagnosis-form" className="registry-edit-grid" onSubmit={(event) => event.preventDefault()}>
           <SearchableSelect
             label="Отделение"
             value={selection.office_id}
@@ -341,22 +337,17 @@ function Anomalies() {
               }
             />
           </label>
-          <div>
-            <button
-              className="button button-primary"
-              disabled={busy || offices.length === 0}
-            >
-              Проверить
-            </button>
-          </div>
         </form>
         <p>
           Расчёт использует суточные данные синтетического архива и историю до
           начала выбранного периода.
         </p>
-        <p id="diagnosis-status" role="status">
-          {status}
-        </p>
+        <div className="registry-actions">
+          <p id="diagnosis-status" role={failed ? "alert" : "status"}>{status}</p>
+          {failed && <button className="button button-subtle" type="button" onClick={() => setAttempt((value) => value + 1)}>
+            Повторить расчёт
+          </button>}
+        </div>
       </section>
       <div className="diagnosis-content" aria-live="polite">
         {result?.cards.map((card) => (

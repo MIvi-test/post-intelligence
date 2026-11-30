@@ -9,6 +9,12 @@ function isoDate(year: number, month: number, day = 1) {
   return date.toISOString().slice(0, 10);
 }
 
+export function officeCalendarDate(timeZone: string | undefined, now = new Date()) {
+  const parts = new Intl.DateTimeFormat("en", { timeZone, year: "numeric", month: "numeric", day: "numeric" }).formatToParts(now);
+  const find = (type: string) => Number(parts.find((part) => part.type === type)?.value);
+  return new Date(find("year"), find("month") - 1, find("day"));
+}
+
 export function previousCalendarPeriod(
   now: Date,
   preset: CalendarPreset,

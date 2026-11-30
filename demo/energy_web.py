@@ -54,6 +54,7 @@ MAX_PREVIEWS = 12
 STATIC_ROOT = Path(__file__).resolve().with_name("web_static")
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/resources": ("index.html", "text/html; charset=utf-8"),
     "/copilot": ("copilot.html", "text/html; charset=utf-8"),
     "/openapi.yaml": ("openapi.yaml", "application/yaml; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -333,8 +334,8 @@ class WebDemo:
 
     @property
     def offices(self):
-        return [{"id": row["id"], "name": row["name"], "region_id": self.archive.offices[row["id"]].region_id,
-                 "timezone": self.archive.offices[row["id"]].timezone}
+        return [{"id": row["id"], "code": row["code"], "name": row["name"], "address_label": row["address_label"],
+                 "region_id": self.archive.offices[row["id"]].region_id, "timezone": self.archive.offices[row["id"]].timezone}
                 for row in self._scoped_offices("energy.read") if row["id"] in self.archive.offices]
 
     def simulation_office_options(self):

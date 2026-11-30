@@ -145,9 +145,9 @@ const summarize = (i: Item) =>
   `Позиций ${n(i.asset_count, 0)} · С оценкой ${n(i.modeled_count, 0)} · Покрытие веса ${pct(i.coverage, 100)} · Ожидаемые отказы ${n(i.expected_failures, 2)} · Критичных с новизной ниже 35 ${n(i.critical_under_35, 0)} · Открытых инцидентов ${n(i.open_incidents, 0)}`;
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
-  const body = await response.json();
-  if (!response.ok)
-    throw new Error(body.error || body.detail || `HTTP ${response.status}`);
+  const body = await response.json().catch(() => null);
+  if (!response.ok || body == null)
+    throw new Error(body?.error || "Сервис карты не вернул данные. Попробуйте ещё раз.");
   return body as T;
 }
 async function registryOffices(signal: AbortSignal) {
@@ -217,42 +217,51 @@ function Chart({
     const rows = items
       .map((i) => ({ name: i.name, value: value(i) ?? null, id: i.id }))
       .sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity));
-    chart.setOption({
-      tooltip: {
-        trigger: "axis",
-        renderMode: "richText",
-        valueFormatter: (value: unknown) =>
-          value == null ? "Нет данных" : n(Number(value), 3),
-      },
-      grid: { left: 160, right: 35, top: 20, bottom: 35, containLabel: false },
-      xAxis: {
-        type: "value",
-        name:
-          layer === "risk" || layer === "novelty"
-            ? "%"
-            : layer === "overuse"
-              ? units[overuse?.unit || ""] || overuse?.unit || ""
-              : "",
-      },
-      yAxis: {
-        type: "category",
-        inverse: true,
-        data: rows.map((x) => x.name),
-        axisLabel: { width: 145, overflow: "truncate" },
-      },
-      series: [
-        {
-          type: "bar",
-          data: rows.map((x) => x.value),
-          itemStyle: { color: "#8060bc" },
-          label: {
-            show: true,
-            position: "right",
-            formatter: (entry: { value: unknown }) => n(Number(entry.value), 3),
-          },
-          barMaxWidth: 24,
+    const unwatchTheme = echarts.watchChartPalette((theme) => {
+      chart.setOption({
+        tooltip: {
+          backgroundColor: theme.surface,
+          borderColor: theme.line,
+          textStyle: { color: theme.ink },
+          trigger: "axis",
+          renderMode: "richText",
+          valueFormatter: (value: unknown) =>
+            value == null ? "Нет данных" : n(Number(value), 3),
         },
-      ],
+        grid: { left: 160, right: 35, top: 20, bottom: 35, containLabel: false },
+        xAxis: {
+          type: "value",
+          axisLabel: { color: theme.muted },
+          nameTextStyle: { color: theme.ink },
+          splitLine: { lineStyle: { color: theme.line } },
+          name:
+            layer === "risk" || layer === "novelty"
+              ? "%"
+              : layer === "overuse"
+                ? units[overuse?.unit || ""] || overuse?.unit || ""
+                : "",
+        },
+        yAxis: {
+          type: "category",
+          inverse: true,
+          data: rows.map((x) => x.name),
+          axisLabel: { width: 145, overflow: "truncate", color: theme.ink },
+        },
+        series: [
+          {
+            type: "bar",
+            data: rows.map((x) => x.value),
+            itemStyle: { color: theme.primary },
+            label: {
+              show: true,
+              position: "right",
+              color: theme.ink,
+              formatter: (entry: { value: unknown }) => n(Number(entry.value), 3),
+            },
+            barMaxWidth: 24,
+          },
+        ],
+      });
     });
     chart.on("click", (p) => {
       const item = items.find((i) => i.id === rows[p.dataIndex]?.id);
@@ -262,6 +271,7 @@ function Chart({
     resize.observe(el.current);
     return () => {
       resize.disconnect();
+      unwatchTheme();
       chart.dispose();
     };
   }, [items, layer, overuse, scenario, scenarioRegion, onChoose]);

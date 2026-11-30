@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { init } from "./charts";
+import { init, watchChartPalette } from "./charts";
 import { SearchableSelect } from "./entity-search";
 import {
   isCalendarDate,
+  officeCalendarDate,
   periodDays,
   previousCalendarPeriod,
   previousYearPeriod,
@@ -78,7 +79,7 @@ type Report = {
   source: { readings?: string; data_origin?: string; archive_start?: string; archive_end_exclusive?: string };
   reason?: string;
 };
-type Office = { id: string; name: string; region_id: string; timezone: string };
+type Office = { id: string; code?: string; name: string; address_label?: string; region_id: string; timezone: string };
 type Meter = { id: string; unit: string };
 type Preview = {
   token: string;
@@ -235,9 +236,9 @@ async function request<T>(path: string, payload?: unknown, signal?: AbortSignal)
           body: JSON.stringify(payload),
         },
   );
-  const data = await response.json();
-  if (!response.ok)
-    throw new Error(data.error || "Не удалось выполнить запрос.");
+  const data = await response.json().catch(() => null);
+  if (!response.ok || data == null)
+    throw new Error(data?.error || "Сервис не вернул данные. Попробуйте ещё раз.");
   return data as T;
 }
 function encodeFile(
@@ -306,91 +307,111 @@ function Chart({ report }: { report: Report }) {
     if (!ref.current) return;
     const chart = init(ref.current);
     const quantityUnit = unit(report.comparison?.quantity_unit || report.unit);
-    const tooltip = {
-      trigger: "axis" as const,
-      renderMode: "richText" as const,
-      valueFormatter: (value: unknown) => typeof value === "number" ? `${fmt(value)} ${quantityUnit}` : "Нет показаний",
-    };
-    if (report.mode === "monthly") {
-      const points = [report.reference, report.current];
-      const values = points.map((p, i) => {
-        const value = report.comparison?.daily_normalized
-          ? i
-            ? report.comparison.quantity.current
-            : report.comparison.quantity.reference
-          : p?.quantity;
-        return value == null ? null : Number(value);
-      });
-      chart.setOption({
-        tooltip,
-        grid: { left: 130, right: 25, top: 20, bottom: 35 },
-        xAxis: { type: "value", axisLabel: { formatter: (value: number) => fmt(value) } },
-        yAxis: {
-          type: "category",
-          data: ["Период сравнения", "Выбранный период"],
-        },
-        series: [
-          {
-            name: "Расход",
-            type: "bar",
-            data: values,
-            itemStyle: { color: "#8060bc" },
-            barMaxWidth: 35,
+    const unwatchTheme = watchChartPalette((theme) => {
+      const tooltip = {
+        backgroundColor: theme.surface,
+        borderColor: theme.line,
+        textStyle: { color: theme.ink },
+        trigger: "axis" as const,
+        renderMode: "richText" as const,
+        valueFormatter: (value: unknown) => typeof value === "number" ? `${fmt(value)} ${quantityUnit}` : "Нет показаний",
+      };
+      if (report.mode === "monthly") {
+        const points = [report.reference, report.current];
+        const values = points.map((p, i) => {
+          const value = report.comparison?.daily_normalized
+            ? i
+              ? report.comparison.quantity.current
+              : report.comparison.quantity.reference
+            : p?.quantity;
+          return value == null ? null : Number(value);
+        });
+        chart.setOption({
+          tooltip,
+          grid: { left: 130, right: 25, top: 20, bottom: 35 },
+          xAxis: {
+            type: "value",
+            axisLabel: { color: theme.muted, formatter: (value: number) => fmt(value) },
+            splitLine: { lineStyle: { color: theme.line } },
           },
-        ],
-      });
-    } else {
-      const days = report.analytics?.days || [];
-      chart.setOption({
-        tooltip,
-        grid: { left: 60, right: 20, top: 20, bottom: 70 },
-        xAxis: {
-          type: "category",
-          data: days.map((d) => d.day),
-          axisLabel: { rotate: 45, formatter: displayDate },
-        },
-        yAxis: { type: "value", axisLabel: { formatter: (value: number) => fmt(value) } },
-        series: [
-          {
-            name: "База",
-            type: "bar",
-            data: days.map((d) =>
-              d.expected_quantity == null ? null : Number(d.expected_quantity),
-            ),
-            itemStyle: { color: "#a4a7b4" },
+          yAxis: {
+            type: "category",
+            data: ["Период сравнения", "Выбранный период"],
+            axisLabel: { color: theme.ink },
           },
-          {
-            name: "Расход",
-            type: "bar",
-            data: days.map((d) => ({
-              value: d.quantity == null ? null : Number(d.quantity),
-              itemStyle: {
-                color: d.status === "elevated" ? "#df7540" : "#8060bc",
-              },
-            })),
+          series: [
+            {
+              name: "Расход",
+              type: "bar",
+              data: values.map((value, index) => ({
+                value, itemStyle: { color: index ? theme.primary : theme.secondary },
+              })),
+              barMaxWidth: 35,
+            },
+          ],
+        });
+      } else {
+        const days = report.analytics?.days || [];
+        chart.setOption({
+          tooltip,
+          grid: { left: 60, right: 20, top: 20, bottom: 70 },
+          xAxis: {
+            type: "category",
+            data: days.map((d) => d.day),
+            axisLabel: { color: theme.muted, rotate: 45, formatter: displayDate },
           },
-        ],
-      });
-    }
+          yAxis: {
+            type: "value",
+            axisLabel: { color: theme.muted, formatter: (value: number) => fmt(value) },
+            splitLine: { lineStyle: { color: theme.line } },
+          },
+          series: [
+            {
+              name: "Ожидаемый расход",
+              type: "bar",
+              data: days.map((d) =>
+                d.expected_quantity == null ? null : Number(d.expected_quantity),
+              ),
+              itemStyle: { color: theme.secondary },
+            },
+            {
+              name: "Фактический расход",
+              type: "bar",
+              itemStyle: { color: theme.primary },
+              data: days.map((d) => ({
+                value: d.quantity == null ? null : Number(d.quantity),
+                itemStyle: {
+                  color: d.status === "elevated" ? theme.warning : theme.primary,
+                },
+              })),
+            },
+          ],
+        });
+      }
+    });
     const observer = new ResizeObserver(() => chart.resize());
     observer.observe(ref.current);
     return () => {
       observer.disconnect();
+      unwatchTheme();
       chart.dispose();
     };
   }, [report]);
-  return (
+  return <>
+    {report.mode === "hourly" && <ul className="resources-chart-legend">
+      <li><span className="resources-chart-key expected" aria-hidden="true" />Ожидаемый расход</li>
+      <li><span className="resources-chart-key" aria-hidden="true" />Фактический расход</li>
+      <li><span className="resources-chart-key elevated" aria-hidden="true" />Повышенный расход</li>
+    </ul>}
     <div
       ref={ref}
       role="img"
-      aria-label={
-        report.mode === "monthly"
-          ? "Сравнение потребления по периодам"
-          : "Суточное потребление и база в закрытые часы"
-      }
+      aria-label={report.mode === "monthly"
+        ? "Сравнение потребления по периодам"
+        : "Суточное потребление и ожидаемый расход в закрытые часы"}
       className="resources-chart"
     />
-  );
+  </>;
 }
 function App() {
   const [selection, setSelection] = useState(initialSelection);
@@ -533,7 +554,7 @@ function App() {
   }
 
   function usePreset(preset: CalendarPreset) {
-    const range = previousCalendarPeriod(new Date(), preset);
+    const range = previousCalendarPeriod(officeCalendarDate(office?.timezone), preset);
     const reference = previousYearPeriod(range);
     update({
       ...selection,
@@ -565,7 +586,7 @@ function App() {
       }
     } catch (e) {
       if (stamp === reportVersion.current && !controller.signal.aborted)
-        setReportError((e as Error).message);
+        setReportError(e instanceof TypeError ? "Нет связи с сервером. Проверьте подключение и повторите запрос." : (e as Error).message);
     } finally {
       if (stamp === reportVersion.current && !controller.signal.aborted) setBusy(false);
     }
@@ -790,7 +811,7 @@ function App() {
             onChange={(office_id) => update({ ...selection, office_id })}
             options={offices.map((office) => ({
               value: office.id,
-              label: `${office.id} · ${office.name}`,
+              label: [office.code, office.name, office.address_label].filter(Boolean).join(" · "),
               search: office.region_id,
             }))}
           />
@@ -872,7 +893,7 @@ function App() {
         </div>
         <div className="resources-presets" role="group" aria-label="Быстрый выбор периода">
           {presets.map((preset) => {
-            const range = previousCalendarPeriod(new Date(), preset.value);
+            const range = previousCalendarPeriod(officeCalendarDate(office?.timezone), preset.value);
             return (
               <button
                 key={preset.value}
