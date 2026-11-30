@@ -16,7 +16,7 @@ MAX_PIXELS = 16_000_000
 _READING = re.compile(r"[0-9]{1,15}(?:[.,][0-9]{1,6})?")
 
 
-def _prepare(encoded):
+def prepare_ocr_image(encoded, *, max_side=2000):
     if not isinstance(encoded, str) or not 0 < len(encoded) <= (MAX_IMAGE_BYTES + 2) // 3 * 4:
         raise ValueError("Выберите фото JPEG или PNG размером до 4 МБ.")
     try:
@@ -32,7 +32,7 @@ def _prepare(encoded):
             pixels = ImageOps.exif_transpose(image).convert("L")
     except (OSError, Image.DecompressionBombError) as error:
         raise ValueError("Не удалось прочитать изображение JPEG или PNG.") from error
-    pixels.thumbnail((2000, 2000))
+    pixels.thumbnail((max_side, max_side))
     output = BytesIO()
     ImageOps.autocontrast(pixels).save(output, format="PNG")
     return output.getvalue()
@@ -42,7 +42,7 @@ def recognize(encoded):
     executable = shutil.which("tesseract")
     if not executable:
         raise ValueError("OCR недоступен. Укажите показание вручную.")
-    png = _prepare(encoded)
+    png = prepare_ocr_image(encoded)
     try:
         result = subprocess.run(
             [executable, "stdin", "stdout", "-l", "eng", "--psm", "7",
