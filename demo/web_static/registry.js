@@ -281,6 +281,7 @@ function renderList() {
 
 async function loadList() {
   const version = ++listRequest;
+  display("registry-export", false);
   const form = el("registry-filters");
   if (!form.checkValidity()) return;
   const filters = new FormData(form);
