@@ -22,7 +22,7 @@
     const resolved = mode === "system" ? (system.matches ? "dark" : "light") : mode;
     document.documentElement.dataset.theme = resolved;
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", resolved === "dark" ? "#191229" : "#23183b");
+    if (meta) meta.setAttribute("content", resolved === "dark" ? "#11121c" : "#f5f6fa");
     if (picker) picker.value = mode;
   }
 

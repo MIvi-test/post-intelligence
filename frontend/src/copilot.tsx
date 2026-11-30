@@ -1,59 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
+import { CopilotAnswer } from "./copilot-answer";
+import { answerMode, request, topics, type Answer, type DialogueContext, type Exchange, type Office, type Topic } from "./copilot-data";
 import "./copilot.css";
-
-const topics = {
-  auto: "Определить по вопросу",
-  attention: "Риски по отделениям",
-  anomaly: "Перерасход и аномалии",
-  portfolio: "Портфель экономии",
-  forecast: "Прогноз отказов",
-  staffing: "Численность бригад",
-  works: "История работ",
-};
-type Topic = keyof typeof topics;
-type DialogueContext = {
-  topic: Exclude<Topic, "auto">;
-  parameters: Record<string, string | number>;
-};
-type Office = { id: string; name: string; code: string };
-type Evidence = {
-  evidence_id: string;
-  label: string;
-  office_id: string | null;
-  value: string | number | null;
-  unit: string | null;
-  source: {
-    label: string;
-    href: string;
-    dataset_id: string | null;
-    version: string | null;
-    period: Record<string, string | number>;
-  };
-};
-type Answer = {
-  topic: Exclude<Topic, "auto"> | null;
-  context?: DialogueContext | null;
-  summary: string;
-  facts: Evidence[];
-  highlights: string[];
-  hypotheses: {
-    text: string;
-    support: string[];
-    contradictions: string[];
-    limitations: string[];
-  }[];
-  recommendations: {
-    action: string;
-    calculation_id: string;
-    constraints: string[];
-  }[];
-  missing_data: string[];
-  model_version: string;
-  mode: "template" | "ollama";
-  language_model?: string;
-};
-type Exchange = { id: number; question: string; answer: Answer };
 
 const examples: { question: string; topic: Topic }[] = [
   {
@@ -68,178 +17,95 @@ const examples: { question: string; topic: Topic }[] = [
   },
 ];
 const query = new URLSearchParams(location.search);
-const decimal = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 4 });
-
-async function request<T>(
-  path: string,
-  signal: AbortSignal,
-  payload?: object,
-): Promise<T> {
-  const response = await fetch(path, {
-    signal,
-    ...(payload
-      ? {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        }
-      : {}),
-  });
-  const body = await response.json();
-  if (!response.ok)
-    throw new Error(body.error || "Не удалось получить данные.");
-  return body as T;
-}
-
-function showValue(value: string | number | null) {
-  if (value === null) return "Нет данных";
-  if (typeof value === "number") return decimal.format(value);
-  if (!/^-?\d+(?:\.\d+)?$/.test(value)) return value;
-  const [whole, fraction] = value.split(".");
+function WorkDraft({ action, office, offices, listId }: {
+  action: string;
+  office: string;
+  offices: Office[];
+  listId: string;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [link, setLink] = useState("");
+  const form = useRef<HTMLFormElement>(null);
+  const creating = useRef(false);
+  const requestId = useRef<string | null>(null);
+  async function create() {
+    if (creating.current || !form.current?.reportValidity()) return;
+    creating.current = true;
+    const data: Record<string, FormDataEntryValue> = {};
+    new FormData(form.current).forEach((value, key) => {
+      data[key] = value;
+    });
+    data.request_id = requestId.current ??= crypto.randomUUID();
+    setBusy(true);
+    setError("");
+    try {
+      const result = await request<{
+        work: { id: string; office_id: string; planned_day: string };
+      }>("/api/operations/create", new AbortController().signal, data);
+      const params = new URLSearchParams({
+        office_id: result.work.office_id,
+        work_id: result.work.id,
+        planned_day: result.work.planned_day,
+      });
+      setLink(`/operations?${params}`);
+      setConfirming(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось создать работу.");
+    } finally {
+      creating.current = false;
+      setBusy(false);
+    }
+  }
+  if (link) return <p>Работа создана. <a href={link}>Открыть работу</a></p>;
+  if (!editing) return <button type="button" className="button button-subtle" onClick={() => setEditing(true)}>Подготовить работу</button>;
   return (
-    whole.replace(/\B(?=(\d{3})+$)/g, " ") + (fraction ? `,${fraction}` : "")
-  );
-}
-
-function showPeriod(period: Evidence["source"]["period"]) {
-  const labels: Record<string, string> = {
-    start: "с",
-    end: "до",
-    end_exclusive: "до (не включая)",
-    timezone: "",
-    as_of: "снимок",
-    horizon_days: "горизонт, дней",
-    horizon_months: "горизонт, месяцев",
-  };
-  return Object.entries(period)
-    .map(([key, value]) =>
-      [labels[key], String(value)].filter(Boolean).join(" "),
-    )
-    .join(" · ");
-}
-
-function Fact({ row }: { row: Evidence }) {
-  return (
-    <li className="copilot-fact">
-      <div>
-        <span>{row.label}</span>
-        {row.office_id && <small>{row.office_id}</small>}
-      </div>
-      <strong>
-        {showValue(row.value)}
-        {row.unit ? ` ${row.unit}` : ""}
-      </strong>
-      <div className="copilot-source">
-        <a href={row.source.href}>{row.source.label}</a>
-        <small>
-          {[
-            showPeriod(row.source.period),
-            row.source.dataset_id,
-            row.source.version,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </small>
-      </div>
-    </li>
-  );
-}
-
-function AnswerCard({ entry }: { entry: Exchange }) {
-  const answer = entry.answer;
-  const byId = new Map(answer.facts.map((row) => [row.evidence_id, row]));
-  const highlights = answer.highlights.flatMap((id) => byId.get(id) ?? []);
-  const rest = answer.facts.filter(
-    (row) => !answer.highlights.includes(row.evidence_id),
-  );
-  const reference = (id: string) => {
-    const fact = byId.get(id);
-    return (
-      fact && (
-        <a key={id} href={fact.source.href}>
-          {fact.label}
-        </a>
-      )
-    );
-  };
-  return (
-    <article
-      className="card copilot-answer"
-      aria-labelledby={`question-${entry.id}`}
-    >
-      <header>
-        <h2 id={`question-${entry.id}`}>{entry.question}</h2>
-        <p className="copilot-caption">
-          {answer.topic ? topics[answer.topic] : "Уточнение"} ·{" "}
-          {answer.model_version}
-          {answer.mode === "ollama"
-            ? ` · Модель ${answer.language_model}`
-            : " · Ответ по данным"}
-        </p>
-      </header>
-      <p>{answer.summary}</p>
-      {highlights.length > 0 && (
-        <ul className="copilot-facts">
-          {highlights.map((row) => (
-            <Fact key={row.evidence_id} row={row} />
-          ))}
-        </ul>
-      )}
-      {rest.length > 0 && (
-        <details>
-          <summary>Остальные факты ({rest.length})</summary>
-          <ul className="copilot-facts">
-            {rest.map((row) => (
-              <Fact key={row.evidence_id} row={row} />
-            ))}
-          </ul>
-        </details>
-      )}
-      {answer.hypotheses.length > 0 && (
-        <section className="copilot-notes">
-          <h3>Что проверить</h3>
-          <ul>
-            {answer.hypotheses.map((hypothesis, index) => (
-              <li key={index}>
-                <p>{hypothesis.text}</p>
-                <small>{hypothesis.limitations.join(" ")}</small>
-                <div className="copilot-evidence">
-                  {hypothesis.support.map(reference)}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {answer.recommendations.length > 0 && (
-        <section className="copilot-notes">
-          <h3>Следующие действия</h3>
-          <ul>
-            {answer.recommendations.map((item, index) => (
-              <li key={index}>
-                <p>{item.action}</p>
-                {item.constraints.length > 0 && (
-                  <small>{item.constraints.join(" ")}</small>
-                )}
-                <div className="copilot-evidence">
-                  {reference(item.calculation_id)}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {answer.missing_data.length > 0 && (
-        <section className="copilot-notes">
-          <h3>Каких данных не хватает</h3>
-          <ul>
-            {answer.missing_data.map((item) => (
-              <li key={item}>{item}</li>
-            ))}
-          </ul>
-        </section>
-      )}
-    </article>
+    <section className="copilot-notes">
+      <h4>Черновик работы</h4>
+      <form ref={form} onChange={() => {
+        requestId.current = null;
+        setConfirming(false);
+      }} onSubmit={(event) => {
+        event.preventDefault();
+        if (event.currentTarget.reportValidity()) setConfirming(true);
+      }}>
+        <div className="copilot-fields">
+          <label className="field">Отделение
+            <input name="office_id" list={listId} required defaultValue={office} readOnly={busy} />
+            <datalist id={listId}>
+              {offices.map((row) => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}
+            </datalist>
+          </label>
+          <label className="field">Вид работы
+            <select name="work_type" defaultValue="diagnosis" disabled={busy}>
+              <option value="diagnosis">Диагностика</option>
+              <option value="inspection">Осмотр</option>
+              <option value="maintenance">Обслуживание</option>
+              <option value="repair">Ремонт</option>
+              <option value="verification">Проверка</option>
+              <option value="cleaning">Уборка</option>
+              <option value="modernization">Модернизация</option>
+            </select>
+          </label>
+          <label className="field">Название<input name="title" required maxLength={160} defaultValue={action.slice(0, 160)} readOnly={busy} /></label>
+          <label className="field">Описание<input name="description" maxLength={400} defaultValue={action.slice(0, 400)} readOnly={busy} /></label>
+          <label className="field">Начало<input name="planned_at" type="datetime-local" required readOnly={busy} /></label>
+          <label className="field">Срок<input name="due_at" type="datetime-local" required readOnly={busy} /></label>
+          <label className="field">Исполнитель<input name="assignee" maxLength={120} readOnly={busy} /></label>
+        </div>
+        {!confirming && <button className="button button-primary" type="submit">Проверить и продолжить</button>}
+        {confirming && <div>
+          <p>Подтвердите создание работы с указанными полями.</p>
+          <button className="button button-primary" type="button" disabled={busy} onClick={() => void create()}>
+            {busy ? "Создание…" : "Подтвердить создание"}
+          </button>{" "}
+          <button className="button button-subtle" type="button" disabled={busy} onClick={() => setConfirming(false)}>Изменить</button>
+        </div>}
+        {error && <p role="alert">{error}</p>}
+      </form>
+    </section>
   );
 }
 
@@ -271,8 +137,12 @@ function App() {
   } | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const [activeId, setActiveId] = useState<string>();
+  const [historyQuery, setHistoryQuery] = useState("");
+  const history = useRef<HTMLDialogElement>(null);
+  const [historyLoading, setHistoryLoading] = useState(true);
   const pending = useRef<AbortController>();
-  const number = useRef(0);
+
   const input = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -298,15 +168,24 @@ function App() {
       controller.abort();
     };
   }, [officeSearch]);
+  useEffect(() => {
+    const controller = new AbortController();
+    request<{ entries: Exchange[] }>("/api/copilot/history", controller.signal).then(({ entries }) => {
+      setEntries(entries);
+
+    }).catch((error) => { if (!controller.signal.aborted) setStatus(error.message); })
+      .finally(() => { if (!controller.signal.aborted) setHistoryLoading(false); });
+    return () => controller.abort();
+  }, []);
   useEffect(() => () => pending.current?.abort(), []);
   useEffect(() => {
-    if (lastContext) input.current?.focus();
-  }, [lastContext]);
+    if (activeId) document.getElementById(`reply-${activeId}-title`)?.focus();
+  }, [activeId]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const message = question.trim();
-    if (!message || busy) return;
+    if (!message || busy || historyLoading) return;
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
@@ -330,12 +209,11 @@ function App() {
         },
       );
       if (pending.current !== controller) return;
-      const entry = { id: ++number.current, question: message, answer };
-      setEntries((current) => [entry, ...current].slice(0, 8));
-      if (answer.context) {
-        resetDraft();
-        setLastContext({ question: message, context: answer.context });
-      }
+      const entry = { id: answer.history_id ?? crypto.randomUUID(), question: message, answer };
+      setActiveId(entry.id);
+      setEntries((current) => [entry, ...current].slice(0, 100));
+      resetDraft();
+      setLastContext(answer.context ? { question: message, context: answer.context } : null);
       setStatus("Ответ готов.");
     } catch (error) {
       if (pending.current === controller)
@@ -371,75 +249,68 @@ function App() {
     setArrival("");
   }
 
-  return (
-    <>
-      <section className="page-header">
-        <div>
-          <h1>ИИ-помощник</h1>
-          <p>
-            Задайте вопрос о расходе, отказах оборудования, работах или
-            экономии.
-          </p>
+  const active = entries.find((entry) => entry.id === activeId);
+  const titles = ["Какие ОПС требуют внимания?", "Почему выросли расходы?", "Где выгоднее сэкономить?", "Хватит ли ремонтных бригад?"];
+  const descriptions = ["Найти отделения с риском отказа", "Объяснить отклонение от ожидаемого расхода", "Оценить меры и окупаемость", "Рассчитать очередь и загрузку"];
+  function openEntry(entry: Exchange) {
+    resetDraft();
+    setStatus("");
+    setLastContext(entry.answer.context ? { question: entry.question, context: entry.answer.context } : null);
+    setActiveId(entry.id);
+    history.current?.close();
+  }
+
+  async function clearHistory() {
+    if (!window.confirm("Удалить сохранённую историю ответов?")) return;
+    setBusy(true);
+    try {
+      await request("/api/copilot/history/clear", new AbortController().signal, {});
+      setEntries([]);
+      setActiveId(undefined);
+      setLastContext(null);
+      setStatus("История очищена.");
+      history.current?.close();
+    } catch (error) {
+      setStatus((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <header className="copilot-toolbar">
+      <div><strong>ИИ-ассистент</strong> <span className="copilot-muted">{answerMode(active?.answer)}</span></div>
+      <div className="copilot-inline-actions">
+        <button className="button button-subtle" type="button" onClick={() => history.current?.showModal()}>История</button>
+        <button className="button button-subtle" type="button" disabled={busy} onClick={() => {
+          resetDraft(); setLastContext(null); setActiveId(undefined); setStatus(""); input.current?.focus();
+        }}>Новый диалог</button>
+      </div>
+    </header>
+    <div className={`copilot-column ${active ? "copilot-conversation" : "copilot-start"}`}>
+      {active ? <CopilotAnswer key={active.id} entry={active} offices={offices}
+        onFollowUp={(next) => { setQuestion(next); input.current?.focus(); }}
+        renderAction={(action, office, index) => window.peiCan("operations.create")
+          ? <WorkDraft action={action} office={office} offices={offices} listId={`work-offices-${active.id}-${index}`} /> : null} />
+      : <header className="copilot-hero">
+        <h1>Что нужно выяснить сегодня?</h1>
+        <p>Поиск и анализ данных почтовой сети</p>
+      </header>}
+      <form className="copilot-composer" onSubmit={submit} aria-busy={busy}>
+        <label className="visually-hidden" htmlFor="copilot-question">Вопрос</label>
+        <textarea id="copilot-question" ref={input} rows={2} maxLength={400} required disabled={busy}
+          placeholder={active ? "Задайте уточняющий вопрос…" : "Спросите о расходах, отделениях или оборудовании…"}
+          value={question} onChange={(event) => setQuestion(event.target.value)} />
+        <div className="copilot-inline-actions copilot-send">
+          <span className="copilot-mode">{answerMode(active?.answer)}</span>
+          {busy ? <button className="button button-subtle" type="button" onClick={cancel}>Отменить</button>
+            : <button className="button button-primary" type="submit" disabled={!question.trim() || historyLoading}>Отправить</button>}
         </div>
-      </section>
-      <form className="card copilot-form" onSubmit={submit}>
-        {lastContext && (
-          <div className="copilot-context">
-            <div>
-              <p>Контекст следующего вопроса</p>
-              <p className="copilot-caption">
-                {topics[lastContext.context.topic]} · {lastContext.question}
-              </p>
-            </div>
-            <button
-              className="button button-subtle"
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                resetDraft();
-                setLastContext(null);
-                setStatus("");
-                input.current?.focus();
-              }}
-            >
-              Новый вопрос
-            </button>
-          </div>
-        )}
-        <label className="field">
-          Вопрос
-          <textarea
-            ref={input}
-            rows={3}
-            maxLength={400}
-            required
-            disabled={busy}
-            value={question}
-            onChange={(event) => setQuestion(event.target.value)}
-          />
-        </label>
-        <div className="copilot-examples" aria-label="Примеры вопросов">
-          {examples.map((example) => (
-            <button
-              key={example.topic}
-              className="button button-subtle"
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                resetDraft();
-                setLastContext(null);
-                setStatus("");
-                setTopic(example.topic);
-                setQuestion(example.question);
-                setStart(example.topic === "anomaly" ? "2026-08-03" : "");
-                setEnd(example.topic === "anomaly" ? "2026-08-16" : "");
-                input.current?.focus();
-              }}
-            >
-              {example.question}
-            </button>
-          ))}
-        </div>
+        <p className="copilot-muted">Ответы опираются на данные системы. Действия требуют подтверждения.</p>
+      </form>
+      {status && <p className="copilot-status" role="status">{status}</p>}
+      <details className="copilot-filters">
+        <summary>Отделение, ресурс и период{lastContext ? ` · ${topics[lastContext.context.topic]}` : ""}</summary>
         <div className="copilot-fields">
           <label className="field">
             Тема
@@ -462,7 +333,7 @@ function App() {
               type="search"
               value={officeSearch}
               onChange={(event) => setOfficeSearch(event.target.value)}
-              placeholder="По коду или названию"
+              placeholder="Код, название или адрес"
             />
           </label>
           <label className="field">
@@ -490,7 +361,7 @@ function App() {
             {officeStatus}
           </p>
         )}
-        {topic !== "auto" && (
+        {(
           <details>
             <summary>Параметры расчёта</summary>
             <div className="copilot-fields copilot-extra">
@@ -505,7 +376,7 @@ function App() {
                   />
                 </label>
               )}
-              {(topic === "anomaly" || topic === "works") && (
+              {(topic === "auto" || topic === "anomaly" || topic === "works") && (
                 <>
                   <label className="field">
                     Начало периода
@@ -527,7 +398,7 @@ function App() {
                   </label>
                 </>
               )}
-              {topic === "anomaly" && (
+              {(topic === "auto" || topic === "anomaly") && (
                 <label className="field">
                   Ресурс
                   <select
@@ -587,46 +458,30 @@ function App() {
             </div>
           </details>
         )}
-        <div className="copilot-actions">
-          <button
-            className="button button-primary"
-            type="submit"
-            disabled={!question.trim() || busy}
-          >
-            {lastContext ? "Спросить с контекстом" : "Спросить"}
-          </button>
-          {busy && (
-            <button
-              className="button button-subtle"
-              type="button"
-              onClick={cancel}
-            >
-              Отменить
-            </button>
-          )}
-          {entries.length > 0 && !busy && (
-            <button
-              className="button button-subtle"
-              type="button"
-              onClick={() => {
-                setEntries([]);
-                setLastContext(null);
-                setStatus("");
-              }}
-            >
-              Очистить ответы
-            </button>
-          )}
-          <p role="status">{status}</p>
-        </div>
-      </form>
-      <div className="copilot-thread">
-        {entries.map((entry) => (
-          <AnswerCard key={entry.id} entry={entry} />
-        ))}
-      </div>
-    </>
-  );
+
+      </details>
+      {!active && <section className="copilot-prompts" aria-label="Популярные вопросы">
+        <h2 className="copilot-small-heading">Популярные вопросы</h2>
+        <div>{examples.map((example, index) => <button key={example.topic} type="button" disabled={busy} onClick={() => {
+          resetDraft(); setLastContext(null); setStatus(""); setTopic(example.topic); setQuestion(example.question);
+          if (example.topic === "anomaly") { setStart("2026-08-03"); setEnd("2026-08-16"); }
+          input.current?.focus();
+        }}><strong>{titles[index]}</strong><span>{descriptions[index]}</span></button>)}</div>
+      </section>}
+    </div>
+    <dialog ref={history} className="copilot-history" aria-labelledby="copilot-history-title">
+      <header className="copilot-toolbar"><h2 id="copilot-history-title">История</h2>
+        <form method="dialog"><button className="button button-subtle">Закрыть</button></form>
+      </header>
+      <label className="field">Поиск по вопросам<input type="search" value={historyQuery} onChange={(event) => setHistoryQuery(event.target.value)} /></label>
+      {historyLoading ? <p role="status">Загружаем историю…</p> : entries.length === 0 ? <p>История пока пуста.</p> : <>
+        <ul>{entries.filter(({ question }) => question.toLocaleLowerCase("ru").includes(historyQuery.trim().toLocaleLowerCase("ru")))
+          .map((entry) => <li key={entry.id}><button className="button button-subtle" disabled={busy} type="button" onClick={() => openEntry(entry)}>{entry.question}</button></li>)}</ul>
+        {historyQuery.trim() && !entries.some(({ question }) => question.toLocaleLowerCase("ru").includes(historyQuery.trim().toLocaleLowerCase("ru"))) && <p>Вопросы не найдены.</p>}
+        <button className="button button-subtle" disabled={busy} type="button" onClick={() => void clearHistory()}>Очистить историю</button>
+      </>}
+    </dialog>
+  </>;
 }
 
 createRoot(document.getElementById("root")!).render(<App />);

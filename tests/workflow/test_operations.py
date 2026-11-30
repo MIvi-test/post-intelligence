@@ -15,6 +15,20 @@ class OperationsTest(unittest.TestCase):
     def open_store(self):
         return closing(OperationsStore(self.database, clock=lambda: self.now))
 
+    def test_create_request_replays_after_reopen_and_rejects_changed_inputs(self):
+        payload = {
+            "office_id": "A", "work_type": "repair", "title": "Проверка счётчика",
+            "planned_at": "2026-11-28T09:00:00+03:00", "due_at": "2026-11-28T12:00:00+03:00",
+            "request_id": "93720d3a-6303-4f0d-89b0-ba4a20d32bb0",
+        }
+        with self.open_store() as store:
+            created = store.create_work(payload, "operator")
+        with self.open_store() as store:
+            self.assertEqual(store.create_work(payload, "operator")["id"], created["id"])
+            with self.assertRaises(WorkConflict):
+                store.create_work({**payload, "title": "Другая работа"}, "operator")
+            self.assertEqual(len(store.list_work(office_id="A")), 1)
+
     def test_work_transitions_history_and_calendar_indicators(self):
         with self.open_store() as store:
             work = store.create_work({

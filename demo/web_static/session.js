@@ -10,6 +10,11 @@ const roleLabels = {
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const NAV_ICONS = {
+  alert: "M12 3 1 21h22L12 3zm0 4 7.55 12H4.45L12 7zm-1 4h2v4h-2zm0 5h2v2h-2z",
+  energy: "m13 2-8 12h5l-1 8 10-12h-6l1-8z",
+  chat: "M3 3h18v14H8l-5 4V3zm2 2v12l2-2h12V5H5zm3 3h8v2H8zm0 3h6v2H8z",
+  import: "M11 3h2v9l3-3 1.4 1.4L12 16l-5.4-5.6L8 9l3 3V3zM4 16h2v3h12v-3h2v5H4z",
+  settings: "M3 5h18v2H3zm0 6h18v2H3zm0 6h18v2H3zM7 3h2v6H7zm8 6h2v6h-2zm-6 6h2v6H9z",
   overview: "M3 13h6V3H3v10zm0 8h6v-6H3v6zm8 0h10V11H11v10zm0-18v6h10V3H11z",
   map: "M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z",
   registry: "M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v4h2a2 2 0 0 1 2 2v10H4zm2-2h8V5H6v14zm10 0h2v-8h-2v8zM8 7h4v2H8V7zm0 4h4v2H8v-2zm0 4h4v2H8v-2z",
@@ -21,32 +26,45 @@ const NAV_ICONS = {
 
 const NAV_GROUPS = [
   {
-    title: "Мониторинг",
+    title: "Рабочее пространство",
     items: [
-      { href: "/", label: "Энергообзор", icon: "overview", match: (p) => p === "/" },
-      { href: "/infrastructure-map", label: "Карта ОПС", icon: "map", match: (p) => p === "/infrastructure-map" },
-      { href: "/anomalies", label: "Суточный перерасход", icon: "overview", match: (p) => p === "/anomalies" },
-      { href: "/copilot", label: "ИИ-помощник", icon: "overview", match: (p) => p === "/copilot" },
+      { href: "/", label: "Главная", icon: "overview", match: (p) => p === "/" },
+      { href: "/incidents", label: "Инциденты", icon: "alert", match: (p) => p === "/incidents" || p === "/anomalies" },
+      { href: "/registry", label: "Отделения", icon: "registry", match: (p) => p === "/registry" || p === "/passport" },
+      { href: "/resources", label: "Потребление и расходы", icon: "energy", match: (p) => p === "/office-energy" || (p === "/resources" && !importView()) },
+      { href: "/copilot", label: "ИИ-ассистент", icon: "chat", match: (p) => p === "/copilot" },
     ],
   },
   {
     title: "Эксплуатация",
     items: [
-      { href: "/registry", label: "Реестр ОПС", icon: "registry", match: (p) => p === "/registry" || p === "/registry/settings" || p === "/office-energy" },
       { href: "/operations", label: "Календарь работ", icon: "operations", match: (p) => p === "/operations" },
-      { href: "/incidents", label: "Инциденты", icon: "operations", match: (p) => p === "/incidents" },
-      { href: "/automation", label: "Правила", icon: "operations", permission: "automation.manage", match: (p) => p === "/automation" },
+      { href: "/infrastructure-map", label: "Карта инфраструктуры", icon: "map", match: (p) => p === "/infrastructure-map" },
+      { href: "/navigation", label: "Кризисный навигатор", icon: "navigation", match: (p) => p === "/navigation" },
     ],
   },
   {
-    title: "Аналитика и модели",
+    title: "Планирование",
     items: [
+      { href: "/financial", label: "Финансы сети", icon: "portfolio", permission: "energy.read", match: (p) => p === "/financial" },
       { href: "/savings-portfolio", label: "Портфель экономии", icon: "portfolio", match: (p) => p === "/savings-portfolio" },
-      { href: "/simulation", label: "Симуляция", icon: "simulation", match: (p) => p === "/simulation" || p.startsWith("/simulation/") },
-      { href: "/navigation", label: "Маршрут бригады", icon: "navigation", match: (p) => p === "/navigation" },
+      { href: "/simulation", label: "Симуляции", icon: "simulation", match: (p) => p === "/simulation" || p.startsWith("/simulation/") },
+    ],
+  },
+  {
+    title: "Управление",
+    items: [
+      { href: "/resources?view=import#reading-import", label: "Импорт показаний", icon: "import", permission: "energy.import", match: (p) => p === "/resources" && importView() },
+      { href: "/geography/import", label: "Импорт географии", icon: "map", permission: "registry.configure", match: (p) => p === "/geography/import" },
+      { href: "/registry/settings", label: "Поля и справочники", icon: "settings", permission: "registry.configure", match: (p) => p === "/registry/settings" },
+      { href: "/automation", label: "Правила", icon: "settings", permission: "automation.manage", match: (p) => p === "/automation" },
     ],
   },
 ];
+
+function importView() {
+  return new URLSearchParams(location.search).get("view") === "import";
+}
 
 const LAB_ITEMS = [
   { href: "/simulation", label: "Бригады и старение" },
@@ -69,6 +87,147 @@ function createNavIcon(name) {
   path.setAttribute("d", NAV_ICONS[name] || NAV_ICONS.overview);
   svg.append(path);
   return svg;
+}
+
+function navigationControls(rail, nav) {
+  const root = document.documentElement;
+  const mobile = matchMedia("(max-width: 46rem)");
+  const tablet = matchMedia("(max-width: 64rem)");
+  const toggle = document.createElement("button");
+  const menu = document.createElement("button");
+  const toggleLabel = document.createElement("span");
+  const backdrop = document.createElement("div");
+  const tooltip = document.createElement("span");
+  const identity = rail.querySelector(".identity");
+  const mark = identity?.querySelector(".identity-mark");
+  if (mark) mark.textContent = "ПЭ";
+  const brand = identity?.querySelector("strong");
+  if (brand) brand.textContent = "Почта Энергия";
+
+  nav.id = "pei-nav";
+  toggle.type = menu.type = "button";
+  toggle.className = "rail-toggle button button-subtle";
+  menu.className = "rail-mobile-toggle button button-subtle";
+  toggle.setAttribute("aria-controls", nav.id);
+  menu.setAttribute("aria-controls", nav.id);
+  menu.textContent = "Меню";
+  const markText = document.createElement("span");
+  markText.className = "rail-toggle-mark";
+  markText.setAttribute("aria-hidden", "true");
+  markText.textContent = "☰";
+  toggle.append(markText, toggleLabel);
+  nav.before(toggle);
+  document.querySelector(".topbar")?.prepend(menu);
+  backdrop.className = "rail-backdrop";
+  backdrop.setAttribute("aria-hidden", "true");
+  backdrop.hidden = true;
+  rail.before(backdrop);
+  tooltip.className = "rail-tooltip";
+  tooltip.hidden = true;
+  tooltip.setAttribute("aria-hidden", "true");
+  document.body.append(tooltip);
+
+  let preference = "";
+  try {
+    preference = localStorage.getItem("pei-navigation") || "";
+  } catch {}
+  const compact = () => preference ? preference === "compact" : tablet.matches;
+
+  const main = document.querySelector("main");
+  function setMobileOpen(open) {
+    if (main) main.inert = open;
+    if (open) {
+      rail.setAttribute("role", "dialog");
+      rail.setAttribute("aria-modal", "true");
+      rail.setAttribute("aria-label", "Меню разделов");
+    } else {
+      rail.removeAttribute("role");
+      rail.removeAttribute("aria-modal");
+      rail.removeAttribute("aria-label");
+    }
+    root.toggleAttribute("data-rail-open", open);
+    menu.setAttribute("aria-expanded", String(open));
+    backdrop.hidden = !open;
+    if (mobile.matches && open) toggle.focus();
+  }
+
+  function sync() {
+    const collapsed = compact();
+    root.dataset.rail = mobile.matches ? "mobile" : collapsed ? "compact" : "expanded";
+    const text = mobile.matches ? "Закрыть меню" : collapsed ? "Развернуть меню" : "Свернуть меню";
+    toggleLabel.textContent = text;
+    toggle.setAttribute("aria-label", text);
+    toggle.setAttribute("aria-expanded", String(mobile.matches || !collapsed));
+    if (!mobile.matches) setMobileOpen(false);
+    tooltip.hidden = true;
+  }
+
+  toggle.addEventListener("click", () => {
+    if (mobile.matches) {
+      setMobileOpen(false);
+      menu.focus();
+      return;
+    }
+    preference = compact() ? "expanded" : "compact";
+    try {
+      localStorage.setItem("pei-navigation", preference);
+    } catch {}
+    sync();
+  });
+  menu.addEventListener("click", () => setMobileOpen(true));
+  backdrop.addEventListener("click", () => {
+    setMobileOpen(false);
+    menu.focus();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && root.hasAttribute("data-rail-open")) {
+      event.preventDefault();
+      setMobileOpen(false);
+      menu.focus();
+    }
+  });
+  mobile.addEventListener("change", sync);
+  tablet.addEventListener("change", sync);
+
+  for (const link of nav.querySelectorAll("a")) {
+    function showTooltip() {
+      if (root.dataset.rail !== "compact") return;
+      const bounds = link.getBoundingClientRect();
+      tooltip.textContent = link.getAttribute("aria-label");
+      tooltip.style.left = (bounds.right + 8) + "px";
+      tooltip.style.top = (bounds.top + bounds.height / 2) + "px";
+      tooltip.hidden = false;
+    }
+    link.addEventListener("mouseenter", showTooltip);
+    link.addEventListener("focus", showTooltip);
+    link.addEventListener("mouseleave", () => { tooltip.hidden = true; });
+    link.addEventListener("blur", () => { tooltip.hidden = true; });
+  }
+  rail.addEventListener("scroll", () => { tooltip.hidden = true; });
+  sync();
+}
+
+function addOfficeSearch() {
+  const topbar = document.querySelector(".topbar");
+  const themePicker = topbar?.querySelector(".theme-picker");
+  if (!themePicker) return;
+  const form = document.createElement("form");
+  form.className = "topbar-search";
+  form.method = "get";
+  form.action = "/registry";
+  form.setAttribute("role", "search");
+  const input = document.createElement("input");
+  input.type = "search";
+  input.name = "query";
+  input.placeholder = "Отделение, код, адрес";
+  input.setAttribute("aria-label", "Поиск отделения по коду, названию или адресу");
+  input.required = true;
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.className = "button button-subtle";
+  submit.textContent = "Найти";
+  form.append(input, submit);
+  themePicker.before(form);
 }
 
 function hydrateNavigation() {
@@ -94,11 +253,18 @@ function hydrateNavigation() {
             link.className = "rail-current";
             link.setAttribute("aria-current", "page");
           }
-          link.append(createNavIcon(item.icon), document.createTextNode(item.label));
+          const label = document.createElement("span");
+          label.className = "nav-label";
+          label.textContent = item.label;
+          link.setAttribute("aria-label", item.label);
+          link.append(createNavIcon(item.icon), label);
           fragment.append(link);
         }
       }
       nav.replaceChildren(fragment);
+      navigationControls(rail, nav);
+      addOfficeSearch();
+      updateNavigationPermissions();
     }
     if (!rail.querySelector(".rail-foot")) {
       const foot = document.createElement("div");
@@ -142,26 +308,41 @@ function hydrateNavigation() {
   }
 }
 
+let currentSession;
+function updateNavigationPermissions() {
+  if (currentSession) {
+    for (const link of document.querySelectorAll("[data-nav-permission]")) {
+      link.hidden = currentSession.enabled && !currentSession.permissions.includes(link.dataset.navPermission);
+    }
+  }
+  for (const group of document.querySelectorAll(".rail-group")) {
+    let next = group.nextElementSibling;
+    let visible = false;
+    while (next?.matches("a")) {
+      visible ||= !next.hidden;
+      next = next.nextElementSibling;
+    }
+    group.hidden = !visible;
+  }
+}
+
 if (document.readyState === "complete") {
   hydrateNavigation();
 } else {
   document.addEventListener("DOMContentLoaded", hydrateNavigation, {once: true});
 }
 
-let currentSession;
 window.peiCan = (action) => Boolean(currentSession && (
   !currentSession.enabled || currentSession.permissions.includes(action)
 ));
 window.peiSession = fetch("/api/session").then((response) => response.json()).then((state) => {
   currentSession = state;
-  for (const link of document.querySelectorAll("[data-nav-permission]")) {
-    link.hidden = !window.peiCan(link.dataset.navPermission);
-  }
+  updateNavigationPermissions();
   if (state.enabled && !state.role) {
     location.replace("/login");
     return;
   }
-  if (!state.enabled) return;
+  if (!state.enabled) return state;
   const wrapper = document.createElement("div");
   wrapper.className = "session-controls";
   const label = document.createElement("span");
@@ -188,6 +369,8 @@ window.peiSession = fetch("/api/session").then((response) => response.json()).th
   else if (document.readyState !== "complete") {
     document.addEventListener("DOMContentLoaded", () => document.querySelector(".topbar")?.append(wrapper), {once: true});
   }
+  return state;
 }).catch(() => {
   currentSession = { enabled: true, permissions: [] };
+  return currentSession;
 });

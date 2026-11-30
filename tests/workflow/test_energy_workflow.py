@@ -35,6 +35,29 @@ class EnergyWorkflowTest(unittest.TestCase):
         self.assertEqual(card["observation"]["residual_cost_rub"], Decimal("1350.05740896"))
         self.assertIsNone(card["effect"]["confirmed_savings"])
 
+    def test_compare_quarter_and_calendar_year(self):
+        with DemoArchive(ARCHIVE) as archive:
+            office, = archive.select_offices(office_id="DEMO-OPS-0012")
+            quarter = run_monthly(
+                archive, office, resource="electricity",
+                start=date(2026, 7, 1), end=date(2026, 10, 1),
+                reference_start=date(2025, 7, 1), reference_end=date(2025, 10, 1),
+            )
+            year = run_monthly(
+                archive, office, resource="electricity",
+                start=date(2025, 1, 1), end=date(2026, 1, 1),
+                reference_start=date(2024, 1, 1), reference_end=date(2025, 1, 1),
+                normalize_daily=True,
+            )
+
+        self.assertEqual(quarter["status"], "available")
+        self.assertEqual(quarter["current"]["quantity"], Decimal("2125.354368"))
+        self.assertEqual(quarter["reference"]["quantity"], Decimal("1818.481512"))
+        self.assertEqual(year["status"], "available")
+        self.assertEqual(year["comparison"]["quantity_unit"], "kWh/day")
+        self.assertEqual(year["comparison"]["quantity"]["current"], year["current"]["quantity"] / 365)
+        self.assertEqual(year["comparison"]["quantity"]["reference"], year["reference"]["quantity"] / 366)
+
     def test_missing_hourly_data_yields_measurement_request(self):
         with DemoArchive(ARCHIVE) as archive:
             office, = archive.select_offices(office_id="DEMO-OPS-0012")

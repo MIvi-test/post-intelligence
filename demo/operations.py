@@ -4,7 +4,7 @@ import json
 from calendar import monthrange
 from collections.abc import Mapping
 from datetime import date, datetime, time, timedelta, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from backend.database import Database, install_schema, write_transaction
@@ -191,6 +191,13 @@ CREATE TABLE IF NOT EXISTS operations_work (
 );
 CREATE INDEX IF NOT EXISTS operations_work_calendar ON operations_work(office_id, planned_day, due_at);
 CREATE INDEX IF NOT EXISTS operations_work_deadlines ON operations_work(office_id, due_at);
+CREATE TABLE IF NOT EXISTS operations_work_request (
+    actor TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    work_id TEXT NOT NULL REFERENCES operations_work(id),
+    inputs JSONB NOT NULL,
+    PRIMARY KEY (actor, request_id)
+);
 CREATE TABLE IF NOT EXISTS operations_notification (
     id TEXT PRIMARY KEY,
     work_id TEXT NOT NULL REFERENCES operations_work(id),
@@ -286,9 +293,33 @@ class OperationsStore:
         due = _timestamp(payload.get("due_at"), "due_at")
         if _utc(due) < _utc(planned):
             raise ValueError("due_at must not be before planned_at")
+        request_id = payload.get("request_id")
+        if request_id is not None:
+            if not isinstance(request_id, str):
+                raise ValueError("Идентификатор запроса должен быть UUID.")
+            try:
+                request_id = UUID(request_id).hex
+            except ValueError:
+                raise ValueError("Идентификатор запроса должен быть UUID.") from None
         with write_transaction(self.db):
             now = self._now()
-            return self._with_due(self._insert_work(fields, planned, due, actor, now), now)
+            if request_id is None:
+                return self._with_due(self._insert_work(fields, planned, due, actor, now), now)
+            inputs = {**fields, "planned_at": _utc(planned), "planned_day": planned.date().isoformat(), "due_at": _utc(due)}
+            previous = self.db.execute(
+                "SELECT work_id, inputs FROM operations_work_request WHERE actor = %s AND request_id = %s",
+                (actor, request_id),
+            ).fetchone()
+            if previous:
+                if previous["inputs"] != inputs:
+                    raise WorkConflict("Этот запрос уже создал работу с другими параметрами.")
+                return self.get_work(previous["work_id"], as_of=now)
+            created = self._insert_work(fields, planned, due, actor, now)
+            self.db.execute(
+                "INSERT INTO operations_work_request VALUES (%s, %s, %s, %s::jsonb)",
+                (actor, request_id, created["id"], json.dumps(inputs, ensure_ascii=False)),
+            )
+            return self._with_due(created, now)
 
     @staticmethod
     def _with_due(row, as_of):

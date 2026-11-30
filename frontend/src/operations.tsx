@@ -5,6 +5,7 @@ import {
   RequestError, addDays, formFields, frequencies, localTime, messageOf, periodDates, request, statusNames, workTypes,
 } from "./operations-api";
 import { Badge, WorkCard, type Mutation } from "./operations-work";
+import { SearchableSelect } from "./entity-search";
 
 const moscow = "Europe/Moscow";
 const initialFilters: Filters = { office_id: "", status: "", ...periodDates(moscow, 7) };
@@ -423,10 +424,8 @@ function Operations() {
     {inbox && <Inbox key={office_id} notices={inbox.notices} zone={zone} error={inbox.error} openWork={openWork} markRead={markRead} />}
     <section className="card operations-filters" aria-label="Фильтры календаря">
       <form id="work-filters" className="operations-filter-grid" onSubmit={(event) => { event.preventDefault(); show(filters); }}>
-        <label className="field">Отделение<select name="office_id" id="operations-office" required disabled={!office} value={office_id}
-          onChange={(event) => changeOffice(event.target.value)}>
-          {offices?.map((item) => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}
-        </select></label>
+        <SearchableSelect label="Отделение" id="operations-office" disabled={!office} value={office_id}
+          onChange={changeOffice} options={(offices ?? []).map((item) => ({ value: item.id, label: item.name || item.id }))} />
         <label className="field">С даты<input name="start" id="operations-start" type="date" required value={start}
           onChange={(event) => change({ ...filters, start: event.target.value })} /></label>
         <label className="field">До даты<input name="end" id="operations-end" type="date" required value={end}

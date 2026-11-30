@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import * as echarts from "./charts";
+import { SearchableSelect } from "./entity-search";
 import "./office-forecast.css";
 
 type Office = { id: string; name: string; region_id: string; timezone: string };
@@ -203,6 +204,7 @@ function App() {
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (!office || busy) return;
     setBusy(true);
     setResult(undefined);
     setStatus("Идёт расчёт…");
@@ -318,27 +320,19 @@ function App() {
             </p>
             <form className="lab-form" onSubmit={submit}>
               <fieldset className="forecast-fields" disabled={busy}>
-                <label className="field">
-                  Отделение
-                  <select
-                    required
-                    value={office}
-                    disabled={!options?.offices.length}
-                    onChange={(e) => {
-                      changed();
-                      setOffice(e.target.value);
-                    }}
-                  >
-                    {!office && (
-                      <option value="">Нет доступных отделений</option>
-                    )}
-                    {options?.offices.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name} · {item.region_id} · {item.timezone}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <SearchableSelect
+                  label="Отделение"
+                  value={office}
+                  disabled={busy || !options?.offices.length}
+                  onChange={(value) => {
+                    changed();
+                    setOffice(value);
+                  }}
+                  options={options?.offices.map((item) => ({
+                    value: item.id,
+                    label: `${item.name} · ${item.region_id} · ${item.timezone}`,
+                  })) ?? []}
+                />
                 <label className="field">
                   Дата среза
                   <input

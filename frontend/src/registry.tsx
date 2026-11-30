@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { SearchableSelect } from "./entity-search";
 
 declare global {
   interface Window {
@@ -188,31 +189,38 @@ function CustomInput({
     </label>
   );
 }
+const emptyFilters = {
+  query: "",
+  region_id: "",
+  kind: "",
+  status: "",
+  field: "",
+  value: "",
+};
+
+function initialFilters() {
+  const query = new URLSearchParams(location.search);
+  return {
+    ...emptyFilters,
+    query: (query.get("query") ?? "").slice(0, 400),
+    region_id: (query.get("region_id") ?? "").trim().slice(0, 120),
+  };
+}
+
 function App() {
   const [config, setConfig] = useState<Config>({
       fields: [],
       dictionaries: [],
     }),
     [ready, setReady] = useState(false),
-    [filters, setFilters] = useState({
-      query: "",
-      region_id: "",
-      kind: "",
-      status: "",
-      field: "",
-      value: "",
-    }),
-    [applied, setApplied] = useState({
-      query: "",
-      region_id: "",
-      kind: "",
-      status: "",
-      field: "",
-      value: "",
-    }),
+    [filters, setFilters] = useState(initialFilters),
+    [applied, setApplied] = useState(initialFilters),
     [page, setPage] = useState(0),
     [rows, setRows] = useState<Office[]>([]),
-    [loadedQuery, setLoadedQuery] = useState<string | null>(null),
+    [listLoaded, setListLoaded] = useState<string | null>(null),
+    [listError, setListError] = useState<{ key: string; message: string } | null>(
+      null,
+    ),
     [total, setTotal] = useState(0),
     [selected, setSelected] = useState<Detail | null>(null),
     [mode, setMode] = useState<"create" | "update" | null>(null),
@@ -227,8 +235,7 @@ function App() {
       update: false,
       configure: false,
     });
-  const listRequest = useRef(0),
-    detailRequest = useRef(0);
+  const detailRequest = useRef(0);
   useEffect(() => {
     let active = true;
     (async () => {
@@ -255,32 +262,39 @@ function App() {
   Object.entries(applied).forEach(([k, v]) => {
     if (v.trim()) params.set(k, v.trim());
   });
-  if (!applied.status || applied.status === "archived")
-    params.set("include_archived", "1");
+  if (applied.status === "archived") params.set("include_archived", "1");
   const exportQuery = params.toString();
+  const listKey = JSON.stringify([exportQuery, page, refresh]);
+  const showResults = listLoaded === listKey;
+  const loadError = listError?.key === listKey ? listError.message : null;
   useEffect(() => {
     if (!ready) return;
-    const id = ++listRequest.current;
-    setLoadedQuery(null);
-    const query = new URLSearchParams(params);
+    let active = true;
+    const query = new URLSearchParams(exportQuery);
     query.set("offset", String(page * pageSize));
     query.set("limit", String(pageSize));
     request<{ offices: Office[]; total: number }>(`/api/registry?${query}`)
       .then((d) => {
-        if (id !== listRequest.current) return;
+        if (!active) return;
         if (page > 0 && page * pageSize >= d.total) {
           setPage(Math.max(0, Math.ceil(d.total / pageSize) - 1));
           return;
         }
         setRows(d.offices);
         setTotal(d.total);
-        setLoadedQuery(exportQuery);
-        setMessage("");
+        setListLoaded(listKey);
+        setListError(null);
       })
-      .catch((e) => {
-        if (id === listRequest.current) setMessage(e.message);
+      .catch((e: Error) => {
+        if (active) {
+          setListLoaded(null);
+          setListError({ key: listKey, message: e.message });
+        }
       });
-  }, [ready, applied, page, refresh]);
+    return () => {
+      active = false;
+    };
+  }, [ready, exportQuery, listKey, page]);
   const openOffice = (id: string) => {
     const version = ++detailRequest.current;
     setCardMessage("");
@@ -305,6 +319,7 @@ function App() {
     if (next.field && !next.value.trim()) return;
     setPage(0);
     setApplied({ ...next });
+    setRefresh((value) => value + 1);
   };
   const setFilter = (key: string, value: string, instant = false) => {
     const next = {
@@ -313,7 +328,10 @@ function App() {
       ...(key === "field" ? { value: "" } : {}),
     };
     setFilters(next);
-    if (instant) apply(next);
+    if (instant) {
+      const incomplete = next.field && !next.value.trim();
+      apply(incomplete ? { ...next, field: applied.field, value: applied.value } : next);
+    }
   };
   const edit = (office?: Office) => {
     detailRequest.current++;
@@ -436,8 +454,10 @@ function App() {
         <section className="card registry-listing">
           <header className="registry-header">
             <h2>Реестр</h2>
-            <span className="registry-count">{total || ""}</span>
-            {loadedQuery === exportQuery && (
+            <span className="registry-count" role="status">
+              {showResults ? `Результатов: ${total}` : ""}
+            </span>
+            {showResults && total > 0 && (
               <a
                 className="button button-subtle"
                 href={`/api/registry-export?${exportQuery}`}
@@ -455,28 +475,31 @@ function App() {
             }}
           >
             <label className="field registry-search">
-              Поиск
+              Поиск по коду, названию или адресу отделения
               <input
                 type="search"
-                placeholder="Код, название или адрес"
+                maxLength={400}
+                placeholder="Например, ОПС-0142"
                 value={filters.query}
                 onChange={(e) => setFilter("query", e.target.value)}
               />
             </label>
-            <label className="field">
-              Регион
-              <select
-                value={filters.region_id}
-                onChange={(e) => setFilter("region_id", e.target.value, true)}
-              >
-                <option value="">Все регионы</option>
-                {Object.entries(regions).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <SearchableSelect
+              label="Регион"
+              value={filters.region_id}
+              onChange={(value) => setFilter("region_id", value, true)}
+              options={[
+                { value: "", label: "Все регионы" },
+                ...Object.entries({
+                  ...regions,
+                  ...Object.fromEntries(
+                    [...rows.map((row) => row.region_id), filters.region_id]
+                      .filter((id) => id && !Object.hasOwn(regions, id))
+                      .map((id) => [id, id]),
+                  ),
+                }).map(([value, label]) => ({ value, label })),
+              ]}
+            />
             <label className="field">
               Тип
               <select
@@ -505,7 +528,7 @@ function App() {
                 value={filters.status}
                 onChange={(e) => setFilter("status", e.target.value, true)}
               >
-                <option value="">Все статусы</option>
+                <option value="">Кроме архивных</option>
                 {Object.entries(statuses).map(([k, v]) => (
                   <option key={k} value={k}>
                     {v}
@@ -541,51 +564,88 @@ function App() {
                 label="Точное значение"
               />
             )}
-            <button className="button button-subtle">Найти</button>
+            <button className="button button-primary" type="submit">
+              Найти
+            </button>
+            <button
+              className="button button-subtle"
+              type="button"
+              disabled={
+                !Object.values(filters).some(Boolean) &&
+                !Object.values(applied).some(Boolean)
+              }
+              onClick={() => {
+                setFilters(emptyFilters);
+                apply(emptyFilters);
+              }}
+            >
+              Сбросить фильтры
+            </button>
           </form>
-          <div className="registry-table-wrap">
-            <table className="registry-table">
-              <caption className="visually-hidden">
-                Отделения, соответствующие фильтрам
-              </caption>
-              <thead>
-                <tr>
-                  <th>Отделение</th>
-                  <th>Регион</th>
-                  <th>Статус</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((o) => (
-                  <tr key={o.id} data-active={office?.id === o.id}>
-                    <td>
-                      <button
-                        className="registry-office-link"
-                        aria-pressed={office?.id === o.id}
-                        onClick={() => openOffice(o.id)}
-                      >
-                        {o.name}
-                      </button>
-                      <div className="registry-office-code">{o.code}</div>
-                      <small className="registry-office-address">
-                        {o.address_label}
-                      </small>
-                    </td>
-                    <td>{regions[o.region_id] || o.region_id}</td>
-                    <td>
-                      <span className="registry-badge" data-status={o.status}>
-                        {statuses[o.status] || o.status}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {!rows.length && ready && (
-            <p className="registry-empty">Подходящих отделений нет.</p>
+          {loadError && (
+            <div className="registry-message" data-tone="error">
+              <p role="alert">{loadError}</p>
+              <button
+                type="button"
+                className="button button-subtle"
+                onClick={() => setRefresh((value) => value + 1)}
+              >
+                Повторить загрузку
+              </button>
+            </div>
           )}
-          {total > pageSize && (
+          {!showResults && !loadError && (
+            <p className="registry-empty" role="status">
+              Загружаем отделения…
+            </p>
+          )}
+          {showResults && rows.length > 0 && (
+            <div className="registry-table-wrap">
+              <table className="registry-table">
+                <caption className="visually-hidden">
+                  Отделения, соответствующие фильтрам
+                </caption>
+                <thead>
+                  <tr>
+                    <th>Отделение</th>
+                    <th>Регион</th>
+                    <th>Статус</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((o) => (
+                    <tr key={o.id} data-active={office?.id === o.id}>
+                      <td>
+                        <button
+                          className="registry-office-link"
+                          aria-pressed={office?.id === o.id}
+                          onClick={() => openOffice(o.id)}
+                        >
+                          {o.name}
+                        </button>
+                        <div className="registry-office-code">{o.code}</div>
+                        <small className="registry-office-address">
+                          {o.address_label}
+                        </small>
+                      </td>
+                      <td>{regions[o.region_id] || o.region_id}</td>
+                      <td>
+                        <span className="registry-badge" data-status={o.status}>
+                          {statuses[o.status] || o.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {showResults && rows.length === 0 && (
+            <p className="registry-empty">
+              Подходящих отделений нет. Измените или сбросьте фильтры.
+            </p>
+          )}
+          {showResults && total > pageSize && (
             <nav className="registry-pagination" aria-label="Страницы реестра">
               <button
                 className="button button-subtle"
@@ -679,6 +739,14 @@ function App() {
                   href={`/office-energy?${new URLSearchParams({ office_id: office.id })}`}
                 >
                   Учёт ресурсов
+                </a>
+              )}{" "}
+              {office.dataset_id && (
+                <a
+                  className="button button-subtle"
+                  href={`/resources?${new URLSearchParams({ office_id: office.id })}`}
+                >
+                  Потребление и расходы
                 </a>
               )}{" "}
               <a
