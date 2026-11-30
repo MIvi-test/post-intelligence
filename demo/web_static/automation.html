@@ -23,14 +23,15 @@
     <section class="card registry-card" aria-label="Выбор правила">
       <div class="registry-edit-grid">
         <label class="field">Отделение<select id="rule-office"></select></label>
-        <label class="field">Правило<select id="rule-choice"><option value="">Новое правило</option></select></label>
+        <label class="field">Правило<select id="rule-choice" disabled><option value="">Новое правило</option></select></label>
       </div>
       <p id="rule-info"></p>
+      <button id="rule-reload" type="button" class="button button-subtle" hidden>Загрузить правила снова</button>
     </section>
     <section class="card registry-card">
       <h2>Когда, если и тогда</h2>
       <form id="rule-editor">
-        <fieldset id="rule-fields">
+        <fieldset id="rule-fields" disabled>
           <div class="registry-edit-grid">
             <label class="field">Название<input name="name" maxlength="100" required></label>
             <label class="field">Ресурс<select name="resource"><option value="electricity">Электричество</option><option value="heat">Тепло</option><option value="water">Вода</option><option value="gas">Газ</option></select></label>
