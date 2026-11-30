@@ -7,6 +7,7 @@ type Office = { id: string; name: string; timezone: string };
 type Observation = {
   id?: string;
   data: {
+    id?: string;
     start: string;
     end: string;
     quantity: number | string;
@@ -31,8 +32,14 @@ type Incident = {
   planned_day: string | null;
   dispatchable: boolean;
   observations: Observation[];
+  resource: string;
+  safety_priority: boolean;
+  due_at: string | null;
+  assignee: string | null;
 };
 type IncidentList = { incidents: Incident[]; offices: Office[] };
+type Signal = { id: string; status: string; unit: string; period: { start: string; end_exclusive: string }; observation: { quantity: number; baseline: number; excess: number; residual_cost_rub: number | null }; hypothesis: string; action: { summary: string; checks?: string[] } };
+type Tab = "signals" | "open" | "dispatch" | "closed";
 
 const query = new URLSearchParams(location.search);
 const focusedIncident = query.get("id");
@@ -137,6 +144,7 @@ function IncidentCard({ incident, office, canCreate, selected, onSelect, onCreat
     <p className="incident-details">
       {incident.period_start} — {incident.period_end} (конец не включён) · {workStates[incident.work_status ?? ""] || "Выезд ещё не создан"}
     </p>
+    <p>{incident.safety_priority ? "Аварийный приоритет · " : ""}{incident.due_at ? `Срок: ${new Date(incident.due_at).toLocaleString("ru-RU")} · ` : ""}Исполнитель: {incident.assignee || "не назначен"}</p>
     <div className="incident-observations"><details>
       <summary>Наблюдения и гипотезы ({incident.observations.length})</summary>
       <ul>{incident.observations.map(({ id, data }, index) => {
@@ -163,6 +171,15 @@ function Incidents() {
   const [selected, setSelected] = useState<string[]>([]);
   const [canCreate, setCanCreate] = useState(false);
   const [status, setStatus] = useState("Загрузка…");
+  const [tab, setTab] = useState<Tab>(focusedIncident ? "open" : "signals");
+  const [search, setSearch] = useState("");
+  const [officeFilter, setOfficeFilter] = useState(focusedOffice ?? "");
+  const [resource, setResource] = useState("electricity");
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
+  const [signals, setSignals] = useState<Signal[] | null>(null);
+  const [signalStatus, setSignalStatus] = useState("Выберите отделение и рассчитайте диагностику.");
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     async function load() {
@@ -172,9 +189,16 @@ function Incidents() {
         const scope = focusedOffice ? "?" + new URLSearchParams({ office_id: focusedOffice }) : "";
         const list = await request<IncidentList>("/api/incidents" + scope);
         const focus = list.incidents.find((incident) => incident.id === focusedIncident);
+        if (focus && (focus.work_status === "verified" || focus.work_status === "cancelled")) setTab("closed");
         setStartOffice(focus?.office_id ?? focusedOffice ?? list.offices[0]?.id ?? "");
         setData(list);
-        setStatus(list.incidents.length ? "" : "Зарегистрируйте сигнал в карточке ночной диагностики.");
+        setStatus("");
+        const options = await request<{ date_max: string }>("/api/demo/simulation/office/options");
+        const last = new Date(options.date_max + "T00:00:00Z");
+        const quarter = new Date(Date.UTC(last.getUTCFullYear(), Math.floor(last.getUTCMonth() / 3) * 3, 1));
+        last.setUTCDate(last.getUTCDate() + 1);
+        setStart(quarter.toISOString().slice(0, 10));
+        setEnd(last.toISOString().slice(0, 10));
       } catch (error) {
         setStatus(errorMessage(error));
       }
@@ -211,14 +235,57 @@ function Incidents() {
   }
 
   const offices = new Map(data.offices.map((office) => [office.id, office]));
+  const closed = (item: Incident) => item.work_status === "verified" || item.work_status === "cancelled";
+  const counts = { open: data.incidents.filter((item) => !closed(item)).length, dispatch: data.incidents.filter((item) => item.dispatchable).length, closed: data.incidents.filter(closed).length };
+  const visible = data.incidents.filter((item) => {
+    const matchesTab = tab === "closed" ? closed(item) : tab === "dispatch" ? item.dispatchable : !closed(item);
+    return matchesTab && (!officeFilter || item.office_id === officeFilter) &&
+      `${item.id} ${item.title} ${item.office_id} ${offices.get(item.office_id)?.name ?? ""} ${item.assignee ?? ""}`.toLowerCase().includes(search.toLowerCase());
+  }).sort((a, b) => Number(b.safety_priority) - Number(a.safety_priority) || (a.due_at ?? "9999").localeCompare(b.due_at ?? "9999"));
+
+  async function diagnose(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true); setSignals(null); setSignalStatus("Рассчитываем сигналы…");
+    try {
+      const result = await request<{ analysis: { status: string }; recommendations: Signal[] }>("/api/demo/anomalies", { office_id: officeFilter, resource, start, end });
+      const found = result.recommendations.filter((item) => item.status === "potential");
+      setSignals(found);
+      setSignalStatus(found.length ? "" : ({ not_applicable: "Ресурс отсутствует в архиве отделения.", unavailable: "Нет данных для сопоставления.", low_confidence: "Недостаточно истории для надёжной оценки." } as Record<string, string>)[result.analysis.status] || "За выбранный период сигналы не обнаружены.");
+    } catch (error) { setSignalStatus(errorMessage(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function register(signal: Signal) {
+    setBusy(true);
+    try {
+      const result = await request<{ incident: Incident }>("/api/incidents/register", { office_id: officeFilter, resource, start, end, source_mode: "daily", recommendation_id: signal.id });
+      location.assign("/incidents?" + new URLSearchParams({ id: result.incident.id }));
+    } catch (error) { setSignalStatus(errorMessage(error)); setBusy(false); }
+  }
+
   return <DispatchLayout title="Инциденты" description="Сигналы перерасхода, выездная диагностика и маршрут бригады.">
-    <details className="card lab-card" open={!data.incidents.length}>
-      <summary>Как зарегистрировать инцидент и назначить выезд</summary>
-      <ol><li>Откройте <a href="/anomalies">диагностику отклонений</a> и выберите отделение с обнаруженным сигналом.</li>
-        <li>В карточке сигнала нажмите «Зарегистрировать инцидент».</li>
-        <li>Вернитесь сюда, откройте инцидент и создайте выездную работу. Отметьте работы для сравнения маршрутов.</li></ol>
-    </details>
-    <section className="card lab-card" aria-label="Подбор маршрута">
+    <nav className="card lab-card" aria-label="Очередь инцидентов">
+      {([ ["signals", `Новые сигналы${signals ? ` (${signals.length})` : ""}`], ["open", `Открытые инциденты (${counts.open})`], ["dispatch", `Выезды (${counts.dispatch})`], ["closed", `Закрытые (${counts.closed})`] ] as [Tab, string][]).map(([key, label]) => <button key={key} type="button" className="button button-subtle" aria-pressed={tab === key} onClick={() => setTab(key)}>{label}</button>)}
+    </nav>
+    <section className="card lab-card">
+      <label className="field">Отделение
+        <select disabled={busy} value={officeFilter} onChange={(event) => { setOfficeFilter(event.target.value); setSignals(null); setSignalStatus("Рассчитайте диагностику для выбранного отделения."); }}>
+          <option value="">Все доступные отделения</option>{data.offices.map((office) => <option key={office.id} value={office.id}>{office.name}</option>)}
+        </select>
+      </label>
+      {tab !== "signals" && <label className="field">Поиск по объекту, ID или исполнителю<input value={search} onChange={(event) => setSearch(event.target.value)} /></label>}
+      {tab === "signals" && <form className="lab-form" onSubmit={diagnose}>
+        <label className="field">Ресурс<select disabled={busy} value={resource} onChange={(event) => { setResource(event.target.value); setSignals(null); setSignalStatus("Рассчитайте диагностику для выбранного ресурса."); }}><option value="electricity">Электричество</option><option value="heat">Тепло</option><option value="water">Вода</option><option value="gas">Газ</option></select></label>
+        <label className="field">Начало<input disabled={busy} type="date" value={start} onChange={(event) => { setStart(event.target.value); setSignals(null); setSignalStatus("Рассчитайте диагностику для выбранного периода."); }} required /></label>
+        <label className="field">Конец, не включается<input disabled={busy} type="date" value={end} onChange={(event) => { setEnd(event.target.value); setSignals(null); setSignalStatus("Рассчитайте диагностику для выбранного периода."); }} required /></label>
+        <button className="button button-primary" disabled={busy || !officeFilter}>Рассчитать диагностику</button>
+      </form>}
+    </section>
+    {tab === "signals" && <section><p role="status">{signalStatus}</p>{signals?.map((signal) => {
+      const linked = data.incidents.find((item) => item.observations.some(({ data: observation }) => observation.id === signal.id));
+      return <article className="card lab-card" key={signal.id}><h2>Суточный расход выше базы</h2><p>{signal.period.start} — {signal.period.end_exclusive} · факт {numbers.format(Number(signal.observation.quantity))}, база {numbers.format(Number(signal.observation.baseline))}, превышение {numbers.format(Number(signal.observation.excess))} {signal.unit}</p><p>{signal.hypothesis}</p><p>{signal.observation.residual_cost_rub == null ? "Стоимость отклонения неизвестна" : `Оценка отклонения: ${numbers.format(Number(signal.observation.residual_cost_rub))} ₽`}</p><p>{signal.action.summary}</p><ul>{signal.action.checks?.map((check) => <li key={check}>{check}</li>)}</ul>{linked ? <a href={"/incidents?" + new URLSearchParams({ id: linked.id })}>Открыть инцидент</a> : canCreate && <button className="button button-primary" disabled={busy} onClick={() => void register(signal)}>Зарегистрировать инцидент</button>} <a href={"/anomalies?" + new URLSearchParams({ office_id: officeFilter, resource, start, end })}>Открыть диагностику и источники</a></article>;
+    })}</section>}
+    {tab === "dispatch" && <section className="card lab-card" aria-label="Подбор маршрута">
       <form id="dispatch" className="lab-form" onSubmit={dispatch}>
         <label className="field">Стартовое отделение бригады
           <select name="start_office_id" required value={startOffice} onChange={(event) => setStartOffice(event.target.value)}>
@@ -228,13 +295,14 @@ function Incidents() {
         <button className="button button-primary" type="submit" disabled={!selected.length}>Сравнить маршруты</button>
       </form>
       <p className="lab-details">Отметьте до восьми выездов в списке.</p>
-      <p id="incidents-status" className="lab-status" role="status">{status}</p>
-    </section>
-    <div id="incidents-list">
-      {data.incidents.map((incident) => <IncidentCard key={incident.id} incident={incident}
+    </section>}
+    <p id="incidents-status" className="lab-status" role="status">{status}</p>
+    {tab !== "signals" && <div id="incidents-list">
+      {!visible.length && <p>В этой очереди нет записей с выбранными фильтрами. <button className="button button-subtle" onClick={() => { setOfficeFilter(""); setSearch(""); }}>Сбросить фильтры</button> <button className="button button-subtle" onClick={() => setTab("signals")}>Открыть сигналы</button></p>}
+      {visible.map((incident) => <IncidentCard key={incident.id} incident={incident}
         office={offices.get(incident.office_id)} canCreate={canCreate} selected={selected.includes(incident.id)}
         onSelect={select} onCreate={update} onError={setStatus} />)}
-    </div>
+    </div>}
   </DispatchLayout>;
 }
 

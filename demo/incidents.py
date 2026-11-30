@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS energy_incident_observation (
 );
 """
 _WHERE = """
-SELECT i.*, w.status AS work_status, w.planned_at, w.planned_day, w.due_at
+SELECT i.*, w.status AS work_status, w.planned_at, w.planned_day, w.due_at, w.assignee
 FROM energy_incident AS i LEFT JOIN operations_work AS w ON w.id = i.work_id
 """
 _DISPATCHABLE = frozenset(("planned", "assigned", "accepted"))
