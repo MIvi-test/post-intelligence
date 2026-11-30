@@ -1,6 +1,8 @@
 """The assistant assembles evidence with the same permissions as the application."""
 
 from datetime import date, datetime, timedelta
+from functools import lru_cache
+import math
 import re
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
@@ -8,7 +10,7 @@ from zoneinfo import ZoneInfo
 from demo.savings_portfolio_data import portfolio_candidates
 from demo.simulation_lab import compare_crews
 
-MODEL_VERSION = "pei-copilot/1"
+MODEL_VERSION = "pei-copilot/2"
 TOPICS = {
     "attention": "Риски по отделениям",
     "anomaly": "Перерасход и аномалии",
@@ -23,6 +25,84 @@ RESOURCES = {
     "water": ("вод", "утеч"),
     "gas": ("газ",),
 }
+
+
+_CONTEXT_FIELDS = {
+    "attention": {"office_id", "region_id", "as_of"},
+    "anomaly": {"office_id", "resource", "start", "end"},
+    "portfolio": {"office_id", "budget_rub", "horizon_months"},
+    "forecast": {"office_id", "as_of"},
+    "staffing": {"arrival_rate", "crews"},
+    "works": {"office_id", "start", "end"},
+}
+_MONEY_QUESTION = re.compile(r"в рублях|стоимост|сколько (?:это )?(?:в деньгах|стоит|стоила|стоил)|денежн")
+_FOLLOW_UP = re.compile(r"^(?:а|и|тогда|теперь|а если)\b|\b(?:это|этот|эта|этому|что насчёт)\b")
+
+
+def _read_context(raw):
+    if raw is None:
+        return None, {}
+    if not isinstance(raw, dict) or raw.keys() != {"topic", "parameters"}:
+        raise ValueError("Контекст помощника должен содержать тему и параметры.")
+    topic, params = raw["topic"], raw["parameters"]
+    if (not isinstance(topic, str) or topic not in _CONTEXT_FIELDS
+            or not isinstance(params, dict) or not params.keys() <= _CONTEXT_FIELDS[topic]):
+        raise ValueError("Неизвестная тема или параметры контекста помощника.")
+    for value in params.values():
+        if isinstance(value, str) and 0 < len(value) <= 100:
+            continue
+        if type(value) is int and abs(value) <= 1_000_000_000:
+            continue
+        if type(value) is float and math.isfinite(value) and abs(value) <= 1_000_000_000:
+            continue
+        raise ValueError("Некорректное значение параметра контекста помощника.")
+    return topic, params
+
+
+def _mentioned_office(question):
+    match = re.search(r"(?:\bdemo-ops-|\bопс\s*(?:№\s*)?)([0-9]{1,4})\b", question)
+    return f"DEMO-OPS-{int(match[1]):04d}" if match else None
+
+
+def _resource(question):
+    return next((key for key, words in RESOURCES.items()
+                 if any(re.search(r"\b" + word, question) for word in words)), None)
+
+
+def _budget(question):
+    match = re.search(r"(?<![\d.,])([0-9]+(?:[ \u00a0][0-9]{3})*(?:[.,][0-9]{1,2})?)\s*(?:₽|руб\w*)", question)
+    return re.sub(r"\s", "", match[1]).replace(",", ".") if match else None
+
+
+def _arrival(question):
+    match = re.search(r"(?<![\d.,])([0-9]{1,4}(?:[.,][0-9]{1,3})?)\s*заяв", question)
+    return float(match[1].replace(",", ".")) if match else None
+
+
+def _requested_days(question):
+    if re.search(r"за (?:последнюю )?неделю", question):
+        return 7
+    match = re.search(r"за (?:последни\w+ )?([0-9]{1,3})\s*(?:день|дня|дней)\b", question)
+    if match:
+        days = int(match[1])
+        if not 1 <= days <= 366:
+            raise ValueError("Укажите от 1 до 366 дней.")
+        return days
+    return None
+
+
+def _text_parameters(topic, question):
+    values = {"office_id": _mentioned_office(question)}
+    if topic == "anomaly":
+        values["resource"] = _resource(question)
+    if topic == "portfolio":
+        values["budget_rub"] = _budget(question)
+        match = re.search(r"(?:за|на) ([0-9]{1,2})\s*месяц", question)
+        if match:
+            values["horizon_months"] = int(match[1])
+    if topic == "staffing":
+        values["arrival_rate"] = _arrival(question)
+    return {key: value for key, value in values.items() if value is not None}
 
 
 def _topic(question):
@@ -60,11 +140,28 @@ def _source(label, href, dataset_id=None, version=None, **period):
 class Answer:
     def __init__(self, topic, question):
         self.question = question
+        self.focus = None
         self.data = {
             "topic": topic, "summary": "", "facts": [], "hypotheses": [],
             "recommendations": [], "missing_data": [], "model_version": MODEL_VERSION,
-            "mode": "template",
+            "mode": "template", "context": None,
         }
+
+    def remember(self, **parameters):
+        self.data["context"] = {
+            "topic": self.data["topic"],
+            "parameters": {key: value for key, value in parameters.items() if value is not None},
+        }
+
+    def prioritize_money(self):
+        money = [fact["evidence_id"] for fact in self.data["facts"]
+                 if fact["unit"] and fact["unit"].startswith("₽") and fact["value"] is not None]
+        if not money:
+            self.missing("Денежная оценка для выбранного расчёта.")
+        elif "horizon_net_effect_rub" in money:
+            money.remove("horizon_net_effect_rub")
+            money.insert(0, "horizon_net_effect_rub")
+        self.focus = money[:3]
 
     def fact(self, evidence_id, label, value, unit, source, *, office_id=None):
         self.data["facts"].append({
@@ -86,6 +183,10 @@ class Copilot:
     def __init__(self, web):
         self.web = web
         self.dataset = web.archive.manifest["dataset_id"]
+        self._archive_diagnosis = lru_cache(maxsize=16)(self._load_diagnosis)
+
+    def _load_diagnosis(self, office_id, resource, start, end):
+        return self.web.daily_diagnosis({"office_id": office_id, "resource": resource, "start": start, "end": end})
 
     def answer(self, payload):
         if not isinstance(payload.get("question"), str):
@@ -98,21 +199,35 @@ class Copilot:
         if not isinstance(topic, str) or topic not in ("auto", *TOPICS):
             raise ValueError("Выберите тему из списка.")
         self.web._require("energy.read")
-        topic = _topic(normalized) if topic == "auto" else topic
+        previous_topic, previous = _read_context(payload.get("context"))
+        if topic == "auto":
+            topic = _topic(normalized)
+            if topic is None and previous_topic and (
+                _FOLLOW_UP.search(normalized) or _MONEY_QUESTION.search(normalized)
+                or _text_parameters(previous_topic, normalized)
+                or (previous_topic in {"anomaly", "works"} and _requested_days(normalized))
+            ):
+                topic = previous_topic
         reply = Answer(topic, question)
         if topic is None:
             reply.data["summary"] = "Выберите тему или уточните вопрос по данным приложения."
             reply.missing("Темы помощника: " + ", ".join(TOPICS.values()) + ".")
             return reply
 
-        office_id = payload.get("office_id")
+        allowed = _CONTEXT_FIELDS[topic]
+        inherited = previous if topic == previous_topic else {"office_id": previous.get("office_id")}
+        inferred = _text_parameters(topic, normalized)
+        supplied = payload.get("office_id")
+        mentioned = inferred.get("office_id")
+        if supplied and mentioned and supplied != mentioned:
+            raise ValueError("В вопросе и в форме указаны разные отделения.")
+        effective = {key: value for key, value in {**inherited, **inferred, **payload}.items()
+                     if key in allowed and value is not None}
+        if topic in {"anomaly", "works"} and "start" not in payload and _requested_days(normalized):
+            effective.pop("start", None)
+        office_id = effective.get("office_id") if "office_id" in allowed else supplied
         if office_id is not None and (not isinstance(office_id, str) or not 1 <= len(office_id) <= 100):
             raise ValueError("Выберите отделение из списка.")
-        match = re.search(r"(?:\bdemo-ops-|\bопс\s*(?:№\s*)?)([0-9]{1,4})\b", normalized)
-        mentioned = f"DEMO-OPS-{int(match[1]):04d}" if match else None
-        if office_id and mentioned and office_id != mentioned:
-            raise ValueError("В вопросе и в форме указаны разные отделения.")
-        office_id = office_id or mentioned
         office = self.web.office_card(office_id)["office"] if office_id else None
         if office:
             self.web._require("energy.read", office)
@@ -127,6 +242,7 @@ class Copilot:
         if topic in {"attention", "anomaly", "forecast"} and office and office["id"] not in self.web.archive.offices:
             reply.data["summary"] = "Для выбранного отделения пока нет архивного ряда для этого сценария."
             reply.missing("История показаний или снимок оборудования за сопоставимый период.")
+            reply.remember(office_id=office["id"])
             reply.fact("office", "Карточка отделения", office["name"], None,
                        _source("Реестр ОПС", _url("/registry", id=office["id"])), office_id=office["id"])
             return reply
@@ -134,7 +250,9 @@ class Copilot:
             "attention": self._attention, "anomaly": self._anomaly, "portfolio": self._portfolio,
             "forecast": self._forecast, "staffing": self._staffing, "works": self._works,
         }
-        handlers[topic](reply, payload, normalized, office)
+        handlers[topic](reply, effective, normalized, office)
+        if _MONEY_QUESTION.search(normalized):
+            reply.prioritize_money()
         return reply
 
     def _attention(self, reply, payload, question, office):
@@ -143,6 +261,7 @@ class Copilot:
             raise ValueError("Укажите код региона из реестра.")
         as_of = _date(payload["as_of"]).isoformat() if "as_of" in payload else None
         overview = self.web.infrastructure_overview({"as_of": [as_of]})
+        reply.remember(as_of=overview["as_of"], office_id=office["id"] if office else None, region_id=region)
         available = (row for row in overview["offices"] if (not office or row["id"] == office["id"])
                      and (not region or row["region_id"] == region) and row["expected_failures"] is not None)
         rows = sorted(available, key=lambda row: (-row["expected_failures"], row["id"]))[:5]
@@ -162,14 +281,16 @@ class Copilot:
             reply.missing("Доступные отделения со снимком оборудования в выбранной области.")
 
     def _anomaly(self, reply, payload, question, office):
-        resource = payload.get("resource") or next((key for key, words in RESOURCES.items()
-                                                   if any(re.search(r"\b" + word, question) for word in words)), "electricity")
+        resource = payload.get("resource", "electricity")
         if not isinstance(resource, str) or resource not in RESOURCES:
             raise ValueError("Выберите электричество, тепло, воду или газ.")
         end = _date(payload["end"]) if "end" in payload else self.web.archive.end
-        start = _date(payload["start"]) if "start" in payload else max(self.web.archive.start, end - timedelta(days=30))
+        start = _date(payload["start"]) if "start" in payload else max(self.web.archive.start, end - timedelta(days=_requested_days(question) or 30))
         bounds = {"office_id": office["id"], "resource": resource, "start": start.isoformat(), "end": end.isoformat()}
-        result = self.web.daily_diagnosis(bounds)
+        # The archive is immutable, but roles and registry status can change between requests.
+        self.web._require_simulation_office(office["id"])
+        result = self._archive_diagnosis(**bounds)
+        reply.remember(**bounds)
         analysis = result["analysis"]
         status = analysis["status"]
         explanation = {
@@ -210,9 +331,6 @@ class Copilot:
     def _portfolio(self, reply, payload, question, office):
         budget = payload.get("budget_rub")
         if budget is None:
-            match = re.search(r"(?<![\d.,])([0-9]+(?:[ \u00a0][0-9]{3})*(?:[.,][0-9]{1,2})?)\s*(?:₽|руб\w*)", question)
-            budget = re.sub(r"\s", "", match[1]).replace(",", ".") if match else None
-        if budget is None:
             reply.data["summary"] = "Укажите бюджет для подбора мероприятий."
             reply.missing("Бюджет в рублях, например «50 000 ₽».")
             return
@@ -228,6 +346,7 @@ class Copilot:
         params = {"budget_rub": result["budget_rub"], "horizon_months": result["horizon_months"]}
         if office:
             params["office_id"] = office["id"]
+        reply.remember(**{**params, "budget_rub": str(result["budget_rub"])})
         source = _source("Портфель экономии", _url("/savings-portfolio", **params), self.dataset,
                          result["model_version"], horizon_months=result["horizon_months"])
         reply.data["summary"] = "Подбор в пределах бюджета по чистому эффекту за расчётный горизонт."
@@ -246,6 +365,7 @@ class Copilot:
     def _forecast(self, reply, payload, question, office):
         as_of = _date(payload["as_of"]).isoformat() if "as_of" in payload else self.web.office_simulation.date_max
         result = self.web.simulate_office({"office_id": office["id"], "as_of": as_of})
+        reply.remember(office_id=office["id"], as_of=as_of)
         value = result["baseline"]["analytical"]["expected_failures"]
         source = _source("Прогноз по ОПС", _url("/simulation/office", office_id=office["id"], as_of=as_of),
                          self.dataset, result["versions"].get("analytical"), as_of=as_of, **result["period"])
@@ -258,9 +378,6 @@ class Copilot:
 
     def _staffing(self, reply, payload, question, office):
         arrival = payload.get("arrival_rate")
-        if arrival is None:
-            match = re.search(r"(?<![\d.,])([0-9]{1,4}(?:[.,][0-9]{1,3})?)\s*заяв", question)
-            arrival = float(match[1].replace(",", ".")) if match else None
         crews = payload.get("crews", 4)
         result = compare_crews({"crews": crews, "arrival_rate": arrival})
         analysis = result["variant"]["analytical"]
@@ -271,8 +388,9 @@ class Copilot:
         source = _source("Лаборатория сценариев", _url("/simulation", **params) + "#staffing",
                          result["snapshot_id"], result["versions"]["analytical"], **result["period"])
         reply.data["summary"] = "Оценка численности по демонстрационной модели ремонтной очереди."
-        reply.fact("arrival-rate", "Входящий поток в модели", result["comparison"]["arrival_rate"]["variant"]["value"],
-                   "заявок/раб. день", source)
+        actual_arrival = result["comparison"]["arrival_rate"]["variant"]["value"]
+        reply.remember(crews=crews, arrival_rate=actual_arrival)
+        reply.fact("arrival-rate", "Входящий поток в модели", actual_arrival, "заявок/раб. день", source)
         if best is not None:
             option = next(row for row in analysis["options"] if row["crews"] == best)
             reply.fact("best-crews", "Число бригад с минимальными полными затратами", best, "бригад", source)
@@ -287,9 +405,10 @@ class Copilot:
     def _works(self, reply, payload, question, office):
         today = datetime.now(ZoneInfo(office["timezone"])).date()
         end = _date(payload["end"]) if "end" in payload else today + timedelta(days=1)
-        start = _date(payload["start"]) if "start" in payload else end - timedelta(days=90)
+        start = _date(payload["start"]) if "start" in payload else end - timedelta(days=_requested_days(question) or 90)
         params = {"office_id": office["id"], "start": start.isoformat(), "end": end.isoformat()}
         results = self.web.work_list({key: [value] for key, value in params.items()})
+        reply.remember(**params)
         source = _source("Календарь работ", _url("/operations", **params),
                          start=params["start"], end_exclusive=params["end"])
         rows = results["works"]
