@@ -3,7 +3,7 @@ from decimal import Decimal
 from unittest import TestCase
 from unittest.mock import patch
 
-from demo.financial_screen import _savings_total, build_financial_screen
+from demo.financial_screen import _office_cost, _savings_total, build_financial_screen
 
 
 class Archive:
@@ -30,7 +30,7 @@ def assessment(work, start, end, amount, **overrides):
 class FinancialScreenTests(TestCase):
     def test_scoped_signed_assessments_and_known_cost_with_incomplete_coverage(self):
         analysis = {
-            "days": [{"observed": 1, "confidence": "validated_historical"}],
+            "days": [{"relative": Decimal("0.1"), "confidence": "validated_historical"}],
             "episodes": [{"estimated_cost_rub": Decimal("11")}, {"estimated_cost_rub": None}],
             "training": {}, "validation": {},
         }
@@ -49,8 +49,18 @@ class FinancialScreenTests(TestCase):
         self.assertEqual(summary["assessed_works"], 1)
         self.assertEqual(summary["excluded_overlapping_assessments"], 2)
         self.assertIsNone(summary["model_cost_rub"])
+        self.assertEqual(summary["comparable_days"], 1)
         self.assertEqual(summary["model_cost_known_rub"], Decimal("11"))
         self.assertEqual(len(result["offices"]), 1)
+
+    def test_zero_baseline_cannot_count_as_comparable_for_financial_total(self):
+        analysis = {
+            "days": [{"relative": None, "confidence": "validated_historical"}],
+            "episodes": [],
+        }
+        result = _office_cost(analysis, 1)
+        self.assertEqual(result["comparable_days"], 0)
+        self.assertIsNone(result["model_cost_rub"])
 
     def test_unpriced_assessment_and_mixed_tax_bases_do_not_produce_complete_total(self):
         items = [

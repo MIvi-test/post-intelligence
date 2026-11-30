@@ -93,7 +93,7 @@ def _office_cost(analysis, days):
     priced = [episode["estimated_cost_rub"] for episode in episodes if episode["estimated_cost_rub"] is not None]
     model_cost_known = sum(priced, _ZERO)
     comparable = sum(
-        day["observed"] is not None and day["confidence"] == "validated_historical"
+        day["relative"] is not None and day["confidence"] == "validated_historical"
         for day in analysis["days"]
     ) if analysis else 0
     complete = comparable == days and len(priced) == len(episodes)

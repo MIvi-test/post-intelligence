@@ -1809,7 +1809,12 @@ paths:
                     properties:
                       model_cost_rub: {type: [string, 'null']}
                       model_cost_known_rub: {type: string}
-                      assessed_savings_rub: {type: [string, 'null']}
+                      assessed_savings_rub: {type: [string, 'null'], description: Подтверждённый итог при полной денежной оценке и общей налоговой базе.}
+                      assessed_savings_known_rub: {type: [string, 'null'], description: Известная сумма при общей налоговой базе.}
+                      assessed_savings_by_tax_basis:
+                        type: object
+                        additionalProperties: {type: string}
+                      unpriced_assessments: {type: integer, minimum: 0}
                       assessed_works: {type: integer}
                       comparable_days: {type: integer}
                       eligible_days: {type: integer}
@@ -2933,6 +2938,15 @@ components:
         unit: {type: string}
         current: {anyOf: [{type: object}, {type: 'null'}]}
         reference: {anyOf: [{type: object}, {type: 'null'}]}
+        comparison:
+          type: object
+          properties:
+            daily_normalized: {type: boolean}
+            quantity_unit: {type: string}
+            quantity: {$ref: '#/components/schemas/ArchiveComparisonValues'}
+            cost_unit: {type: string, enum: [RUB, RUB/day]}
+            variable_charge_rub: {$ref: '#/components/schemas/ArchiveComparisonValues'}
+            tax_basis_matches: {type: [boolean, 'null']}
         period: {type: object}
         accounting: {type: object}
         recommendations: {type: array, items: {type: object}}
@@ -2941,6 +2955,13 @@ components:
         - mode
         - status
         - source
+    ArchiveComparisonValues:
+      type: object
+      properties:
+        current: {type: [string, 'null']}
+        reference: {type: [string, 'null']}
+        absolute: {type: [string, 'null']}
+        relative: {type: [string, 'null']}
     SavedImport:
       type: object
       properties:

@@ -42,6 +42,11 @@ export function periodDays(start: string, end: string) {
   return (Date.parse(end) - Date.parse(start)) / dayMs;
 }
 
+export function calendarMonthContaining(date: string): DateRange {
+  const [year, month] = date.split("-").map(Number);
+  return { start: isoDate(year, month - 1), end: isoDate(year, month) };
+}
+
 export function previousYearPeriod({ start, end }: DateRange): DateRange {
   function shift(date: string) {
     const [year, month, day] = date.split("-").map(Number);
