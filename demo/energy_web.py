@@ -317,13 +317,22 @@ class WebDemo:
         return {"username": actor.username, "role": actor.role,
                 "office_id": actor.office_id, "region_id": actor.region_id}
 
+    def _scoped_offices(self, action):
+        scope = self._scope_filters(action)
+        page_size = 500
+        offset = 0
+        while True:
+            rows = self.registry.list_offices(limit=page_size, offset=offset, **scope)
+            yield from rows
+            if len(rows) < page_size:
+                return
+            offset += page_size
+
     @property
     def offices(self):
-        scope = self._scope_filters("energy.read")
-        rows = self.registry.list_offices(limit=500, **scope)
         return [{"id": row["id"], "name": row["name"], "region_id": self.archive.offices[row["id"]].region_id,
                  "timezone": self.archive.offices[row["id"]].timezone}
-                for row in rows if row["id"] in self.archive.offices]
+                for row in self._scoped_offices("energy.read") if row["id"] in self.archive.offices]
 
     def simulation_office_options(self):
         return {"offices": self.offices, "date_min": self.office_simulation.date_min,
@@ -635,12 +644,8 @@ class WebDemo:
         raise LookupError("Формат выгрузки недоступен.")
 
     def operations_offices(self):
-        offices = []
-        offset = 0
-        filters = self._scope_filters("operations.read")
-        while rows := self.registry.list_offices(limit=100, offset=offset, **filters):
-            offices.extend({key: row[key] for key in ("id", "name", "region_id", "timezone")} for row in rows)
-            offset += len(rows)
+        offices = [{key: row[key] for key in ("id", "name", "region_id", "timezone")}
+                   for row in self._scoped_offices("operations.read")]
         return {"dataset_id": self.archive.manifest["dataset_id"], "offices": offices}
 
     @staticmethod
