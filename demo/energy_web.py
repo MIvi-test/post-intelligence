@@ -82,6 +82,7 @@ STATIC_FILES = {
     "/incidents": ("incidents.html", "text/html; charset=utf-8"),
     "/incidents.js": ("incidents.js", "text/javascript; charset=utf-8"),
     "/geography/import": ("geography-import.html", "text/html; charset=utf-8"),
+    "/data-import": ("data-import.html", "text/html; charset=utf-8"),
     "/infrastructure-map": ("infrastructure-map.html", "text/html; charset=utf-8"),
     "/infrastructure-map.css": ("infrastructure-map.css", "text/css; charset=utf-8"),
     "/infrastructure-map.js": ("infrastructure-map.js", "text/javascript; charset=utf-8"),
@@ -312,7 +313,8 @@ class WebDemo:
     def session(self):
         actor = REQUEST_ACTOR.get()
         return {"enabled": self.auth is not None, "demo_users": self.demo_users, "username": actor.username if actor else None,
-                "role": actor.role if actor else None, "permissions": sorted(actor.permissions) if actor else []}
+                "role": actor.role if actor else None, "permissions": sorted(actor.permissions) if actor else [],
+                "scope_office_id": actor.office_id if actor else None, "scope_region_id": actor.region_id if actor else None}
 
     def create_user(self, payload):
         self._require("access.manage")

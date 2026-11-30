@@ -360,6 +360,13 @@ def create_app(web, public_origin=None, *, metrics=None):
     add("/geography/pilot.csv", "GET", lambda _: FileResponse(
         pilot, media_type="text/csv", filename=pilot.name,
     ))
+    examples = STATIC_ROOT.parents[1] / "examples" / "import"
+    for data_type in ("readings", "measures"):
+        for extension, media_type in (("csv", "text/csv"), ("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")):
+            name = f"{data_type}.example.{extension}"
+            add(f"/examples/import/{name}", "GET", lambda _, name=name, media_type=media_type: FileResponse(
+                examples / name, media_type=media_type, filename=name,
+            ))
     for action in ("preview", "confirm"):
         add(f"/api/map/geo-import/{action}", "POST",
             lambda _, payload, action=action: web.import_geography(payload, confirm=action == "confirm"),

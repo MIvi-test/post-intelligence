@@ -69,4 +69,7 @@ def audit(path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path, nargs="?", default=Path("dataset/pei-demo-2026q3-v1.zip"))
-    print(json.dumps(audit(parser.parse_args().archive), indent=2))
+    result = audit(parser.parse_args().archive)
+    print(json.dumps(result, indent=2))
+    if any(table["unresolved_references"] for table in result["tables"].values()):
+        raise SystemExit(1)

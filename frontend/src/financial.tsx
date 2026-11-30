@@ -188,6 +188,26 @@ function OfficeFinances({ office, unit, view }: { office: Office; unit: string; 
   );
 }
 
+function exportOffices(offices: Office[], view: View) {
+  const textCell = (value: string) => {
+    const safe = /^[\s]*[=+\-@]/.test(value) ? `'${value}` : value;
+    return `"${safe.replaceAll('"', '""')}"`;
+  };
+  const amountCell = (value: Value) => value != null && Number.isFinite(Number(value)) ? String(value) : "";
+  const rows = offices.map((office) => {
+    const amount = view === "savings" ? office.assessed_savings_rub : office.model_cost_rub;
+    const known = view === "savings" ? amount : estimated(amount, office.model_cost_known_rub);
+    return [textCell(office.id), textCell(office.name), amountCell(amount), amountCell(known), office.comparable_days, office.eligible_days].join(",");
+  });
+  const blob = new Blob(["\ufeffoffice_id,name,full_rub,known_rub,comparable_days,eligible_days\r\n", rows.join("\r\n")], {type: "text/csv;charset=utf-8"});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `financial-${view}.csv`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 type Filters = { resource: keyof typeof resources; start: string; end: string };
 const initialResource = query.get("resource") ?? "electricity";
 const defaults: Filters = { resource: Object.hasOwn(resources, initialResource) ? initialResource as Filters["resource"] : "electricity",
@@ -255,6 +275,15 @@ function App() {
     return () => controller.abort();
   }, [applied, view, chargeResource]);
 
+  useEffect(() => {
+    const url = new URLSearchParams(scopeQuery);
+    url.set("view", view);
+    url.set("resource", view === "charges" ? chargeResource : applied.resource);
+    if (applied.start) url.set("start", applied.start);
+    if (applied.end) url.set("end", applied.end);
+    history.replaceState(history.state, "", `/financial?${url}`);
+  }, [applied, view, chargeResource]);
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setPage(0);
@@ -283,6 +312,7 @@ function App() {
           onClick={() => { setStatus(""); setPage(0); setView(key); }}>{title}</button>)}
       </div>
       <section className="card lab-card" aria-label="Параметры отчёта">
+        {scopeQuery.toString() && <p className="lab-details">Область отчёта · {scopeQuery.get("office_id") || scopeQuery.get("group") || scopeQuery.getAll("region").join(", ")} · <a href="/">Изменить область на главной</a></p>}
         <form className="lab-form" onSubmit={submit}>
           <label className="field">Ресурс
             <select value={view === "charges" ? chargeResource : filters.resource} disabled={busy}
@@ -328,6 +358,7 @@ function App() {
               </select>
             </label>
             <p>Найдено отделений · {offices.length}</p>
+            <button type="button" className="button button-subtle" disabled={!offices.length} onClick={() => exportOffices(offices, view)}>Выгрузить найденные ОПС</button>
           </section>
           {offices.length ? offices.slice(page * 20, page * 20 + 20).map((office) => (
             <OfficeFinances key={office.id} office={office} unit={units[report.unit] ?? report.unit} view={view} />

@@ -22,6 +22,7 @@ COPY demo ./demo
 COPY --from=frontend /ui/dist ./frontend/dist
 COPY dataset/pei-demo-2026q3-v1.zip ./dataset/pei-demo-2026q3-v1.zip
 COPY dataset/geography/veliky-novgorod.csv ./dataset/geography/veliky-novgorod.csv
+COPY examples/import ./examples/import
 
 USER pei
 STOPSIGNAL SIGINT

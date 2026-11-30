@@ -1,0 +1,3 @@
+external_id,office_code,title,resource,capex_rub,annual_net_savings_rub
+EXAMPLE-LIGHTING-0012,DEMO-OPS-0012,Настройка освещения,electricity,30000.00,90000.00
+EXAMPLE-WATER-0015,DEMO-OPS-0015,Работы по водоснабжению,water,12000.00,72000.00

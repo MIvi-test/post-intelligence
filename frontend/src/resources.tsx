@@ -1273,6 +1273,10 @@ function App() {
             </label>
           </div>
         </div>
+        {selection.office_id === "DEMO-OPS-0012" && selection.mode === "monthly" && resource === "electricity" && (
+          <p>Пример за август 2026 и август 2025 для ОПС 0012 · <a href="/examples/import/readings.example.csv" download>CSV</a>{" · "}
+            <a href="/examples/import/readings.example.xlsx" download>XLSX</a></p>
+        )}
         {manual.length > 0 && (
           <form
             className="manual-form"

@@ -47,6 +47,8 @@ export function PortfolioImport({onComplete, offices}: {onComplete: () => void; 
   }
   return <details><summary>Загрузить мероприятия</summary><p>CSV UTF-8 или XLSX, до 1 МБ и 1000 строк. Запись всех новых строк только после подтверждения; ошибки или конфликты блокируют импорт целиком. Повтор без изменений пропускается.</p>
     <button type="button" onClick={() => download(false)}>Скачать шаблон</button>{" "}<button type="button" onClick={() => download(true)}>Скачать пример CSV</button>
+    {offices.some(office => office.code === "DEMO-OPS-0012") && offices.some(office => office.code === "DEMO-OPS-0015") &&
+      <a href="/examples/import/measures.example.xlsx" download>Скачать XLSX для ОПС 0012 и 0015</a>}
     <p>Пример использует первое доступное отделение и его ресурс; суммы иллюстративные.</p>
     <label className="field">Файл <input type="file" accept=".csv,.xlsx" disabled={busy} onChange={e => void choose(e.target.files?.[0])} /></label>
     {!!headers.length && <><div className="lab-form">{Object.entries(fields).map(([key, label]) => <label className="field" key={key}>{label}<select value={mapping[key] || ""} onChange={e => {setMapping({...mapping, [key]: e.target.value}); setPreview(undefined);}}><option value="">Выберите колонку</option>{headers.map(h => <option key={h} value={h}>{h}</option>)}</select></label>)}</div><button type="button" disabled={busy} onClick={() => void perform(false)}>Предпросмотр</button></>}

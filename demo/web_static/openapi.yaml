@@ -1914,12 +1914,48 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/home/summary:
+    get:
+      tags: [Финансы]
+      operationId: homeScopedCharges
+      summary: Получить переменные начисления из архива и число просроченных работ в выбранной области
+      parameters:
+        - {$ref: '#/components/parameters/ReportRegions'}
+        - {$ref: '#/components/parameters/ReportGroup'}
+        - {$ref: '#/components/parameters/ReportOffice'}
+        - name: resource
+          in: query
+          schema: {type: string, enum: [all, electricity, heat, water, gas], default: all}
+        - {name: start, in: query, required: true, schema: {type: string, format: date}}
+        - {name: end, in: query, required: true, schema: {type: string, format: date}}
+        - {name: reference_start, in: query, required: true, schema: {type: string, format: date}}
+        - {name: reference_end, in: query, required: true, schema: {type: string, format: date}}
+      responses:
+        '200':
+          description: Модельные начисления по полным месяцам, покрытие и текущие просрочки
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  office_count: {type: integer, minimum: 0}
+                  archive_office_count: {type: integer, minimum: 0}
+                  overdue_works: {type: integer, minimum: 0}
+                  current: {$ref: '#/components/schemas/ArchiveChargesRollup'}
+                  reference: {$ref: '#/components/schemas/ArchiveChargesRollup'}
+                  source: {type: object}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /api/financial:
     get:
       tags: [Финансы]
       operationId: getNetworkFinances
       summary: Получить расчётный перерасход и подтверждённую экономию в пределах доступа пользователя
       parameters:
+        - {$ref: '#/components/parameters/ReportRegions'}
+        - {$ref: '#/components/parameters/ReportGroup'}
+        - {$ref: '#/components/parameters/ReportOffice'}
         - name: resource
           in: query
           schema: {type: string, enum: [electricity, heat, water, gas], default: electricity}
@@ -1993,6 +2029,45 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo/savings-portfolio/import/preview:
+    post:
+      tags: [Портфель]
+      operationId: previewPortfolioImport
+      summary: Прочитать заголовки или проверить мероприятия из CSV/XLSX
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PortfolioImportInput'}
+      responses:
+        '200':
+          description: Заголовки и результаты проверки строк
+          content:
+            application/json: {schema: {type: object}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/demo/savings-portfolio/import/confirm:
+    post:
+      tags: [Портфель]
+      operationId: confirmPortfolioImport
+      summary: Повторно проверить и атомарно добавить мероприятия
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: '#/components/schemas/PortfolioImportInput'}
+                - required: [mapping]
+      responses:
+        '200':
+          description: Результаты по строкам и число добавленных мер
+          content:
+            application/json: {schema: {type: object}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /api/demo/savings-portfolio:
     post:
       tags:
@@ -2362,6 +2437,45 @@ components:
       name: pei_demo_session
       description: Сессию выдаёт POST /api/auth/login. В Compose вход включён.
   schemas:
+    PortfolioImportInput:
+      type: object
+      required: [file]
+      properties:
+        file: {$ref: '#/components/schemas/FileUpload'}
+        mapping:
+          type: object
+          additionalProperties: {type: string}
+          description: Сопоставление машинных полей с заголовками файла.
+    ArchiveChargesRollup:
+      type: object
+      required: [amount_rub, known_rub, covered, eligible]
+      properties:
+        amount_rub: {type: [string, 'null']}
+        known_rub: {type: [string, 'null']}
+        covered: {type: integer, minimum: 0}
+        eligible: {type: integer, minimum: 0}
+        by_resource:
+          type: object
+          additionalProperties: {$ref: '#/components/schemas/ArchiveChargesRollup'}
+    OfficeScheduleInterval:
+      type: object
+      required: [start, end]
+      properties:
+        start: {type: string, pattern: '^\d{2}:\d{2}$'}
+        end: {type: string, pattern: '^\d{2}:\d{2}$'}
+        next_day: {type: boolean}
+    OfficeWeeklySchedule:
+      type: [array, 'null']
+      minItems: 7
+      maxItems: 7
+      description: Семь дней с понедельника. Пустой список интервалов означает, что ОПС закрыто.
+      items: {type: array, items: {$ref: '#/components/schemas/OfficeScheduleInterval'}}
+    OfficeScheduleException:
+      type: object
+      required: [date, intervals]
+      properties:
+        date: {type: string, format: date}
+        intervals: {type: array, items: {$ref: '#/components/schemas/OfficeScheduleInterval'}}
     SimulationOfficeScope:
       type: object
       properties:
@@ -2548,6 +2662,9 @@ components:
         quantity: {type: string, example: "40"}
         amount_rub: {type: string, example: "310.00"}
         amount_basis: {type: string, enum: [variable, total]}
+        supplier: {type: string}
+        vat_basis: {type: string, enum: [included, excluded, unknown], default: unknown}
+        fixed_charge_rub: {type: [string, 'null']}
         source: {type: string, enum: [ocr, manual], default: manual}
     ReceiptComparison:
       type: object
@@ -2568,6 +2685,9 @@ components:
             estimated: {type: boolean}
             quantity_delta: {type: [string, 'null'], description: Объём по квитанции минус расчёт.}
             amount_delta_rub: {type: [string, 'null'], description: Сумма по квитанции минус переменное начисление при сопоставимом виде суммы.}
+            amount_delta_percent: {type: [string, 'null']}
+            calculated_vat_basis: {type: string, enum: [included, excluded, unknown]}
+            amount_comparison_unavailable: {type: [string, 'null']}
     OveruseMetric:
       type: object
       required: [comparable_days, eligible_days, episode_count, excess, estimated_cost_rub]
@@ -2599,6 +2719,8 @@ components:
         username: {anyOf: [{type: string}, {type: 'null'}]}
         role: {anyOf: [{type: string, enum: [employee, office_manager, operations, regional_manager, admin]}, {type: 'null'}]}
         permissions: {type: array, items: {type: string}}
+        scope_office_id: {type: [string, 'null']}
+        scope_region_id: {type: [string, 'null']}
       required:
         - enabled
         - username
@@ -2702,6 +2824,8 @@ components:
         geocode_token: {type: string, description: Токен выбранного адреса из поиска координат.}
         source_url: {type: string}
         schedule: {type: string}
+        weekly_schedule: {$ref: '#/components/schemas/OfficeWeeklySchedule'}
+        schedule_exceptions: {type: array, items: {$ref: '#/components/schemas/OfficeScheduleException'}}
         responsible_role: {type: string}
         heating_type: {type: string}
         area_m2: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
@@ -2739,6 +2863,8 @@ components:
         geocode_token: {type: string, description: Токен выбранного адреса из поиска координат.}
         source_url: {type: string}
         schedule: {type: string}
+        weekly_schedule: {$ref: '#/components/schemas/OfficeWeeklySchedule'}
+        schedule_exceptions: {type: array, items: {$ref: '#/components/schemas/OfficeScheduleException'}}
         responsible_role: {type: string}
         heating_type: {type: string}
         area_m2: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
@@ -3275,6 +3401,19 @@ components:
       content:
         application/json: {schema: {$ref: '#/components/schemas/Error'}}
   parameters:
+    ReportRegions:
+      name: region
+      in: query
+      description: Повторите параметр для выбора нескольких регионов.
+      schema: {type: array, items: {type: string}}
+    ReportGroup:
+      name: group
+      in: query
+      schema: {type: string}
+    ReportOffice:
+      name: office_id
+      in: query
+      schema: {type: string}
     RegistryField:
       name: field
       in: query

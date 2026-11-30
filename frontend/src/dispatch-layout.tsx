@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 export function DispatchLayout({ title, description, lab, children }: {
   title: string; description: string; lab?: boolean; children: ReactNode;
 }) {
+  const activeSection = location.pathname === "/navigation" ? "navigation" : "incidents";
   return <>
     <a className="skip-link" href="#main">К основному содержанию</a>
     <aside className="rail">
@@ -15,8 +16,8 @@ export function DispatchLayout({ title, description, lab, children }: {
         <a href="/registry">Реестр ОПС</a>
         <a href="/operations">Календарь работ</a>
         <a href="/simulation">Симуляция</a>
-        <a href="/incidents" className={lab ? undefined : "rail-current"}>Инциденты</a>
-        <a href="/navigation" className={lab ? "rail-current" : undefined}>Маршрут бригады</a>
+        <a href="/incidents" className={activeSection === "incidents" ? "rail-current" : undefined}>Инциденты</a>
+        <a href="/navigation" className={activeSection === "navigation" ? "rail-current" : undefined}>Маршрут бригады</a>
       </nav>
     </aside>
     <main id="main">

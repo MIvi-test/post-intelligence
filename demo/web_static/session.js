@@ -54,6 +54,7 @@ const NAV_GROUPS = [
   {
     title: "Управление",
     items: [
+      { href: "/data-import", label: "Данные и импорт", icon: "import", match: (p) => p === "/data-import" },
       { href: "/resources?view=import#reading-import", label: "Импорт показаний", icon: "import", permission: "energy.import", match: (p) => p === "/resources" && importView() },
       { href: "/geography/import", label: "Импорт географии", icon: "map", permission: "registry.configure", match: (p) => p === "/geography/import" },
       { href: "/registry/settings", label: "Поля и справочники", icon: "settings", permission: "registry.configure", match: (p) => p === "/registry/settings" },
@@ -420,7 +421,8 @@ window.peiSession = fetch("/api/session").then((response) => response.json()).th
   label.className = "session-role";
   label.textContent = state.role ? (roleLabels[state.role] || state.role) : "Вход не настроен";
   const scope = document.createElement("span");
-  scope.textContent = state.enabled ? "Область доступа определяется учётной записью" : "Демонстрационный доступ";
+  scope.textContent = state.scope_office_id ? `Отделение ${state.scope_office_id}`
+    : state.scope_region_id ? `Регион ${state.scope_region_id}` : state.enabled ? "Доступ к сети" : "Демонстрационный доступ";
   const theme = document.createElement("label");
   theme.textContent = "Тема ";
   const picker = document.createElement("select");

@@ -138,6 +138,8 @@ Prometheus и Grafana OSS запускаются отдельным профил
 
 [Спецификация OpenAPI](demo/web_static/openapi.yaml) доступна на запущенном стенде по адресу [http://localhost:8080/openapi.yaml](http://localhost:8080/openapi.yaml). [Вход и пример запросов](docs/integration/API.md)
 
+В `/data-import` собраны входы в импорт показаний, географии и мероприятий, а также сверка квитанций. Начисления на главной агрегируются по выбранной области и открываются с теми же фильтрами в финансах. [Примеры импорта](examples/import/README.md) · [Аудит архива](docs/data-audit.md) · [Карта тезисов защиты](docs/presentation-traceability.md)
+
 ## Веб-интерфейс и ролевая модель
 
 ### Основные страницы

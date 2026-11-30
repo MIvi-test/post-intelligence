@@ -319,6 +319,9 @@ function Home() {
         tone={Number(financialSummary?.assessed_savings_rub) > 0 ? "success" : Number(financialSummary?.assessed_savings_rub) < 0 ? "danger" : undefined}
         href={financeUrl + "&view=savings"} busy={financial.busy} />
       <Metric label="Доступные отделения" value={summary.data?.office_count ?? "—"} note={scopeName} href="/registry" busy={summary.busy} />
+      <Metric label="Полнота начислений" value={summary.data?.current.eligible ? `${summary.data.current.covered}/${summary.data.current.eligible}` : "Нет данных"}
+        note="Строки по ОПС, ресурсам и полным месяцам" href={chargesUrl} busy={summary.busy} />
+      <Metric label="Потенциал экономии" value="Рассчитать" note="Выберите бюджет и горизонт в портфеле" href="/savings-portfolio" />
       <Metric label="Открытые инциденты" value={active?.length ?? "—"} note="Состояние сейчас" href="/incidents" busy={incidents.busy} />
       <Metric label="Критические выезды" value={critical?.length ?? "—"} note="С приоритетом безопасности" href="/incidents" busy={incidents.busy} />
       <Metric label="Просроченные работы" value={summary.data?.overdue_works ?? "—"} note="По текущим срокам" href={"/operations" + officeParams} busy={summary.busy}
