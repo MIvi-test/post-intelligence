@@ -19,6 +19,8 @@ tags:
   - name: Карта
   - name: Навигатор
   - name: Экономия
+  - name: Финансы
+  - name: ИИ-помощник
   - name: Сервис
 paths:
   /healthz:
@@ -81,6 +83,49 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/copilot/history:
+    get:
+      tags: [ИИ-помощник]
+      operationId: getCopilotHistory
+      summary: Получить до 100 недавних вопросов и ответов текущего пользователя
+      responses:
+        '200':
+          description: История в текущей области доступа
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries]
+                properties:
+                  entries:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, question, answer]
+                      properties:
+                        id: {type: string}
+                        question: {type: string}
+                        answer: {$ref: '#/components/schemas/CopilotAnswer'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/copilot/history/clear:
+    post:
+      tags: [ИИ-помощник]
+      operationId: clearCopilotHistory
+      summary: Очистить историю текущего пользователя в текущей области доступа
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {type: object}, example: {}}
+      responses:
+        '200':
+          description: История очищена
+          content:
+            application/json: {schema: {type: object, required: [cleared], properties: {cleared: {type: boolean}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
         '503': {$ref: '#/components/responses/Unavailable'}
   /api/session:
     get:
@@ -963,7 +1008,27 @@ paths:
                 end: {type: string, format: date, description: Не включается}
               required: [office_id, resource, start, end]
       responses:
-        '200': {description: Результат диагностики и карточки рекомендаций}
+        '200':
+          description: Результат диагностики, карточки рекомендаций и описательная сводка для тёплых рабочих дней
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [analysis, recommendations]
+                properties:
+                  analysis:
+                    type: object
+                    properties:
+                      status: {type: string}
+                      warm_open_day_diagnostic:
+                        type: [object, 'null']
+                        properties:
+                          count: {type: integer, minimum: 0}
+                          observed: {type: string}
+                          expected: {type: string}
+                          relative_residual: {type: [string, 'null']}
+                          interpretation: {type: string}
+                  recommendations: {type: array, items: {type: object}}
         '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
   /api/automation:
@@ -1200,6 +1265,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
         '503': {$ref: '#/components/responses/Unavailable'}
   /api/operations/transition:
@@ -1676,6 +1742,91 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo/navigation/assign:
+    post:
+      tags: [Навигатор]
+      operationId: assignNavigationPlan
+      summary: Подтвердить рассчитанный план и назначить работы одной бригаде или исполнителю
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan_id, choice, assignee]
+              properties:
+                plan_id: {type: string}
+                choice: {type: string, enum: [shortest, economic]}
+                assignee: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: Назначенные работы в порядке рассчитанного маршрута
+          content:
+            application/json: {schema: {type: object}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/financial:
+    get:
+      tags: [Финансы]
+      operationId: getNetworkFinances
+      summary: Получить расчётный перерасход и подтверждённую экономию в пределах доступа пользователя
+      parameters:
+        - name: resource
+          in: query
+          schema: {type: string, enum: [electricity, heat, water, gas], default: electricity}
+        - name: start
+          in: query
+          description: Первый день периода. По умолчанию начало последнего квартала.
+          schema: {type: string, format: date}
+        - name: end
+          in: query
+          description: Правая граница не включается. По умолчанию конец доступного архива.
+          schema: {type: string, format: date}
+      responses:
+        '200':
+          description: Сетевой итог с разрезом ОПС, эпизодами перерасхода и основаниями оценок работ
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [resource, unit, period, source, model_version, summary, offices]
+                properties:
+                  resource: {type: string}
+                  unit: {type: string}
+                  period:
+                    type: object
+                    properties:
+                      start: {type: string, format: date}
+                      end_exclusive: {type: string, format: date}
+                  source: {type: object}
+                  model_version: {type: string}
+                  summary:
+                    type: object
+                    properties:
+                      model_cost_rub: {type: [string, 'null']}
+                      model_cost_known_rub: {type: string}
+                      assessed_savings_rub: {type: [string, 'null']}
+                      assessed_works: {type: integer}
+                      comparable_days: {type: integer}
+                      eligible_days: {type: integer}
+                  offices:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, episodes, assessments]
+                      properties:
+                        id: {type: string}
+                        name: {type: string}
+                        episodes: {type: array, items: {type: object}}
+                        assessments: {type: array, items: {type: object}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /api/demo/savings-portfolio/options:
     get:
       tags:
@@ -2062,6 +2213,7 @@ components:
       type: object
       required: [topic, summary, facts, highlights, hypotheses, recommendations, missing_data, model_version, mode, context]
       properties:
+        history_id: {type: string, description: Идентификатор сохранённого вопроса и ответа.}
         context:
           anyOf:
             - {$ref: '#/components/schemas/CopilotContext'}
@@ -2516,6 +2668,7 @@ components:
     WorkCreate:
       type: object
       properties:
+        request_id: {type: string, format: uuid, description: Ключ безопасного повтора создания у того же пользователя.}
         office_id: {type: string}
         work_type: {type: string, enum: [cleaning, maintenance, verification, repair, inspection, diagnosis, modernization]}
         title: {type: string}

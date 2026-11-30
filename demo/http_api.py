@@ -1,6 +1,7 @@
 """ASGI entry point for the PEI application and its existing HTTP contract."""
 
 from decimal import DecimalException
+from functools import lru_cache, partial
 from io import BytesIO
 from time import monotonic
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -23,9 +24,11 @@ from backend.analytics.archive import DemoArchive
 from backend.database import Database, DatabaseError, IntegrityError
 from demo.access import AccountConflict, InvalidCredentials
 from demo.copilot import Copilot
+from demo.copilot_history import CopilotHistory
 from demo.copilot_model import CopilotModel
 from demo.energy_web import MAX_BODY, PUBLIC_PATHS, REQUEST_ACTOR, SESSION_COOKIE, STATIC_FILES, STATIC_ROOT, WebDemo
 from demo.energy_workflow import _encode
+from demo.financial_screen import build_financial_screen, calculate_archive_costs
 from demo.metrics import Metrics
 from demo.office_registry import OfficeConflict
 from demo.operations import WorkConflict
@@ -45,6 +48,7 @@ _FRONTEND_PAGES = {
     "/anomalies": "anomalies.html",
     "/automation": "automation.html",
     "/copilot": "copilot.html",
+    "/financial": "financial.html",
     "/geography/import": "geography-import.html",
     "/incidents": "incidents.html",
     "/infrastructure-map": "index.html",
@@ -114,7 +118,11 @@ def create_app(web, public_origin=None, *, metrics=None):
     # The domain uses one connection per store and mutable preview state.
     # Serialize domain calls on this instance, including each multi-store operation.
     guard = anyio.Lock()
+    financial_limiter = anyio.CapacityLimiter(1)
+    financial_costs = lru_cache(maxsize=8)(partial(calculate_archive_costs, web.archive))
+    financial_report = partial(build_financial_screen, web.archive, load_costs=financial_costs)
     copilot = Copilot(web)
+    history = CopilotHistory(web)
     language_model = CopilotModel()
     log = logging.getLogger("uvicorn.error")
     policies = dict(_POLICIES)
@@ -227,18 +235,25 @@ def create_app(web, public_origin=None, *, metrics=None):
 
     api.add_api_route("/healthz", health, methods=["GET"])
 
-    async def finish_copilot(request, body, answer):
+    def copilot_turn(_, payload):
+        return copilot.answer(payload), history.identity()
+
+    async def finish_copilot(request, body, turn):
+        answer, identity = turn
         decision = await anyio.to_thread.run_sync(language_model.refine, answer) if answer.focus is None else None
         if decision and decision[0] == "topic":
             def retry():
                 def answer_with_topic(_, payload):
-                    return copilot.answer({**payload, "topic": decision[1]})
+                    return copilot_turn(None, {**payload, "topic": decision[1]})
                 return dispatch(request, answer_with_topic, body, False, raw=True)
 
             async with guard:
-                answer = await anyio.to_thread.run_sync(retry)
-            if isinstance(answer, Response):
-                return answer
+                revised = await anyio.to_thread.run_sync(retry)
+            if isinstance(revised, Response):
+                return revised
+            answer, revised_identity = revised
+            if revised_identity != identity:
+                return _reject(403, "Область доступа изменилась. Задайте вопрос заново.")
         facts = answer.data["facts"]
         if decision:
             answer.data.update(mode="ollama", language_model=language_model.model)
@@ -248,16 +263,39 @@ def create_app(web, public_origin=None, *, metrics=None):
         )
         log.info("copilot topic=%s mode=%s evidence_count=%s",
                  answer.data["topic"] or "unknown", answer.data["mode"], len(facts))
-        return _json(answer.data)
+        def save_answer(_, payload):
+            entry = history.save(payload, answer.data, expected_identity=identity)
+            return {**answer.data, "history_id": entry["id"]}
 
-    add("/api/copilot/answer", "POST", lambda _, payload: copilot.answer(payload),
+        async with guard:
+            return await anyio.to_thread.run_sync(dispatch, request, save_answer, body, False)
+
+    add("/api/copilot/answer", "POST", copilot_turn,
         max_body=8192, after=finish_copilot)
+    add("/api/copilot/history", "GET", lambda _: history.list())
+    add("/api/copilot/history/clear", "POST", lambda _, __: history.clear(), max_body=1024)
+
+    async def finish_financial(request, _, inputs):
+        result = await anyio.to_thread.run_sync(
+            financial_report, *inputs, limiter=financial_limiter,
+        )
+        office_ids = {point["id"] for point in inputs[0]}
+
+        def recheck(_):
+            if office_ids != {point["id"] for point in web.financial_offices()}:
+                raise PermissionError("Область доступа изменилась. Обновите отчёт.")
+            return result
+
+        async with guard:
+            return await anyio.to_thread.run_sync(dispatch, request, recheck, None, False)
+
+    add("/api/financial", "GET", lambda r: web.financial_inputs(_query(r)), after=finish_financial)
 
     for path, (filename, content_type) in STATIC_FILES.items():
         page = frontend / _FRONTEND_PAGES[path] if path in _FRONTEND_PAGES else None
         if page is None or not page.is_file():
             page = STATIC_ROOT / filename
-        if path in ("/copilot", "/geography/import") and not page.is_file():
+        if path in ("/copilot", "/financial", "/geography/import") and not page.is_file():
             add(path, "GET", lambda _: _reject(503, "Соберите интерфейс приложения через npm или Compose."))
             continue
         add(path, "GET", lambda request, page=page, content_type=content_type: FileResponse(
@@ -367,6 +405,7 @@ def create_app(web, public_origin=None, *, metrics=None):
         "/api/operations/template": web.create_template, "/api/operations/template/update": web.update_template,
         "/api/operations/generate": web.generate_work, "/api/access/users": web.create_user,
         "/api/demo/navigation": web.navigation_compare, "/api/demo/savings-portfolio": web.savings_portfolio,
+        "/api/demo/navigation/assign": web.incidents.assign_route,
         "/api/map/route": web.road_route,
         "/api/demo/simulation": compare_crews, "/api/demo/simulation/aging": compare_aging,
         "/api/demo/simulation/closure": compare_closure, "/api/demo/simulation/crisis": compare_crisis,

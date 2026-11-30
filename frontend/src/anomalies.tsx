@@ -11,6 +11,7 @@ const resources = {
 };
 const units: Record<string, string> = { kWh: "кВт·ч", Gcal: "Гкал", m3: "м³" };
 const format = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
+const percent = new Intl.NumberFormat("ru-RU", { style: "percent", maximumFractionDigits: 2, signDisplay: "exceptZero" });
 type Resource = keyof typeof resources;
 type Selection = {
   office_id: string;
@@ -40,10 +41,17 @@ type Recommendation = {
       hypothesis: string;
     }
 );
+type WarmDiagnostic = {
+  count: number;
+  observed: number | string;
+  expected: number | string;
+  relative_residual: number | string | null;
+};
 type Diagnosis = {
   analysis: {
     status: "not_applicable" | "unavailable" | "low_confidence" | "available";
     episodes?: unknown[];
+    warm_open_day_diagnostic?: WarmDiagnostic | null;
   };
   recommendations: Recommendation[];
 };
@@ -191,6 +199,7 @@ function Anomalies() {
   });
   const [result, setResult] = useState<{
     cards: Recommendation[];
+    diagnostic?: WarmDiagnostic | null;
     selection: Selection;
     revision: number;
   }>();
@@ -239,7 +248,7 @@ function Anomalies() {
               : "Эпизоды не обнаружены.",
           }[data.analysis.status],
         );
-        setResult({ cards: data.recommendations, selection, revision });
+        setResult({ cards: data.recommendations, diagnostic: data.analysis.warm_open_day_diagnostic, selection, revision });
       } catch (error) {
         if (!controller.signal.aborted && revision === diagnosisRevision.current) {
           setFailed(true);
@@ -274,6 +283,7 @@ function Anomalies() {
     void load();
   }, []);
 
+  const diagnostic = result?.diagnostic;
   return (
     <>
       {canManageRules &&
@@ -350,6 +360,17 @@ function Anomalies() {
         </div>
       </section>
       <div className="diagnosis-content" aria-live="polite">
+        {diagnostic && diagnostic.count > 0 && (
+          <section className="card registry-card">
+            <h2>Электричество в тёплые рабочие дни</h2>
+            <p>
+              Сопоставимых дней · {diagnostic.count}. Общий расход {format.format(Number(diagnostic.observed))} кВт·ч,
+              база {format.format(Number(diagnostic.expected))} кВт·ч.
+              {diagnostic.relative_residual != null && ` Отклонение ${percent.format(Number(diagnostic.relative_residual))}.`}
+            </p>
+            <p>Это справочный показатель по общему вводу. Чтобы проверить работу кондиционера, нужны замеры на его линии и данные о режиме работы.</p>
+          </section>
+        )}
         {result?.cards.map((card) => (
           <RecommendationCard
             key={card.id}

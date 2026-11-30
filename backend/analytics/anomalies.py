@@ -244,6 +244,7 @@ def analyze_anomalies(
         validation = _validate(model, complete[-holdout:])
 
     days, warnings, episodes, pending = [], [], [], []
+    warm_residuals = []
     for offset in range((end - start).days):
         day = start + timedelta(days=offset)
         records = by_day.get(day, ())
@@ -282,6 +283,10 @@ def analyze_anomalies(
         candidate = (method in ("weather_adjusted", "activity_adjusted")
                      and relative is not None and relative >= policy.relative_threshold
                      and excess > validation["upper_residual_p90"] and _is_significant(excess, cost, policy))
+        if (scope[1] == "electricity" and method == "weather_adjusted" and observed is not None
+                and expected is not None and row.temperature_c is not None
+                and row.temperature_c >= 21 and _nonnegative(row.open_hours) and row.open_hours > 0):
+            warm_residuals.append((observed, expected))
         scored["threshold_exceeded"] = candidate
         days.append(scored)
         if candidate:
@@ -310,4 +315,13 @@ def analyze_anomalies(
             "coefficients": model.coefficients() if model is not None else None,
         },
         "validation": validation, "days": days, "warnings": warnings, "episodes": episodes,
+        "warm_open_day_diagnostic": ({
+            "count": len(warm_residuals),
+            "observed": sum((actual for actual, _ in warm_residuals), _ZERO),
+            "expected": sum((expected for _, expected in warm_residuals), _ZERO),
+            "relative_residual": (sum((actual - expected for actual, expected in warm_residuals), _ZERO)
+                                  / sum((expected for _, expected in warm_residuals), _ZERO)
+                                  if sum((expected for _, expected in warm_residuals), _ZERO) > 0 else None),
+            "interpretation": "descriptive_only_not_an_alert_or_cause",
+        } if scope[1] == "electricity" else None),
     }

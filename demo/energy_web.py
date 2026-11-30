@@ -56,6 +56,7 @@ STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/resources": ("index.html", "text/html; charset=utf-8"),
     "/copilot": ("copilot.html", "text/html; charset=utf-8"),
+    "/financial": ("financial.html", "text/html; charset=utf-8"),
     "/openapi.yaml": ("openapi.yaml", "application/yaml; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
@@ -428,6 +429,27 @@ class WebDemo:
         office_id = query.get("office_id", [""])[0]
         self._require_simulation_office(office_id)
         return self.infrastructure_map.office(office_id, query.get("as_of", [None])[0])
+
+    def financial_offices(self):
+        self._require("operations.read")
+        return [{"id": row["id"], "name": row["name"]} for row in self._scoped_offices("energy.read")
+                if row["id"] in self.archive.offices]
+
+    def financial_inputs(self, query):
+        points = self.financial_offices()
+        resource = query.get("resource", ["electricity"])[0]
+        if resource not in MONTHLY_RESOURCES or resource not in self.archive.resources:
+            raise ValueError("Выберите один из четырёх ресурсов.")
+        end = date.fromisoformat(query["end"][0]) if "end" in query else self.archive.end
+        last = end - timedelta(days=1) if end > date.min else end
+        quarter_start = last.replace(month=3 * ((last.month - 1) // 3) + 1, day=1)
+        start = date.fromisoformat(query["start"][0]) if "start" in query else max(self.archive.start, quarter_start)
+        if not self.archive.start <= start < end <= self.archive.end or (end - start).days > 366:
+            raise ValueError("Выберите период до 366 дней в пределах архива.")
+        assessments = self.savings_verification.list_for_offices(
+            [point["id"] for point in points], resource, start, end,
+        )
+        return points, resource, start, end, assessments
 
     def savings_portfolio_options(self):
         scope = {office["id"] for office in self.offices}

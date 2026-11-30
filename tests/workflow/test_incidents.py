@@ -1,11 +1,16 @@
+import json
 import unittest
+from unittest.mock import patch
+from uuid import uuid4
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from backend.analytics.archive import DemoArchive
+from backend.database import Database
 from demo.energy_web import WebDemo
 from demo.incidents import IncidentService
+from demo.operations import WorkConflict
 
 
 class IncidentTests(unittest.TestCase):
@@ -34,8 +39,61 @@ class IncidentTests(unittest.TestCase):
                 result = service.compare_routes(route_request)
                 self.assertEqual(result["status"], "succeeded")
                 self.assertEqual(result["inputs"]["jobs"][0]["id"], created["work_id"])
-                app.operations.transition(created["work_id"], "cancelled", 1, "operations", note="Cancelled")
+                with patch.object(app, "_work_rights", return_value={"allowed_transitions": []}):
+                    restricted = service.compare_routes(route_request)
+                self.assertEqual(restricted["status"], "succeeded")
+                self.assertNotIn("assignment_plan_id", restricted)
+                self.assertIn("assignment_unavailable", restricted)
+                stale = service.compare_routes(route_request)
+                request = {"plan_id": result["assignment_plan_id"], "choice": "economic", "assignee": "crew-1"}
+                assigned = service.assign_route(request)
+                self.assertEqual(assigned["works"][0]["id"], created["work_id"])
+                self.assertEqual(service.assign_route(request), assigned)
+                self.assertEqual(app.operations.get_work(created["work_id"])["assignee"], "crew-1")
+                self.assertEqual(assigned["works"][0]["planned_day"], created["planned_day"])
+                already_assigned = service.compare_routes(route_request)
+                self.assertEqual(already_assigned["status"], "succeeded")
+                self.assertNotIn("assignment_plan_id", already_assigned)
+                self.assertIn("assignment_unavailable", already_assigned)
+                with self.assertRaises(WorkConflict):
+                    service.assign_route({**request, "assignee": "crew-2"})
+                with self.assertRaises(WorkConflict):
+                    service.assign_route({**request, "plan_id": stale["assignment_plan_id"]})
+                app.operations.transition(created["work_id"], "cancelled", 2, "operations", note="Cancelled")
                 with self.assertRaisesRegex(ValueError, "незавершённые"):
                     service.compare_routes(route_request)
+            finally:
+                app.close()
+
+    def test_assignment_rolls_back_all_works_on_failure(self):
+        database = Database().temporary()
+        self.addCleanup(database.drop)
+        path = Path(__file__).resolve().parents[2] / "dataset" / "pei-demo-2026q3-v1.zip"
+        with DemoArchive(path) as archive:
+            app = WebDemo(archive, database=database)
+            try:
+                office = "DEMO-OPS-0012"
+                fields = {"office_id": office, "work_type": "repair", "title": "Проверка",
+                          "planned_at": "2026-12-01T09:00:00+03:00", "due_at": "2026-12-01T12:00:00+03:00"}
+                works = [app.operations.create_work(fields, "operator") for _ in range(2)]
+                ids = [work["id"] for work in works]
+                snapshot = {"versions": {work["id"]: {"version": 1, "office_id": office} for work in works},
+                            "plans": {"shortest": ids, "economic": ids}}
+                plan_id = uuid4().hex
+                app.operations.db.execute(
+                    "INSERT INTO navigation_assignment_plan (id,actor,created_at,snapshot) VALUES (%s,%s,now(),%s::jsonb)",
+                    (plan_id, app._actor_name(), json.dumps(snapshot)),
+                )
+                original = app.operations.transition
+                def fail_second(work_id, *args, **kwargs):
+                    if work_id == ids[1]:
+                        raise RuntimeError("simulated failure")
+                    return original(work_id, *args, **kwargs)
+                request = {"plan_id": plan_id, "choice": "shortest", "assignee": "crew"}
+                with patch.object(app.operations, "transition", side_effect=fail_second):
+                    with self.assertRaisesRegex(RuntimeError, "simulated failure"):
+                        app.incidents.assign_route(request)
+                self.assertEqual([app.operations.get_work(i)["status"] for i in ids], ["planned", "planned"])
+                self.assertEqual(len(app.incidents.assign_route(request)["works"]), 2)
             finally:
                 app.close()

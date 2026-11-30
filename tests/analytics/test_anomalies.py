@@ -64,3 +64,16 @@ class AnomalyTests(TestCase):
         self.assertEqual(result["days"][0]["confidence"], "low")
         self.assertEqual(result["days"][0]["expected"], D(6))
         self.assertEqual(result["episodes"], [])
+    def test_warm_day_diagnostic_is_descriptive_and_excludes_unusable_days(self):
+        history = [replace(sample(JANUARY + index * DAY, 0), resource="electricity", unit="kWh",
+                           temperature_c=D(24)) for index in range(35)]
+        start = JANUARY + 35 * DAY
+        current = [replace(history[0], day=start, quantity=D(2)),
+                   replace(history[0], day=start + DAY, quantity=D(20), quality="invalid"),
+                   replace(history[0], day=start + 2 * DAY, temperature_c=D(10))]
+        result = analyze_anomalies(history + current, start, start + 3 * DAY)
+        diagnostic = result["warm_open_day_diagnostic"]
+        self.assertEqual(diagnostic["count"], 1)
+        self.assertEqual(diagnostic["observed"], D(2))
+        self.assertEqual(diagnostic["interpretation"], "descriptive_only_not_an_alert_or_cause")
+        self.assertEqual(result["episodes"], [])
