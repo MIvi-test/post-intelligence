@@ -215,6 +215,7 @@ function Settings() {
               onSubmit={(event) => void save(event, "dictionary")}
             >
               <h2>Справочники</h2>
+              <p>Для списка групп в карточке ОПС создайте справочник с ключом <code>office_groups</code>.</p>
               <label className="field">
                 Настройка
                 <select
@@ -241,6 +242,7 @@ function Settings() {
                   readOnly={Boolean(selectedDictionary)}
                   required
                   pattern="[a-z][a-z0-9_]{0,39}"
+                  placeholder="Например, office_groups"
                 />
               </label>
               <label className="field">
@@ -252,6 +254,7 @@ function Settings() {
                   }
                   maxLength={120}
                   required
+                  placeholder="Например, Группы отделений"
                 />
               </label>
               <label className="field">
@@ -266,8 +269,9 @@ function Settings() {
                   }
                   rows={4}
                   required
-                  placeholder="standalone = Отдельное здание"
+                  placeholder={"urban = Городские отделения\nrural = Сельские отделения"}
                 />
+                <small>Формат строки: латинский ключ = название для пользователя.</small>
               </label>
               <button className="button button-subtle" disabled={busy}>
                 Сохранить справочник
@@ -304,6 +308,7 @@ function Settings() {
                   readOnly={Boolean(selectedField)}
                   required
                   pattern="[a-z][a-z0-9_]{0,39}"
+                  placeholder="Например, building_area"
                 />
               </label>
               <label className="field">
@@ -315,6 +320,7 @@ function Settings() {
                   }
                   maxLength={120}
                   required
+                  placeholder="Например, Площадь здания"
                 />
               </label>
               <label className="field">

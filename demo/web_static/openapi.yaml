@@ -414,6 +414,41 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/registry/geocode:
+    post:
+      tags:
+        - Реестр
+      operationId: geocodeOffice
+      summary: Найти точное совпадение адреса в справочнике координат
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id: {type: string, description: Идентификатор редактируемого ОПС}
+                address_label: {type: string}
+                region_id: {type: string}
+              required: [address_label, region_id]
+      responses:
+        '200':
+          description: Координаты с источником либо null при отсутствии точного совпадения
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  match:
+                    anyOf:
+                      - {type: 'null'}
+                      - type: object
+                        properties:
+                          lat: {type: string}
+                          lon: {type: string}
+                          source: {$ref: '#/components/schemas/GeographySource'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/registry/create:
     post:
       tags:
@@ -620,6 +655,7 @@ paths:
         - Учёт
       operationId: getReadingOptions
       summary: Перечислить архивные приборы для ручного ввода
+      description: Для каждого прибора поле boundaries содержит даты граничных показаний в местном времени отделения.
       parameters:
         - {name: mode, in: query, required: true, schema: {type: string, enum: [monthly]}}
         - {$ref: '#/components/parameters/OfficeId'}
@@ -2524,6 +2560,7 @@ components:
         timezone: {type: string}
         group_id: {type: string}
         address_label: {type: string}
+        source_url: {type: string, description: HTTPS-ссылка на источник данных карточки}
         schedule: {type: string}
         responsible_role: {type: string}
         heating_type: {type: string}
@@ -2584,6 +2621,7 @@ components:
         timezone: {type: string}
         group_id: {type: string}
         address_label: {type: string}
+        source_url: {type: string}
         schedule: {type: string}
         responsible_role: {type: string}
         heating_type: {type: string}
@@ -2619,6 +2657,7 @@ components:
         timezone: {type: string}
         group_id: {type: string}
         address_label: {type: string}
+        source_url: {type: string}
         schedule: {type: string}
         responsible_role: {type: string}
         heating_type: {type: string}
@@ -2633,6 +2672,14 @@ components:
       properties:
         fields: {type: array, items: {$ref: '#/components/schemas/Field'}}
         dictionaries: {type: array, items: {$ref: '#/components/schemas/Dictionary'}}
+        groups:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string}
+              region_id: {type: string}
+              type: {type: string}
       required:
         - fields
         - dictionaries

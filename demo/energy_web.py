@@ -34,7 +34,7 @@ from demo.infrastructure_map import InfrastructureMap
 from demo.navigation import reference_case
 from demo.navigation_archive import ARCHIVE_OFFICES, build_archive_case
 from demo.office_registry import OfficeRegistry
-from demo.geography import GeographyImport
+from demo.geography import GeographyImport, known_coordinates
 from demo.operations import SCHEDULED, TRANSITIONS, OperationsStore
 from demo.receipt_comparison import ReceiptComparisons
 from demo.road_routing import RoadRouting
@@ -508,7 +508,11 @@ class WebDemo:
 
     def registry_configuration(self):
         self._require("registry.read")
-        return self.registry.configuration()
+        groups = [{"id": row["id"], "region_id": row["region_id"], "type": row["type"]}
+                  for row in archive_rows(self.archive, "office_groups")] if (
+                      "office_groups.csv" in self.archive.archive.namelist()
+                  ) else []
+        return {**self.registry.configuration(), "groups": groups}
 
     def save_registry_field(self, payload):
         self._require("registry.configure")
@@ -537,7 +541,9 @@ class WebDemo:
 
     def create_office(self, payload):
         self._require("registry.create", payload)
-        row = self.registry.create(_registry_payload(payload), self._actor_name())
+        changes = _registry_payload(payload)
+        source = self._fill_registry_coordinates(changes)
+        row = self.registry.create(changes, self._actor_name(), geography_source=source)
         return self.office_card(row["id"])
 
     def update_office(self, payload):
@@ -550,8 +556,31 @@ class WebDemo:
             changes.get("status") == "archived" or office["status"] == "archived"
         ):
             self._require("registry.archive", office)
-        row = self.registry.update(office["id"], changes, payload["expected_version"], self._actor_name())
+        source = self._fill_registry_coordinates(changes, office)
+        row = self.registry.update(office["id"], changes, payload["expected_version"], self._actor_name(),
+                                   geography_source=source)
         return self.office_card(row["id"])
+
+    @staticmethod
+    def _fill_registry_coordinates(changes, current=None):
+        office = {**(current or {}), **changes}
+        keys = ("address_label", "region_id")
+        address_changed = current is None or any(office.get(key) != current.get(key) for key in keys)
+        if not address_changed:
+            return None
+        if any(changes.get(key) not in (None, "") for key in ("lat", "lon")):
+            return None
+        result = known_coordinates(office.get("address_label"), office.get("region_id"))
+        changes.update({key: result[key] if result else None for key in ("lat", "lon")})
+        return result["source"] if result else None
+
+    def registry_geocode(self, payload):
+        office_id = payload.get("id")
+        if office_id:
+            self._require("registry.update", self.registry.get(office_id))
+        else:
+            self._require("registry.create", payload)
+        return {"match": known_coordinates(payload.get("address_label"), payload.get("region_id"))}
 
     def office_ledger(self, payload, command="status"):
         office_id = payload["office_id"]
@@ -969,10 +998,23 @@ class WebDemo:
             prepared = prepare_monthly(store, self.archive, office, **options)
         finally:
             store.close()
-        meters = [{"id": entry.meter.id, "unit": entry.meter.unit,
-                   "installed_at": utc_text(entry.meter.installed_at),
-                   "removed_at": utc_text(entry.meter.removed_at) if entry.meter.removed_at else None}
-                  for entry in prepared.meters]
+        zone = ZoneInfo(office.timezone)
+        meters = []
+        for entry in prepared.meters:
+            meter = entry.meter
+            boundaries = set()
+            for start, end in (prepared.current_window, prepared.reference_window):
+                left = max(start, meter.installed_at)
+                right = min(end, meter.removed_at or end)
+                if left < right:
+                    boundaries.update((left, right))
+            meters.append({
+                "id": meter.id, "unit": meter.unit,
+                "installed_at": utc_text(meter.installed_at),
+                "removed_at": utc_text(meter.removed_at) if meter.removed_at else None,
+                "boundaries": [moment.astimezone(zone).replace(tzinfo=None).isoformat()
+                               for moment in sorted(boundaries)],
+            })
         return {"meters": meters, "resource": options["resource"], "timezone": office.timezone}
 
     def preview(self, payload):

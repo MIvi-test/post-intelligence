@@ -280,6 +280,7 @@ function App() {
     [receiptStatus, setReceiptStatus] = useState(""),
     [receiptOcrStatus, setReceiptOcrStatus] = useState("");
   const [confirmBusy, setConfirmBusy] = useState(false);
+  const [receiptOpen, setReceiptOpen] = useState(location.hash === "#receipt-comparison");
   const [meterId, setMeterId] = useState(""),
     [reading, setReading] = useState(""),
     [photo, setPhoto] = useState<File | null>(null),
@@ -330,6 +331,11 @@ function App() {
     if (configured.length) loadReceipts();
     else if (!ledger.can_configure)
       setMessage("Для отделения ещё требуется настроить счётчик и тариф.");
+  }, [ledger]);
+  useEffect(() => {
+    if (ledger && location.hash === "#receipt-comparison") {
+      document.getElementById("receipt-comparison")?.scrollIntoView();
+    }
   }, [ledger]);
   async function loadReceipts() {
     try {
@@ -483,6 +489,8 @@ function App() {
         <div>
           <h1>Учёт ресурсов</h1>
           <p>{ledger && `${ledger.name} · ${ledger.timezone}`}</p>
+          {configured.length > 0 && (ledger?.can_import || ledger?.can_approve) &&
+            <p><a href="#receipt-comparison" onClick={() => setReceiptOpen(true)}>Внести фактические расходы по квитанции</a></p>}
         </div>
         <a
           className="button button-subtle"
@@ -601,6 +609,8 @@ function App() {
             </details>
             {ledger.can_import && (
               <>
+                <h3>Внести показание вручную</h3>
+                <p>Укажите накопительное показание и местное время его снятия. Проверьте и подтвердите запись, чтобы она вошла в расчёт.</p>
                 <Form
                   onSubmit={async (d) => {
                     const m = ledger.meters.find(
@@ -843,10 +853,10 @@ function App() {
               ))}
             </ul>
           </section>
-          <section className="card registry-card">
+          <section className="card registry-card" id="receipt-comparison">
             <h2>Сверка квитанций</h2>
             {(ledger.can_import || ledger.can_approve) && (
-              <details>
+              <details open={receiptOpen} onToggle={(event) => setReceiptOpen(event.currentTarget.open)}>
                 <summary>Сверить квитанцию</summary>
                 <p>
                   Загрузите фото страницы с периодом, объёмом и суммой или

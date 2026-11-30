@@ -453,6 +453,7 @@ def create_app(web, public_origin=None, *, metrics=None):
         "/api/registry-configuration/field": web.save_registry_field,
         "/api/registry-configuration/dictionary": web.save_registry_dictionary,
         "/api/registry/create": web.create_office, "/api/registry/update": web.update_office,
+        "/api/registry/geocode": web.registry_geocode,
         "/api/operations/notifications/read": web.read_work_notification,
         "/api/operations/create": web.create_work, "/api/operations/transition": web.transition_work,
         "/api/operations/complete": web.complete_work, "/api/operations/savings": web.work_savings,

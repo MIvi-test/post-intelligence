@@ -57,7 +57,7 @@ const NAV_GROUPS = [
       { href: "/resources?view=import#reading-import", label: "Импорт показаний", icon: "import", permission: "energy.import", match: (p) => p === "/resources" && importView() },
       { href: "/geography/import", label: "Импорт географии", icon: "map", permission: "registry.configure", match: (p) => p === "/geography/import" },
       { href: "/registry/settings", label: "Поля и справочники", icon: "settings", permission: "registry.configure", match: (p) => p === "/registry/settings" },
-      { href: "/automation", label: "Правила", icon: "settings", permission: "automation.manage", match: (p) => p === "/automation" },
+      { href: "/automation", label: "Правила автоматизации", icon: "settings", permission: "automation.manage", match: (p) => p === "/automation" },
     ],
   },
 ];
@@ -131,7 +131,24 @@ function navigationControls(rail, nav) {
   try {
     preference = localStorage.getItem("pei-navigation") || "";
   } catch {}
-  const compact = () => preference ? preference === "compact" : tablet.matches;
+  const compact = () => preference === "compact" || (preference !== "expanded" && tablet.matches);
+  const railScrollKey = "pei-navigation-scroll";
+  function restoreRailScroll() {
+    try {
+      rail.scrollTop = Number(sessionStorage.getItem(railScrollKey)) || 0;
+    } catch {}
+  }
+  window.addEventListener("pagehide", () => {
+    if (mobile.matches) return;
+    try {
+      sessionStorage.setItem(railScrollKey, String(rail.scrollTop));
+    } catch {}
+  });
+  window.addEventListener("storage", (event) => {
+    if (event.key !== "pei-navigation" && event.key !== null) return;
+    preference = event.newValue || "";
+    sync();
+  });
 
   const main = document.querySelector("main");
   function setMobileOpen(open) {
@@ -205,6 +222,7 @@ function navigationControls(rail, nav) {
   }
   rail.addEventListener("scroll", () => { tooltip.hidden = true; });
   sync();
+  window.peiSession?.then(() => requestAnimationFrame(restoreRailScroll));
 }
 
 function addOfficeSearch() {

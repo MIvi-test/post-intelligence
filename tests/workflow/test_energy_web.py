@@ -17,6 +17,30 @@ MONTHLY = {"mode": "monthly", "office_id": "DEMO-OPS-0012", "start": "2026-08-01
 
 
 class WebImportTest(unittest.TestCase):
+    def test_create_office_resolves_verified_address_and_preserves_source(self):
+        with DemoArchive(ARCHIVE) as archive:
+            app = WebDemo(archive)
+            self.addCleanup(app.close)
+            payload = {
+                "code": "TEST-OPS-173000", "name": "Проверка", "region_id": "RU-NGR",
+                "address_label": "Великий Новгород, Дворцовая улица, 2/1",
+                "type": "postal_office", "source_url": "https://example.org/office",
+            }
+            match = app.registry_geocode(payload)["match"]
+            office = app.create_office(payload)["office"]
+            self.assertEqual(office["lat"], match["lat"])
+            self.assertEqual(office["geography_source"], match["source"])
+            self.assertEqual(office["source_url"], payload["source_url"])
+            self.assertTrue(app.registry_configuration()["groups"])
+
+            updated = app.update_office({
+                "id": office["id"], "expected_version": office["version"],
+                "changes": {"address_label": "Великий Новгород, Дворцовая улица, 999"},
+            })["office"]
+            self.assertIsNone(updated["lat"])
+            self.assertNotIn("geography_source", updated)
+            self.assertEqual(updated["source_url"], payload["source_url"])
+
     def test_archive_office_options_include_offices_after_first_registry_page(self):
         office_id = MONTHLY["office_id"]
         registry_rows = [{"id": f"new-office-{index}"} for index in range(500)]
@@ -113,6 +137,10 @@ class WebImportTest(unittest.TestCase):
                 data = {**MONTHLY, "resource": "gas", "office_id": "DEMO-OPS-0001"}
                 options = app.reading_options({key: [value] for key, value in data.items()})
                 self.assertEqual(options["resource"], "gas")
+                self.assertEqual(options["meters"][0]["boundaries"], [
+                    "2025-08-01T00:00:00", "2025-09-01T00:00:00",
+                    "2026-08-01T00:00:00", "2026-09-01T00:00:00",
+                ])
                 sample = app.preview(data)
                 self.assertEqual(sample["candidates"], 4)
                 rows = [{key: row[key] for key in ("meter_id", "measured_at", "value", "unit")}
