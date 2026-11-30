@@ -34,7 +34,19 @@ docker compose up --build -d
 docker compose logs -f ollama
 ```
 
-В `.env` задайте `PEI_COPILOT_OLLAMA_MODEL`, чтобы выбрать другой тег. Для внешней Ollama укажите её адрес в `PEI_COPILOT_OLLAMA_URL`. При прямом запуске можно использовать `http://127.0.0.1:11434`. Пустое значение переменной адреса отключает вызовы модели из приложения. [Docker Ollama](https://docs.ollama.com/docker) · [Структурированные ответы](https://docs.ollama.com/capabilities/structured-outputs)
+В `.env` задайте `PEI_COPILOT_OLLAMA_MODEL`, чтобы выбрать другой тег. При прямом запуске можно использовать `http://127.0.0.1:11434`. Пустое значение переменной адреса отключает вызовы модели из приложения. [Docker Ollama](https://docs.ollama.com/docker) · [Структурированные ответы](https://docs.ollama.com/capabilities/structured-outputs)
+
+### Ollama в другом контуре
+
+Для модели за пределами Compose подключите дополнительный файл. Укажите адрес Ollama, доступный хосту Docker, и точный тег уже загруженной модели.
+
+```sh
+export PEI_COPILOT_OLLAMA_URL=http://ollama.intranet.example:11434
+export PEI_COPILOT_OLLAMA_MODEL=qwen3-vl:2b-instruct
+docker compose -f compose.yaml -f compose.ollama-external.yaml up --build -d web caddy
+```
+
+Дополнительный файл даёт `web` исходящий маршрут через отдельную bridge-сеть. PostgreSQL остаётся во внутренней сети. На том же Docker-хосте используйте `http://host.docker.internal:11434` и настройте Ollama слушать интерфейс, доступный с Docker bridge. Правила брандмауэра хоста должны разрешать подключение из этой сети. Для возврата к локальной модели уберите переопределения адреса и тега и запустите обычный Compose.
 
 В Ollama передаётся вопрос и список доступных тем либо подписи фактов. Значения расчётов, данные из квитанций и карточек, права и учётные данные остаются в приложении. Сервер принимает от модели только тему из фиксированного списка или индексы проверенных фактов. При недоступности, перегрузке или ошибке формата возвращается шаблонный ответ. В журнале приложения остаются тема, режим и число фактов.
 
