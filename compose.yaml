@@ -76,6 +76,8 @@ services:
     user: "10004:10004"
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
+    devices:
+      - "nvidia.com/gpu=all"
     read_only: true
     environment:
       HOME: /var/lib/ollama
