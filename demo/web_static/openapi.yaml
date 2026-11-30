@@ -53,6 +53,11 @@ paths:
               required: [question]
               properties:
                 question: {type: string, minLength: 1, maxLength: 400}
+                context:
+                  description: Контекст предыдущего ответа. Новые параметры и область доступа проверяются при каждом запросе.
+                  anyOf:
+                    - {$ref: '#/components/schemas/CopilotContext'}
+                    - {type: 'null'}
                 topic: {type: string, enum: [auto, attention, anomaly, portfolio, forecast, staffing, works], default: auto}
                 office_id: {type: string, minLength: 1, maxLength: 100}
                 region_id: {type: string, description: Используется в подборке рисков.}
@@ -1986,10 +1991,24 @@ components:
       name: pei_demo_session
       description: Сессию выдаёт POST /api/auth/login. В Compose вход включён.
   schemas:
+    CopilotContext:
+      type: object
+      additionalProperties: false
+      required: [topic, parameters]
+      properties:
+        topic: {type: string, enum: [attention, anomaly, portfolio, forecast, staffing, works]}
+        parameters:
+          type: object
+          description: Канонические параметры темы. Используйте объект из предыдущего ответа.
+          additionalProperties: {type: [string, number]}
     CopilotAnswer:
       type: object
-      required: [topic, summary, facts, highlights, hypotheses, recommendations, missing_data, model_version, mode]
+      required: [topic, summary, facts, highlights, hypotheses, recommendations, missing_data, model_version, mode, context]
       properties:
+        context:
+          anyOf:
+            - {$ref: '#/components/schemas/CopilotContext'}
+            - {type: 'null'}
         topic: {enum: [attention, anomaly, portfolio, forecast, staffing, works, null]}
         summary: {type: string}
         mode: {type: string, enum: [template, ollama]}

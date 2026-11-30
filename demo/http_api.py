@@ -214,7 +214,7 @@ def create_app(web, public_origin=None):
     api.add_api_route("/healthz", health, methods=["GET"])
 
     async def finish_copilot(request, body, answer):
-        decision = await anyio.to_thread.run_sync(language_model.refine, answer)
+        decision = await anyio.to_thread.run_sync(language_model.refine, answer) if answer.focus is None else None
         if decision and decision[0] == "topic":
             def retry():
                 def answer_with_topic(_, payload):
@@ -229,7 +229,9 @@ def create_app(web, public_origin=None):
         if decision:
             answer.data.update(mode="ollama", language_model=language_model.model)
         indexes = decision[1] if decision and decision[0] == "highlights" else range(min(3, len(facts)))
-        answer.data["highlights"] = [facts[index]["evidence_id"] for index in indexes]
+        answer.data["highlights"] = (
+            answer.focus if answer.focus is not None else [facts[index]["evidence_id"] for index in indexes]
+        )
         log.info("copilot topic=%s mode=%s evidence_count=%s",
                  answer.data["topic"] or "unknown", answer.data["mode"], len(facts))
         return _json(answer.data)
