@@ -62,3 +62,16 @@ class OperationsTest(unittest.TestCase):
             self.assertEqual(future["template_version"], 2)
             self.assertEqual(store.get_work(task["id"])["planned_at"], "2026-11-30T06:00:00.000000+00:00")
             self.assertEqual([revision["version"] for revision in store.template_history(template["id"])], [1, 2])
+
+    def test_overdue_work_is_visible_to_assigned_manager(self):
+        with self.open_store() as store:
+            task = store.create_work({
+                "office_id": "A", "work_type": "repair", "title": "Проверка",
+                "planned_at": "2026-11-27T08:00:00Z", "due_at": "2026-11-27T10:00:00Z",
+                "assignee": "supervisor",
+            }, "supervisor")
+            notice, = store.notifications("A", "supervisor", can_assign=True)
+            self.assertEqual((notice["kind"], notice["work_id"]), ("escalation", task["id"]))
+            self.assertEqual(store.notifications("A", "supervisor"), [])
+            store.notifications("A", "supervisor", can_assign=True, read_id=notice["id"])
+            self.assertEqual(store.notifications("A", "supervisor", can_assign=True), [])
