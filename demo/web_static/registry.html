@@ -157,11 +157,22 @@
               <label class="field">Общая площадь, м²<input name="area_m2" type="number" step="any" min="0"></label>
               <label class="field">Отапливаемая площадь, м²<input name="heated_area_m2" type="number" step="any" min="0"></label>
               <label class="field">Этажей<input name="floors" type="number" step="1" min="1"></label>
-              <label class="field">Часовой пояс<input name="timezone" required maxlength="64" list="known-timezones"><datalist id="known-timezones"></datalist></label>
-              <label class="field registry-span">График работы<input name="schedule" maxlength="160" placeholder="Пн–пт 09:00–18:00"></label>
+              <label class="field">Часовой пояс (поиск по IANA или городу)<input name="timezone" required maxlength="64" list="known-timezones"><datalist id="known-timezones"></datalist></label>
+              <input name="schedule" type="hidden">
               <label class="field">Роль ответственного<input name="responsible_role" maxlength="100"></label>
               <label class="field">Тип отопления<input name="heating_type" maxlength="80" list="known-heating"><datalist id="known-heating"></datalist></label>
             </div>
+            <fieldset>
+              <legend>График работы</legend>
+              <p id="schedule-legacy"></p>
+              <label class="field">Шаблон<select id="schedule-template"><option value="custom">Индивидуально</option><option value="5">Пн–Пт</option><option value="6">Пн–Сб</option><option value="7">Ежедневно</option></select></label>
+              <div id="schedule-days"></div>
+              <button type="button" class="button button-subtle" id="copy-weekdays">Копировать понедельник на будни</button>
+              <button type="button" class="button button-subtle" id="copy-all">Копировать понедельник на все дни</button>
+              <h3>Исключения по дате</h3>
+              <div id="schedule-exceptions"></div>
+              <button type="button" class="button button-subtle" id="add-exception">Добавить исключение</button>
+            </fieldset>
             <fieldset id="office-custom-fields" hidden>
               <legend>Дополнительные поля</legend>
               <div id="office-custom-inputs" class="registry-edit-grid"></div>

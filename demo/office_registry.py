@@ -1,7 +1,7 @@
 """Local PostgreSQL registry with versioned office cards."""
 
 from collections.abc import Iterable, Mapping
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import json
 import re
@@ -75,7 +75,7 @@ _TEXT_FIELDS = {
 }
 _REQUIRED = frozenset(("code", "name", "region_id", "type", "timezone", "status"))
 _NUMERIC_FIELDS = ("area_m2", "heated_area_m2", "floors", "lat", "lon")
-_FIELDS = set(_TEXT_FIELDS) | set(_NUMERIC_FIELDS)
+_FIELDS = set(_TEXT_FIELDS) | set(_NUMERIC_FIELDS) | {"weekly_schedule", "schedule_exceptions"}
 _DEFAULTS = {"status": "active", "timezone": "Europe/Moscow"}
 _STATUSES = frozenset(("active", "temporarily_closed", "archived"))
 
@@ -158,6 +158,91 @@ def _field_value(field, value, dictionaries):
     raise ValueError("Неизвестный тип поля.")
 
 
+def _schedule_intervals(value):
+    if not isinstance(value, list) or len(value) > 24:
+        raise ValueError("Интервалы графика должны быть списком (не более 24).")
+    result = []
+    for interval in value:
+        if not isinstance(interval, Mapping) or set(interval) != {"start", "end", "next_day"}:
+            raise ValueError("Для интервала укажите начало, конец и признак следующего дня.")
+        start, end, next_day = interval["start"], interval["end"], interval["next_day"]
+        if (not isinstance(start, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", start)
+                or not isinstance(end, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", end)
+                or type(next_day) is not bool):
+            raise ValueError("Укажите время в формате ЧЧ:ММ и признак следующего дня.")
+        a = int(start[:2]) * 60 + int(start[3:])
+        b = int(end[:2]) * 60 + int(end[3:]) + (1440 if next_day else 0)
+        if b <= a or b - a > 1440:
+            raise ValueError("Конец интервала должен быть после начала; максимум 24 часа.")
+        result.append({"start": start, "end": end, "next_day": next_day})
+    return result
+
+
+def _validate_overlap(days, cyclic=False):
+    spans = []
+    for day, intervals in enumerate(days):
+        for interval in intervals:
+            a = day * 1440 + int(interval["start"][:2]) * 60 + int(interval["start"][3:])
+            b = day * 1440 + int(interval["end"][:2]) * 60 + int(interval["end"][3:]) + (1440 if interval["next_day"] else 0)
+            spans.append((a, b))
+            if cyclic and b > 7 * 1440:
+                spans.append((a - 7 * 1440, b - 7 * 1440))
+    spans.sort()
+    if any(right[0] < left[1] for left, right in zip(spans, spans[1:])):
+        raise ValueError("Интервалы графика пересекаются.")
+
+
+def _legacy_schedule(text):
+    # Only the unambiguous daily form is migrated automatically; retain all source text.
+    match = re.fullmatch(r"\s*(?:ежедневно|ежедн\.)\s+(\d{2}:\d{2})\s*[–-]\s*(\d{2}:\d{2})\s*", text or "", re.IGNORECASE)
+    if not match:
+        return None
+    try:
+        intervals = _schedule_intervals([{"start": match[1], "end": match[2], "next_day": False}])
+        return [list(intervals) for _ in range(7)]
+    except ValueError:
+        return None
+
+
+def _schedule_fields(payload):
+    weekly = payload.get("weekly_schedule")
+    if weekly is None:
+        weekly = _legacy_schedule(payload.get("schedule", ""))
+    else:
+        if not isinstance(weekly, list) or len(weekly) != 7:
+            raise ValueError("Недельный график должен содержать семь дней с понедельника.")
+        weekly = [_schedule_intervals(day) for day in weekly]
+        _validate_overlap(weekly, cyclic=True)
+    exceptions = payload.get("schedule_exceptions", [])
+    if not isinstance(exceptions, list) or len(exceptions) > 366:
+        raise ValueError("Исключения графика должны быть списком (не более 366).")
+    clean = []
+    seen = set()
+    for entry in exceptions:
+        if not isinstance(entry, Mapping) or set(entry) != {"date", "intervals"}:
+            raise ValueError("Для исключения укажите дату и интервалы.")
+        try:
+            day = date.fromisoformat(entry["date"]).isoformat()
+        except (TypeError, ValueError) as error:
+            raise ValueError("Укажите корректную дату исключения.") from error
+        if day in seen:
+            raise ValueError("Даты исключений не должны повторяться.")
+        seen.add(day)
+        intervals = _schedule_intervals(entry["intervals"])
+        _validate_overlap([intervals])
+        clean.append({"date": day, "intervals": intervals})
+    if weekly is not None:
+        overrides = {date.fromisoformat(row["date"]): row["intervals"] for row in clean}
+        for day in overrides:
+            for first in (day - timedelta(days=1) if day > date.min else day, day):
+                if first == date.max:
+                    continue
+                second = first + timedelta(days=1)
+                _validate_overlap([overrides.get(first, weekly[first.weekday()]),
+                                   overrides.get(second, weekly[second.weekday()])])
+    return weekly, sorted(clean, key=lambda row: row["date"])
+
+
 def _normalize(payload):
     if not isinstance(payload, Mapping):
         raise ValueError("Карточка отделения должна быть объектом.")
@@ -184,6 +269,7 @@ def _normalize(payload):
         ZoneInfo(result["timezone"])
     except (ValueError, ZoneInfoNotFoundError) as error:
         raise ValueError("Укажите действующий часовой пояс IANA.") from error
+    result["weekly_schedule"], result["schedule_exceptions"] = _schedule_fields(payload)
     result["area_m2"] = _decimal(payload.get("area_m2"), "area_m2", 0, 10**8, positive=True)
     result["heated_area_m2"] = _decimal(payload.get("heated_area_m2"), "heated_area_m2", 0, 10**8)
     if result["heated_area_m2"] is not None and result["area_m2"] is not None:
@@ -207,7 +293,10 @@ def _office_id(value):
 
 
 def _result(row):
-    return {**json.loads(row["payload"]), "id": row["id"], "dataset_id": row["dataset_id"],
+    data = json.loads(row["payload"])
+    if "weekly_schedule" not in data:
+        data["weekly_schedule"], data["schedule_exceptions"] = _schedule_fields(data)
+    return {**data, "id": row["id"], "dataset_id": row["dataset_id"],
             "version": row["version"]}
 
 

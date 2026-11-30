@@ -74,6 +74,11 @@ function badge(status) {
 }
 
 function valueFor(field, office) {
+  if (field === "schedule" && office.weekly_schedule == null) return (office.schedule || "Не указан") + " · требует уточнения";
+  if (field === "schedule") return office.weekly_schedule.map((day, i) => `${["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"][i]}: ${day.length ? day.map((x) => `${x.start}–${x.end}${x.next_day ? " (+1 день)" : ""}`).join(", ") : "закрыто"}`).join("; ") + (office.schedule_exceptions?.length ? `; исключений: ${office.schedule_exceptions.length}` : "");
+  if (field === "timezone" && office.timezone) {
+    try { return new Intl.DateTimeFormat("ru-RU", {timeZone: office.timezone, timeZoneName: "longOffset"}).formatToParts(new Date()).find((p) => p.type === "timeZoneName").value.replace("GMT", "UTC") + " — " + (cities[office.timezone] || office.timezone) + " (" + office.timezone + ")"; } catch { return office.timezone; }
+  }
   const value = field === "type" ? (office.type ?? office.kind) : office[field];
   if (value === undefined || value === "" || value === null) return "—";
   if (field === "region_id") return regions[value] || value;
@@ -83,6 +88,59 @@ function valueFor(field, office) {
   if (field === "area_m2" || field === "heated_area_m2") return number.format(Number(value)) + " м²";
   return String(value);
 }
+
+const dayNames = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"];
+let scheduleDays = [];
+let scheduleExceptions = [];
+let scheduleUnresolved = false;
+function intervalDefault() { return {start: "09:00", end: "18:00", next_day: false}; }
+function renderSchedule() {
+  const makeDay = (title, intervals, remove) => {
+    const box = item("div");
+    box.append(item("strong", title));
+    const closed = item("label", " Закрыто ");
+    const toggle = item("input"); toggle.type = "checkbox"; toggle.checked = !intervals.length;
+    toggle.addEventListener("change", () => { intervals.splice(0, intervals.length, ...(toggle.checked ? [] : [intervalDefault()])); scheduleUnresolved = false; renderSchedule(); });
+    closed.prepend(toggle); box.append(closed);
+    for (const interval of intervals) {
+      const row = item("div");
+      for (const key of ["start", "end"]) {
+        const label = item("label", key === "start" ? "Открытие " : " Закрытие ");
+        const input = item("input"); input.type = "time"; input.required = true; input.value = interval[key];
+        input.addEventListener("change", () => { interval[key] = input.value; scheduleUnresolved = false; });
+        label.append(input); row.append(label);
+      }
+      const next = item("label", " Следующий день "); const check = item("input"); check.type = "checkbox"; check.checked = interval.next_day;
+      check.addEventListener("change", () => { interval.next_day = check.checked; scheduleUnresolved = false; }); next.prepend(check); row.append(next);
+      const allDay = item("button", "24 часа"); allDay.type = "button";
+      allDay.addEventListener("click", () => { interval.start = "00:00"; interval.end = "00:00"; interval.next_day = true; scheduleUnresolved = false; renderSchedule(); });
+      const del = item("button", "Удалить интервал"); del.type = "button";
+      del.addEventListener("click", () => { intervals.splice(intervals.indexOf(interval), 1); scheduleUnresolved = false; renderSchedule(); });
+      row.append(allDay, del); box.append(row);
+    }
+    const add = item("button", "Добавить интервал / перерыв"); add.type = "button";
+    add.addEventListener("click", () => { intervals.push(intervalDefault()); scheduleUnresolved = false; renderSchedule(); });
+    box.append(add);
+    if (remove) { const del = item("button", "Удалить исключение"); del.type = "button"; del.addEventListener("click", remove); box.append(del); }
+    return box;
+  };
+  el("schedule-days").replaceChildren(...scheduleDays.map((intervals, i) => makeDay(dayNames[i], intervals)));
+  el("schedule-exceptions").replaceChildren(...scheduleExceptions.map((exception, i) => {
+    const box = makeDay("Исключение", exception.intervals, () => { scheduleExceptions.splice(i, 1); renderSchedule(); });
+    const input = item("input"); input.type = "date"; input.required = true; input.value = exception.date;
+    input.addEventListener("change", () => { exception.date = input.value; }); box.prepend(input); return box;
+  }));
+}
+el("schedule-template").addEventListener("change", (event) => {
+  if (event.target.value === "custom") return;
+  scheduleDays = dayNames.map((_, i) => i < Number(event.target.value) ? [intervalDefault()] : []);
+  scheduleUnresolved = false; renderSchedule();
+});
+for (const [id, count] of [["copy-weekdays", 5], ["copy-all", 7]]) el(id).addEventListener("click", () => {
+  for (let i = 1; i < count; i++) scheduleDays[i] = structuredClone(scheduleDays[0]);
+  scheduleUnresolved = false; renderSchedule();
+});
+el("add-exception").addEventListener("click", () => { scheduleExceptions.push({date: "", intervals: []}); renderSchedule(); });
 
 function dictionaryOptions(key) {
   return configuration.dictionaries.find((dictionary) => dictionary.key === key)?.options ?? {};
@@ -405,6 +463,12 @@ function setEditor(office) {
     form.elements.namedItem(key).value = value ?? "";
   }
   form.elements.code.disabled = Boolean(office);
+  scheduleUnresolved = Boolean(office && office.weekly_schedule == null);
+  scheduleDays = structuredClone(office?.weekly_schedule ?? dayNames.map(() => []));
+  scheduleExceptions = structuredClone(office?.schedule_exceptions ?? []);
+  el("schedule-template").value = "custom";
+  text("schedule-legacy", scheduleUnresolved ? "Исходный график: «" + (office.schedule || "не указан") + "». Требует уточнения; задайте дни и интервалы." : "Перерыв задаётся раздельными интервалами. Для ночной смены отметьте следующий день.");
+  renderSchedule();
   renderCustomInputs(office);
   display("office-form", true);
   display("card-detail", false);
@@ -456,6 +520,8 @@ el("office-form").addEventListener("submit", async (event) => {
   const submit = el("save-office");
   const payload = Object.fromEntries([...new FormData(form)].filter(([key]) => !key.startsWith("custom:"))
     .map(([key, value]) => [key, value.trim()]));
+  payload.weekly_schedule = scheduleUnresolved ? null : scheduleDays;
+  payload.schedule_exceptions = scheduleExceptions;
   const activeFields = configuration.fields.filter((field) => form.elements.namedItem("custom:" + field.key));
   if (activeFields.length) payload.custom_fields = Object.fromEntries(activeFields.map((field) => [
     field.key, readField(form.elements.namedItem("custom:" + field.key), field.type),
@@ -499,9 +565,14 @@ for (const [id, label] of Object.entries(kinds)) {
 for (const [id, label] of Object.entries(heating)) {
   el("known-heating").append(Object.assign(item("option"), { value: id, label }));
 }
-for (const zone of ["Europe/Moscow", "Europe/Samara", "Asia/Yekaterinburg", "Asia/Novosibirsk"]) {
-  el("known-timezones").append(Object.assign(item("option"), { value: zone }));
+const cities = {"Europe/Moscow": "Москва", "Europe/Samara": "Самара", "Asia/Yekaterinburg": "Екатеринбург", "Asia/Novosibirsk": "Новосибирск", "Asia/Krasnoyarsk": "Красноярск"};
+for (const zone of (Intl.supportedValuesOf?.("timeZone") ?? Object.keys(cities))) {
+  const offset = new Intl.DateTimeFormat("ru-RU", {timeZone: zone, timeZoneName: "longOffset"}).formatToParts(new Date()).find((p) => p.type === "timeZoneName")?.value.replace("GMT", "UTC");
+  el("known-timezones").append(Object.assign(item("option"), { value: zone, label: `${offset} — ${cities[zone] || zone}` }));
 }
+el("region-editor").addEventListener("change", (event) => {
+  if (editing === "create") el("office-form").elements.timezone.value = ({R05: "Asia/Yekaterinburg", R06: "Asia/Novosibirsk", R09: "Europe/Samara"})[event.target.value] || "Europe/Moscow";
+});
 window.peiSession.then(async () => {
   try {
     configuration = await request("/api/registry-configuration");
