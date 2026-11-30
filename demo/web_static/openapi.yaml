@@ -1260,6 +1260,47 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/demo/infrastructure-map/overuse:
+    get:
+      tags:
+        - Карта
+      operationId: getOveruseLayer
+      summary: Получить эпизоды перерасхода по ОПС и регионам для теплового слоя
+      description: Суммирует превышение над базой только внутри эпизодов действующего суточного детектора. Окно до 30 суток по дату снимка включительно. В ответ попадают только ОПС, доступные текущей роли.
+      parameters:
+        - {name: as_of, in: query, schema: {type: string, format: date}}
+        - {name: resource, in: query, schema: {type: string, enum: [electricity, heat, water, gas], default: electricity}}
+      responses:
+        '200':
+          description: Агрегаты перерасхода, покрытия и расчётной стоимости
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [resource, unit, start, end_exclusive, model_version, offices, regions, summary]
+                properties:
+                  resource: {type: string}
+                  unit: {type: string}
+                  start: {type: string, format: date}
+                  end_exclusive: {type: string, format: date}
+                  model_version: {type: string}
+                  offices:
+                    type: object
+                    additionalProperties:
+                      allOf:
+                        - {$ref: '#/components/schemas/OveruseMetric'}
+                        - type: object
+                          required: [applicable]
+                          properties:
+                            applicable: {type: boolean}
+                  regions:
+                    type: object
+                    additionalProperties: {$ref: '#/components/schemas/OveruseTotal'}
+                  summary: {$ref: '#/components/schemas/OveruseTotal'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /api/demo/infrastructure-map/office:
     get:
       tags:
@@ -1698,6 +1739,23 @@ components:
       name: pei_demo_session
       description: Сессию выдаёт POST /api/auth/login. В Compose вход включён.
   schemas:
+    OveruseMetric:
+      type: object
+      required: [comparable_days, eligible_days, episode_count, excess, estimated_cost_rub]
+      properties:
+        comparable_days: {type: integer, minimum: 0}
+        eligible_days: {type: integer, minimum: 0}
+        episode_count: {type: integer, minimum: 0}
+        excess: {type: [string, number, 'null'], description: Сумма превышений внутри эпизодов или null при отсутствии оценки.}
+        estimated_cost_rub: {type: [string, number, 'null'], description: Стоимость при наличии ставок для всех эпизодов.}
+    OveruseTotal:
+      allOf:
+        - {$ref: '#/components/schemas/OveruseMetric'}
+        - type: object
+          required: [applicable_offices, assessed_offices]
+          properties:
+            applicable_offices: {type: integer, minimum: 0}
+            assessed_offices: {type: integer, minimum: 0}
     Error:
       type: object
       properties:

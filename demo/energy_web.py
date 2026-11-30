@@ -413,6 +413,13 @@ class WebDemo:
         result["scenario"] = scenario
         return result
 
+    def infrastructure_overuse(self, query):
+        resource = query.get("resource", ["electricity"])[0]
+        if resource not in MONTHLY_RESOURCES or resource not in self.archive.resources:
+            raise ValueError("Выберите один из четырёх ресурсов.")
+        return self.infrastructure_map.overuse([office["id"] for office in self.offices], resource,
+                                               query.get("as_of", [None])[0])
+
     def infrastructure_office(self, query):
         office_id = query.get("office_id", [""])[0]
         self._require_simulation_office(office_id)
@@ -1071,6 +1078,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, self.server.app.navigation_options())
             elif path == "/api/demo/infrastructure-map":
                 self._json(HTTPStatus.OK, self.server.app.infrastructure_overview(query))
+            elif path == "/api/demo/infrastructure-map/overuse":
+                self._json(HTTPStatus.OK, self.server.app.infrastructure_overuse(query))
             elif path == "/api/demo/infrastructure-map/office":
                 self._json(HTTPStatus.OK, self.server.app.infrastructure_office(query))
             elif path == "/api/demo/savings-portfolio/options":
