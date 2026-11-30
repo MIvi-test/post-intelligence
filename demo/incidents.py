@@ -8,6 +8,8 @@ from itertools import permutations
 from math import asin, cos, isfinite, radians, sin, sqrt
 from uuid import uuid4
 
+from psycopg.errors import UniqueViolation
+
 from backend.database import install_schema, write_transaction
 from backend.simulation.navigation import MAX_JOBS, compare_routes
 from demo.operations import WorkConflict
@@ -32,6 +34,17 @@ CREATE TABLE IF NOT EXISTS energy_incident (
 );
 CREATE INDEX IF NOT EXISTS energy_incident_scope
 ON energy_incident(office_id, resource, signal_source, period_start);
+CREATE TABLE IF NOT EXISTS navigation_crew (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    start_office_id TEXT NOT NULL,
+    scope_type TEXT NOT NULL,
+    scope_value TEXT NOT NULL,
+    region_id TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS navigation_crew_name ON navigation_crew (lower(name));
 CREATE TABLE IF NOT EXISTS navigation_assignment_plan (
     id TEXT PRIMARY KEY,
     actor TEXT NOT NULL,
@@ -205,6 +218,40 @@ class IncidentService:
                 )
         return {"incident": self._card(self._get(row["id"]))}
 
+    def list_crews(self, visible_office_ids):
+        rows = self.db.execute("SELECT id, name, start_office_id, scope_type, scope_value, region_id FROM navigation_crew ORDER BY name, id").fetchall()
+        return [row for row in rows if row["start_office_id"] in visible_office_ids]
+
+    def create_crew(self, payload):
+        name = payload.get("name")
+        if (not isinstance(name, str) or not name.strip() or len(name.strip()) > 120
+                or any(ord(c) < 32 or ord(c) == 127 for c in name)):
+            raise ValueError("Укажите название бригады длиной до 120 символов.")
+        base = self.app._work_office(payload.get("start_office_id"), writing=True, action="operations.assign")
+        scope_type = payload.get("scope_type")
+        if scope_type not in ("group", "region"):
+            raise ValueError("Выберите группу или область обслуживания.")
+        value = base.get("group_id" if scope_type == "group" else "region_id")
+        if not value:
+            raise ValueError("У базы не указана выбранная территория в реестре.")
+        crew_id = uuid4().hex
+        try:
+            with write_transaction(self.db):
+                self.db.execute("INSERT INTO navigation_crew (id,name,start_office_id,scope_type,scope_value,region_id,created_by) VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                                (crew_id, name.strip(), base["id"], scope_type, value, base["region_id"], self.app._actor_name()))
+        except UniqueViolation:
+            raise ValueError("Бригада с таким названием уже существует.") from None
+        return {"id": crew_id, "name": name.strip(), "start_office_id": base["id"], "scope_type": scope_type, "scope_value": value, "region_id": base["region_id"]}
+
+    def _crew(self, crew_id):
+        if not isinstance(crew_id, str):
+            raise ValueError("Выберите бригаду из справочника.")
+        crew = self.db.execute("SELECT id, name, start_office_id, scope_type, scope_value, region_id FROM navigation_crew WHERE id=%s", (crew_id,)).fetchone()
+        if crew is None:
+            raise ValueError("Бригада не найдена. Выберите бригаду из справочника.")
+        self.app._work_office(crew["start_office_id"])
+        return crew
+
     def compare_routes(self, payload):
         # Lock the calculation and its work versions into one consistent snapshot.
         with write_transaction(self.db):
@@ -216,18 +263,21 @@ class IncidentService:
             not isinstance(incident_id, str) for incident_id in ids
         ) or len(set(ids)) != len(ids):
             raise ValueError(f"Выберите от 1 до {MAX_JOBS} разных инцидентов.")
-        start = self.app._work_office(payload["start_office_id"])
-        scope_type = payload.get("scope_type")
+        crew = self._crew(payload.get("crew_id"))
+        start = self.app._work_office(crew["start_office_id"])
+        if payload.get("start_office_id") != start["id"]:
+            raise ValueError("База бригады не совпадает с выбранным стартовым отделением.")
+        scope_type = crew["scope_type"]
         if scope_type not in ("group", "region"):
-            raise ValueError("???????? ?????????? ???????????? ???????: ?????? ??? ??????? ????.")
+            raise ValueError("Выберите территорию обслуживания бригады.")
         scope_field = "group_id" if scope_type == "group" else "region_id"
-        scope_value = start.get(scope_field)
-        if not scope_value:
-            raise ValueError("??? ???? ?? ??????? ????????? ?????????? ???????????? ? ???????.")
+        scope_value = crew["scope_value"]
+        if not scope_value or start.get(scope_field) != scope_value or start.get("region_id") != crew["region_id"]:
+            raise ValueError("Территория базы бригады изменилась в реестре.")
         def check_scope(office):
             # Group identifiers are only meaningful within a region.
             if office.get("region_id") != start.get("region_id") or office.get(scope_field) != scope_value:
-                raise ValueError("????? ????????? ??? ????????? ?????????? ???????????? ???????.")
+                raise ValueError("Выезд находится вне территории обслуживания бригады.")
         coords = {start["id"]: self._point(start)}
         now = datetime.now(timezone.utc)
         jobs = []
@@ -252,15 +302,16 @@ class IncidentService:
             legs.append({"from_node": origin, "to_node": destination,
                          "distance_km": distance, "hours": distance / 30 + 5 / 60})
         result = compare_routes({
-            "crew": {"id": "Демо-бригада", "start_node": start["id"], "skills": [], "shift_end_hours": 8},
+            "crew": {"id": crew["name"], "start_node": start["id"], "skills": [], "shift_end_hours": 8},
             "jobs": jobs, "legs": legs, "travel_cost_per_km": 25,
             "source": {"id": "incident-register/1", "label": "Выезды из реестра инцидентов",
                        "plan_start": now.isoformat(), "notes": [
                            "Расстояния по координатам × 1,5. Скорость 30 км/ч, 5 минут на выезд, ставка 25 ₽/км.",
                            "Длительность и потери заданы диспетчером. Горизонт смены 8 ч, календарные сроки обязательны.",
-                           "Сценарий для одной доступной демонстрационной бригады. План служит диспетчеру для сравнения.",
+                           "Доступность бригады и график следует проверить диспетчеру; GPS не подключён.",
                        ]},
         })
+        result["crew"] = crew
         result["service_area"] = {"type": scope_type, "value": scope_value, "region_id": start["region_id"]}
         result["map"] = {"points": [{"id": key, "lat": value[0], "lon": value[1]} for key, value in coords.items()],
                          "plans": {}, "tile_url": self.app.road_routing.tile_url}
@@ -271,10 +322,10 @@ class IncidentService:
                 ordered = [node for index, node in enumerate(ordered) if index == 0 or node != ordered[index - 1]]
                 try:
                     if len(ordered) < 2:
-                        raise RoadRoutingInputError("??? ?????? ????????? ? ????? ????.")
+                        raise RoadRoutingInputError("Все работы находятся в точке базы.")
                     # Route service currently limits points and requires unique offices.
                     if len(set(ordered)) != len(ordered):
-                        raise RoadRoutingInputError("??????? ???????? ???????? ?????????; ???????? ????????? ??????????.")
+                        raise RoadRoutingInputError("Маршрут повторно посещает отделение; дорожная геометрия недоступна.")
                     points = [{"id": node, "lat": coords[node][0], "lon": coords[node][1]} for node in ordered]
                     result["map"]["plans"][choice] = self.app.road_routing.route(points, preserve_order=True)
                 except (RoadRoutingInputError, RoadRoutingUnavailable) as exc:
@@ -290,7 +341,7 @@ class IncidentService:
             if not assignable:
                 result["assignment_unavailable"] = "Назначение недоступно: проверьте статус работ и право назначения во всех отделениях."
                 return result
-            snapshot = {"service_area": result["service_area"], "start_office_id": start["id"], "versions": versions, "plans": {
+            snapshot = {"crew": crew, "service_area": result["service_area"], "start_office_id": start["id"], "versions": versions, "plans": {
                 choice: [step["id"] for step in result["plans"][choice]["steps"]]
                 for choice in ("shortest", "economic")
             }}
@@ -322,16 +373,21 @@ class IncidentService:
             # Recheck authority even on a retry, including archived-office checks.
             for entry in snapshot["versions"].values():
                 self.app._work_office(entry["office_id"], writing=True, action="operations.assign")
+            saved_crew = snapshot.get("crew")
+            if not saved_crew or self._crew(saved_crew["id"]) != saved_crew:
+                raise WorkConflict("Данные бригады изменились. Выполните расчёт заново.")
+            if assignee != saved_crew["name"]:
+                raise WorkConflict("Исполнитель не совпадает с выбранной бригадой.")
             area = snapshot.get("service_area")
             if not area:
-                raise WorkConflict("?????? ?? ???????? ?????????? ????????????. ????????? ?????? ??????.")
+                raise WorkConflict("Расчёт не содержит территории обслуживания. Выполните расчёт заново.")
             if area:
                 base = self.app._work_office(snapshot["start_office_id"])
                 field = "group_id" if area["type"] == "group" else "region_id"
                 for office_id in [base["id"], *(entry["office_id"] for entry in snapshot["versions"].values())]:
                     office = self.app._work_office(office_id)
                     if office.get("region_id") != area["region_id"] or office.get(field) != area["value"]:
-                        raise WorkConflict("?????????? ???????????? ??????????. ????????? ?????? ??????.")
+                        raise WorkConflict("Территория обслуживания изменилась. Выполните расчёт заново.")
             previous = plan["assignment"]
             if previous is not None:
                 if previous["choice"] != choice or previous["assignee"] != assignee:

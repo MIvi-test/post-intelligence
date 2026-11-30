@@ -35,13 +35,23 @@ class IncidentTests(unittest.TestCase):
                 created = service.create_work(payload)["incident"]
                 self.assertEqual(service.create_work(payload)["incident"]["work_id"], created["work_id"])
                 self.assertEqual(len(app.operations.list_work(office_id=office)), 1)
-                route_request = {"incident_ids": [incident["id"]], "start_office_id": office, "scope_type": "region"}
+                crew_name = "crew-" + uuid4().hex
+                crew = service.create_crew({"name": crew_name, "start_office_id": office, "scope_type": "region"})
+                route_request = {"incident_ids": [incident["id"]], "start_office_id": office, "crew_id": crew["id"]}
                 result = service.compare_routes(route_request)
                 self.assertEqual(result["status"], "succeeded")
                 self.assertEqual(result["service_area"]["value"], app.registry.get(office)["region_id"])
                 self.assertIn("unavailable", result["map"]["plans"]["shortest"])
-                with self.assertRaisesRegex(ValueError, "??????????"):
-                    service.compare_routes({**route_request, "scope_type": "invalid"})
+                with self.assertRaisesRegex(ValueError, "Бригада"):
+                    service.compare_routes({**route_request, "crew_id": "invalid"})
+                foreign = {**service._get(incident["id"]), "office_id": "foreign"}
+                original_office = app._work_office
+                def foreign_office(office_id, **kwargs):
+                    result = original_office(office, **kwargs)
+                    return {**result, "id": "foreign", "region_id": "foreign"} if office_id == "foreign" else result
+                with patch.object(service, "_get", return_value=foreign), patch.object(app, "_work_office", side_effect=foreign_office):
+                    with self.assertRaisesRegex(ValueError, "вне территории"):
+                        service.compare_routes(route_request)
                 self.assertEqual(result["inputs"]["jobs"][0]["id"], created["work_id"])
                 with patch.object(app, "_work_rights", return_value={"allowed_transitions": []}):
                     restricted = service.compare_routes(route_request)
@@ -49,17 +59,17 @@ class IncidentTests(unittest.TestCase):
                 self.assertNotIn("assignment_plan_id", restricted)
                 self.assertIn("assignment_unavailable", restricted)
                 stale = service.compare_routes(route_request)
-                request = {"plan_id": result["assignment_plan_id"], "choice": "economic", "assignee": "crew-1"}
+                request = {"plan_id": result["assignment_plan_id"], "choice": "economic", "assignee": crew_name}
                 original_office = app._work_office
                 def moved_office(office_id, **kwargs):
                     return {**original_office(office_id, **kwargs), "region_id": "moved-region"}
                 with patch.object(app, "_work_office", side_effect=moved_office):
-                    with self.assertRaisesRegex(WorkConflict, "??????????"):
+                    with self.assertRaisesRegex(WorkConflict, "Территория"):
                         service.assign_route(request)
                 assigned = service.assign_route(request)
                 self.assertEqual(assigned["works"][0]["id"], created["work_id"])
                 self.assertEqual(service.assign_route(request), assigned)
-                self.assertEqual(app.operations.get_work(created["work_id"])["assignee"], "crew-1")
+                self.assertEqual(app.operations.get_work(created["work_id"])["assignee"], crew_name)
                 self.assertEqual(assigned["works"][0]["planned_day"], created["planned_day"])
                 already_assigned = service.compare_routes(route_request)
                 self.assertEqual(already_assigned["status"], "succeeded")
@@ -87,7 +97,8 @@ class IncidentTests(unittest.TestCase):
                           "planned_at": "2026-12-01T09:00:00+03:00", "due_at": "2026-12-01T12:00:00+03:00"}
                 works = [app.operations.create_work(fields, "operator") for _ in range(2)]
                 ids = [work["id"] for work in works]
-                snapshot = {"service_area": {"type": "region", "value": app.registry.get(office)["region_id"], "region_id": app.registry.get(office)["region_id"]}, "start_office_id": office, "versions": {work["id"]: {"version": 1, "office_id": office} for work in works},
+                crew = app.incidents.create_crew({"name": "crew", "start_office_id": office, "scope_type": "region"})
+                snapshot = {"crew": crew, "service_area": {"type": "region", "value": app.registry.get(office)["region_id"], "region_id": app.registry.get(office)["region_id"]}, "start_office_id": office, "versions": {work["id"]: {"version": 1, "office_id": office} for work in works},
                             "plans": {"shortest": ids, "economic": ids}}
                 plan_id = uuid4().hex
                 app.operations.db.execute(

@@ -29,8 +29,10 @@ type Plan = {
   total_cost_rub: number;
   steps: Step[];
 };
+type Crew = { id: string; name: string; start_office_id: string; scope_type: "group" | "region"; scope_value: string; region_id: string };
 type Result = {
   status: string;
+  crew?: Crew;
   service_area?: { type: "group" | "region"; value: string; region_id: string };
   map?: { points: { id: string; lat: number; lon: number }[]; tile_url: string | null; plans: Record<string, { geometry?: { coordinates: [number, number][] }; source?: { label: string }; unavailable?: string }> };
   assignment_plan_id?: string;
@@ -93,7 +95,7 @@ function StepsTable({ id, label, steps }: { id: string; label: string; steps: St
 
 type Assignment = { assignee: string; works: { id: string; office_id: string; title: string; planned_day: string }[] };
 
-function ConfirmAssignment({ planId }: { planId: string }) {
+function ConfirmAssignment({ planId, crew }: { planId: string; crew: Crew }) {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const [assignment, setAssignment] = useState<Assignment | null>(null);
@@ -106,7 +108,7 @@ function ConfirmAssignment({ planId }: { planId: string }) {
     try {
       const response = await fetch("/api/demo/navigation/assign", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plan_id: planId, choice: fields.get("choice"), assignee: fields.get("assignee") }),
+        body: JSON.stringify({ plan_id: planId, choice: fields.get("choice"), assignee: crew.name }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data?.error || "Не удалось назначить работы.");
@@ -123,7 +125,7 @@ function ConfirmAssignment({ planId }: { planId: string }) {
         <option value="shortest">Кратчайший маршрут</option>
         <option value="economic">Минимум затрат</option>
       </select></label>
-      <label className="field">Исполнитель (имя пользователя)<input name="assignee" required maxLength={120} disabled={pending} /></label>
+      <p>Исполнитель: {crew.name}. Территория: {crew.scope_value}.</p>
       <p className="lab-details">Подтверждение назначит все работы выбранного плана одному исполнителю. Расчёт действителен 15 минут; изменившиеся или уже назначенные работы требуют нового расчёта.</p>
       <button className="button button-primary" type="submit" disabled={pending}>Подтвердить назначение</button>
     </form>}
@@ -140,7 +142,7 @@ function RouteMap({ data }: { data: NonNullable<Result["map"]> }) {
   useEffect(() => {
     if (!ref.current || !data.points.length) return;
     const map = L.map(ref.current);
-    if (data.tile_url) L.tileLayer(data.tile_url, { attribution: "? OpenStreetMap contributors" }).addTo(map);
+    if (data.tile_url) L.tileLayer(data.tile_url, { attribution: "© OpenStreetMap contributors" }).addTo(map);
     const bounds = L.latLngBounds(data.points.map((p) => [p.lat, p.lon] as [number, number]));
     data.points.forEach((p) => L.circleMarker([p.lat, p.lon], { radius: 6 }).bindPopup(p.id).addTo(map));
     const geometry = data.plans[choice]?.geometry;
@@ -152,13 +154,13 @@ function RouteMap({ data }: { data: NonNullable<Result["map"]> }) {
     return () => { map.remove(); };
   }, [data, choice]);
   const selected = data.plans[choice];
-  return <section aria-label="????? ???????????? ????????">
-    <h3 className="lab-subheading">????? ???????????? ????????</h3>
-    <p>??????? ???? ??????, ? ?? ??????????? ???????? ??? GPS ???????. ??????? ? ?????? ??????? ???????? ?? ????????? ???????????; ???????? ????? ????????? ????????.</p>
-    <label className="field">???? ?? ?????<select value={choice} onChange={(event) => setChoice(event.target.value)}><option value="shortest">??????????</option><option value="economic">??????? ??????</option></select></label>
-    {!data.tile_url && <p>???????? ????? ?? ?????????; ???????? ?????????? ????????? ? ????????? ???????? ?????.</p>}
-    <p role="status">{selected?.unavailable ? `???????? ????? ??????????: ${selected.unavailable}` : `???????? ?????: ${selected?.source?.label ?? "??? ??????"}.`}</p>
-    <div ref={ref} style={{ height: 360, background: "#e8edf0" }} aria-label="????? ? ??????????? ? ??????????? ???????? ?????????" />
+  return <section aria-label="Карта планируемого маршрута">
+    <h3 className="lab-subheading">Карта планируемого маршрута</h3>
+    <p>Это план выезда, а не фактическое движение или GPS бригады. Порядок и время рассчитаны по оценочным расстояниям; дорожная линия построена отдельно.</p>
+    <label className="field">План на карте<select value={choice} onChange={(event) => setChoice(event.target.value)}><option value="shortest">Кратчайший</option><option value="economic">Минимум затрат</option></select></label>
+    {!data.tile_url && <p>Подложка карты не настроена; показаны координаты отделений и доступная дорожная линия.</p>}
+    <p role="status">{selected?.unavailable ? `Дорожная линия недоступна: ${selected.unavailable}` : `Дорожная линия: ${selected?.source?.label ?? "нет данных"}.`}</p>
+    <div ref={ref} style={{ height: 360, background: "#e8edf0" }} aria-label="Карта с отделениями и планируемым дорожным маршрутом" />
   </section>;
 }
 
@@ -178,7 +180,7 @@ function NavigationResult({ result }: { result: Result }) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   return <>
-    {result.service_area && <p>?????????? ???????????? ??? ????? ??????????: {result.service_area.type === "group" ? "??????" : "???????"} {result.service_area.value} ? ??????? {result.service_area.region_id}. ??????? ??????????? ??? ???????; ?????? ?????? ?? ?????????.</p>}
+    {result.service_area && <p>Территория бригады: {result.service_area.type === "group" ? "группа" : "область"} {result.service_area.value} · область {result.service_area.region_id}.</p>}
     {result.map && <RouteMap data={result.map} />}
     <p id="navigation-versions" className="lab-details">Источник: {source.label} ({source.id}) · Модель: {result.model_version}</p>
     <p id="navigation-context" className="lab-details">
@@ -206,8 +208,8 @@ function NavigationResult({ result }: { result: Result }) {
         <StepsTable id="navigation-economic" label="Работы экономического маршрута" steps={economic.steps} />
       </>}
     </div>
-    {feasible && result.assignment_plan_id && /^[a-f0-9]{32}$/.test(result.assignment_plan_id) &&
-      <ConfirmAssignment key={result.assignment_plan_id} planId={result.assignment_plan_id} />}
+    {feasible && result.crew && result.assignment_plan_id && /^[a-f0-9]{32}$/.test(result.assignment_plan_id) &&
+      <ConfirmAssignment key={result.assignment_plan_id} planId={result.assignment_plan_id} crew={result.crew} />}
     {feasible && result.assignment_unavailable && <p role="status">{result.assignment_unavailable}</p>}
     <h3 className="lab-subheading">Нераспределённые работы и причины</h3>
     <ul id="navigation-unassigned">{(unassigned.length ? unassigned : ["Нераспределённых работ нет."]).map((work) => <li key={work}>{work}</li>)}</ul>
@@ -218,6 +220,10 @@ function NavigationResult({ result }: { result: Result }) {
 }
 
 function Navigation() {
+  const [crews, setCrews] = useState<Crew[]>([]);
+  const [crewId, setCrewId] = useState("");
+  const [newCrewName, setNewCrewName] = useState("");
+  const [newCrewScope, setNewCrewScope] = useState<"group" | "region">("group");
   const [routeCase, setRouteCase] = useState<RouteCase>(incidentsAvailable ? "incidents" : "reference");
   const [archiveAvailable, setArchiveAvailable] = useState(false);
   const [optionsText, setOptionsText] = useState("Проверяем доступность архивного набора…");
@@ -229,12 +235,31 @@ function Navigation() {
     fetch("/api/demo/navigation/options")
       .then(async (response) => {
         if (!response.ok) throw new Error("options unavailable");
-        const { archive_available } = await response.json();
+        const { archive_available, crews: availableCrews } = await response.json();
+        const local = (availableCrews as Crew[]).filter((crew) => crew.start_office_id === startOfficeId);
+        setCrews(local);
+        setCrewId(local[0]?.id ?? "");
         setArchiveAvailable(Boolean(archive_available));
         setOptionsText(archive_available ? "" : "Для архивного маршрута нужен доступ ко всем трём ОПС.");
       })
       .catch(() => setOptionsText("Не удалось проверить доступность архивного набора."));
   }, []);
+
+  async function createCrew() {
+    if (pending || !newCrewName.trim()) return;
+    setPending(true);
+    try {
+      const response = await fetch("/api/demo/navigation", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ case: "create_crew", name: newCrewName, scope_type: newCrewScope, start_office_id: startOfficeId }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data?.error || "Не удалось сохранить бригаду.");
+      setCrews((current) => [...current, data]);
+      setCrewId(data.id);
+      setNewCrewName("");
+      setStatus({ text: "Бригада и территория сохранены." });
+    } catch (error) { setStatus({ error: true, text: error instanceof Error ? error.message : "Не удалось сохранить бригаду." }); }
+    finally { setPending(false); }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -250,7 +275,7 @@ function Navigation() {
     } else if (routeCase === "incidents") {
       payload.incident_ids = incidentIds;
       payload.start_office_id = startOfficeId;
-      payload.scope_type = (fields.namedItem("scope_type") as HTMLSelectElement).value;
+      payload.crew_id = crewId;
     }
     setPending(true);
     setResult(null);
@@ -291,6 +316,19 @@ function Navigation() {
           <option value="archive" disabled={!archiveAvailable}>Архивный набор</option>
           {incidentsAvailable && <option value="incidents">Выезды из реестра инцидентов</option>}
         </select></label>
+        {routeCase === "incidents" && <>
+          <label className="field">Бригада<select name="crew_id" required value={crewId} disabled={pending} onChange={(event) => setCrewId(event.target.value)}>
+            <option value="">Выберите бригаду</option>
+            {crews.map((crew) => <option key={crew.id} value={crew.id}>{crew.name} · {crew.scope_type === "group" ? "группа" : "область"} {crew.scope_value}</option>)}
+          </select></label>
+          <details><summary>Добавить бригаду для выбранной базы</summary>
+            <p>Укажите известную бригаду и её постоянную территорию. Доступность проверяет диспетчер.</p>
+            <label className="field">Название<input value={newCrewName} maxLength={120} disabled={pending} onChange={(event) => setNewCrewName(event.target.value)} /></label>
+            <label className="field">Территория базы<select value={newCrewScope} disabled={pending} onChange={(event) => setNewCrewScope(event.target.value as "group" | "region")}><option value="group">Группа</option><option value="region">Область</option></select></label>
+            <button type="button" className="button button-subtle" disabled={pending || !newCrewName.trim()} onClick={createCrew}>Сохранить бригаду</button>
+          </details>
+          <p>Все выбранные выезды должны входить в территорию бригады по текущему реестру.</p>
+        </>}
         <label className="field" data-reference-field hidden={hideReference}>Скорость, км/ч
           <input name="speed_kmh" type="number" min="1" max="150" step="any" defaultValue="30" required disabled={hideReference || pending} />
         </label>

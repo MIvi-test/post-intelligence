@@ -836,7 +836,8 @@ class WebDemo:
 
     def navigation_options(self):
         scope_ids = {office["id"] for office in self.operations_offices()["offices"]}
-        return {"archive_available": ARCHIVE_OFFICES <= scope_ids and ARCHIVE_OFFICES <= self.archive.offices.keys()}
+        return {"archive_available": ARCHIVE_OFFICES <= scope_ids and ARCHIVE_OFFICES <= self.archive.offices.keys(),
+                "crews": self.incidents.list_crews(scope_ids)}
 
     def navigation_compare(self, payload):
         self._require("operations.read")
@@ -845,6 +846,8 @@ class WebDemo:
             return compare_routes(reference_case(payload))
         if case == "incidents":
             return self.incidents.compare_routes(payload)
+        if case == "create_crew":
+            return self.incidents.create_crew(payload)
         if case == "archive":
             if not self.navigation_options()["archive_available"]:
                 raise PermissionError("Архивный маршрут доступен при наличии доступа ко всем ОПС набора.")
