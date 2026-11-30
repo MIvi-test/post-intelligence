@@ -3,13 +3,14 @@
 import json
 from dataclasses import asdict, is_dataclass
 from hashlib import sha256
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from itertools import permutations
 from math import asin, cos, isfinite, radians, sin, sqrt
 from uuid import uuid4
 
 from backend.database import install_schema, write_transaction
 from backend.simulation.navigation import MAX_JOBS, compare_routes
+from demo.operations import WorkConflict
 
 
 _SCHEMA = """
@@ -30,6 +31,13 @@ CREATE TABLE IF NOT EXISTS energy_incident (
 );
 CREATE INDEX IF NOT EXISTS energy_incident_scope
 ON energy_incident(office_id, resource, signal_source, period_start);
+CREATE TABLE IF NOT EXISTS navigation_assignment_plan (
+    id TEXT PRIMARY KEY,
+    actor TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    snapshot JSONB NOT NULL,
+    assignment JSONB
+);
 CREATE TABLE IF NOT EXISTS energy_incident_observation (
     incident_id TEXT NOT NULL REFERENCES energy_incident(id),
     evidence_key TEXT NOT NULL,
@@ -197,6 +205,11 @@ class IncidentService:
         return {"incident": self._card(self._get(row["id"]))}
 
     def compare_routes(self, payload):
+        # Lock the calculation and its work versions into one consistent snapshot.
+        with write_transaction(self.db):
+            return self._compare_routes(payload)
+
+    def _compare_routes(self, payload):
         ids = payload.get("incident_ids")
         if not isinstance(ids, list) or not 1 <= len(ids) <= MAX_JOBS or any(
             not isinstance(incident_id, str) for incident_id in ids
@@ -225,7 +238,7 @@ class IncidentService:
             distance = _distance(coords[origin], coords[destination])
             legs.append({"from_node": origin, "to_node": destination,
                          "distance_km": distance, "hours": distance / 30 + 5 / 60})
-        return compare_routes({
+        result = compare_routes({
             "crew": {"id": "Демо-бригада", "start_node": start["id"], "skills": [], "shift_end_hours": 8},
             "jobs": jobs, "legs": legs, "travel_cost_per_km": 25,
             "source": {"id": "incident-register/1", "label": "Выезды из реестра инцидентов",
@@ -235,6 +248,70 @@ class IncidentService:
                            "Сценарий для одной доступной демонстрационной бригады. План служит диспетчеру для сравнения.",
                        ]},
         })
+        if result["status"] == "succeeded":
+            versions = {}
+            for job in jobs:
+                work = self.app.operations.get_work(job["id"])
+                versions[job["id"]] = {"version": work["version"], "office_id": work["office_id"]}
+            snapshot = {"versions": versions, "plans": {
+                choice: [step["id"] for step in result["plans"][choice]["steps"]]
+                for choice in ("shortest", "economic")
+            }}
+            plan_id = uuid4().hex
+            self.db.execute(
+                "INSERT INTO navigation_assignment_plan (id, actor, created_at, snapshot) VALUES (%s,%s,%s,%s::jsonb)",
+                (plan_id, self.app._actor_name(), now, json.dumps(snapshot)),
+            )
+            result["assignment_plan_id"] = plan_id
+        return result
+
+    def assign_route(self, payload):
+        """Confirm one saved plan atomically; identical retries return its assignment."""
+        if not isinstance(payload, dict):
+            raise ValueError("??????? ????????? ??????????.")
+        plan_id, choice, assignee = (payload.get(key) for key in ("plan_id", "choice", "assignee"))
+        if not isinstance(plan_id, str) or len(plan_id) != 32 or choice not in ("shortest", "economic"):
+            raise ValueError("???????? ???????????? ????.")
+        if (not isinstance(assignee, str) or not assignee.strip() or len(assignee.strip()) > 120
+                or any(ord(c) < 32 or ord(c) == 127 for c in assignee)):
+            raise ValueError("??????? ??????????? ?????? ?? 120 ????????.")
+        assignee = assignee.strip()
+        actor = self.app._actor_name()
+        with write_transaction(self.db):
+            plan = self.db.execute("SELECT * FROM navigation_assignment_plan WHERE id=%s", (plan_id,)).fetchone()
+            if plan is None or plan["actor"] != actor:
+                raise LookupError("?????? ?? ??????. ????????? ?????? ??????.")
+            snapshot = plan["snapshot"]
+            # Recheck authority even on a retry, including archived-office checks.
+            for entry in snapshot["versions"].values():
+                self.app._work_office(entry["office_id"], writing=True, action="operations.assign")
+            previous = plan["assignment"]
+            if previous is not None:
+                if previous["choice"] != choice or previous["assignee"] != assignee:
+                    raise WorkConflict("???? ?????? ??? ??????????? ? ??????? ???????????.")
+                return previous
+            if datetime.now(timezone.utc) - plan["created_at"] > timedelta(minutes=15):
+                raise WorkConflict("?????? ???????. ????????? ??? ??????.")
+            works = []
+            for work_id in snapshot["plans"][choice]:
+                work = self.app.operations.get_work(work_id)
+                saved = snapshot["versions"][work_id]
+                if (work["version"] != saved["version"] or work["office_id"] != saved["office_id"]
+                        or work["status"] not in ("planned", "rejected")):
+                    raise WorkConflict("?????? ?????????? ??? ??? ?????????. ????????? ?????? ??????.")
+                works.append(work)
+            assigned = []
+            for index, work in enumerate(works, 1):
+                updated = self.app.operations.transition(
+                    work["id"], "assigned", work["version"], actor, assignee=assignee,
+                    note=f"??????? {plan_id}, {choice}, ????????? {index} ?? {len(works)}",
+                )
+                assigned.append({"id": updated["id"], "office_id": updated["office_id"],
+                                 "title": updated["title"], "version": updated["version"]})
+            assignment = {"plan_id": plan_id, "choice": choice, "assignee": assignee, "works": assigned}
+            self.db.execute("UPDATE navigation_assignment_plan SET assignment=%s::jsonb WHERE id=%s",
+                            (json.dumps(assignment, ensure_ascii=False), plan_id))
+            return assignment
 
     @staticmethod
     def _point(office):
