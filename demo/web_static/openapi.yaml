@@ -190,6 +190,8 @@ paths:
         - {name: status, in: query, schema: {type: string, enum: [active, temporarily_closed, archived]}}
         - {name: include_archived, in: query, description: 'Передайте 1, чтобы включить архивные карточки.', schema: {type: string,
             enum: ['0', '1']}}
+        - {$ref: '#/components/parameters/RegistryField'}
+        - {$ref: '#/components/parameters/RegistryFieldValue'}
         - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
         - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
       responses:
@@ -197,6 +199,32 @@ paths:
           description: Успешный ответ
           content:
             application/json: {schema: {$ref: '#/components/schemas/OfficePage'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/registry-export:
+    get:
+      tags:
+        - Реестр
+      operationId: exportRegistryCsv
+      summary: Скачать выборку реестра с дополнительными полями
+      description: Выборка содержит все доступные по роли строки по заданным фильтрам, без пагинации.
+      parameters:
+        - {name: query, in: query, schema: {type: string}}
+        - {name: region_id, in: query, schema: {type: string}}
+        - {name: kind, in: query, schema: {type: string}}
+        - {name: status, in: query, schema: {type: string, enum: [active, temporarily_closed, archived]}}
+        - {name: include_archived, in: query, schema: {type: string, enum: ['0', '1']}}
+        - {$ref: '#/components/parameters/RegistryField'}
+        - {$ref: '#/components/parameters/RegistryFieldValue'}
+      responses:
+        '200':
+          description: CSV с заголовком и дополнительными полями
+          headers:
+            Content-Disposition: {description: Имя файла office-registry.csv, schema: {type: string}}
+          content:
+            text/csv: {schema: {type: string}}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
@@ -812,7 +840,7 @@ paths:
       parameters:
         - {name: rule_id, in: path, required: true, schema: {type: string}}
       responses:
-        '200': {description: Правило, история версий и последние записи журнала}
+        '200': {description: "Правило, история версий и последние записи журнала"}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
   /api/automation/save:
@@ -851,7 +879,7 @@ paths:
         content:
           application/json: {schema: {$ref: '#/components/schemas/AutomationPeriod'}}
       responses:
-        '200': {description: Эпизоды, сравнение условий и контрольная сумма плана запуска}
+        '200': {description: "Эпизоды, сравнение условий и контрольная сумма плана запуска"}
         '403': {$ref: '#/components/responses/Forbidden'}
   /api/automation/execute:
     post:
@@ -2294,6 +2322,16 @@ components:
       content:
         application/json: {schema: {$ref: '#/components/schemas/Error'}}
   parameters:
+    RegistryField:
+      name: field
+      in: query
+      description: Ключ действующего дополнительного поля. Используется вместе с value.
+      schema: {type: string}
+    RegistryFieldValue:
+      name: value
+      in: query
+      description: Точное значение. Дата в ISO 8601, да/нет как true или false, справочник по ключу.
+      schema: {type: string}
     OfficeId:
       name: office_id
       in: query

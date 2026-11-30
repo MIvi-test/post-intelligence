@@ -248,7 +248,7 @@ class OfficeRegistry:
             return inserted
 
     @staticmethod
-    def _where(*, query, region_id, kind, include_archived, status, scope_id, scope_region):
+    def _where(*, query, region_id, kind, include_archived, status, scope_id=None, scope_region=None, custom=None):
         conditions = []
         parameters = []
         if status is not None:
@@ -267,17 +267,21 @@ class OfficeRegistry:
         for token in _clean_text(query, "query", 400).casefold().split():
             conditions.append("strpos(search_text, %s) > 0")
             parameters.append(token)
+        if custom is not None:
+            field, value = custom
+            conditions.append("(payload::jsonb -> 'custom_fields' -> %s::text) = %s::jsonb")
+            parameters.extend((field, _json(value)))
         return " WHERE " + " AND ".join(conditions) if conditions else "", parameters
 
     def list_offices(
         self, *, query="", region_id=None, kind=None, include_archived=False, status=None,
-        limit=300, offset=0, scope_id=None, scope_region=None,
+        limit=300, offset=0, scope_id=None, scope_region=None, custom=None,
     ) -> list[dict]:
         if type(limit) is not int or type(offset) is not int or not 1 <= limit <= 500 or offset < 0:
             raise ValueError("Некорректные параметры страницы.")
         where, parameters = self._where(query=query, region_id=region_id, kind=kind,
                                         include_archived=include_archived, status=status,
-                                        scope_id=scope_id, scope_region=scope_region)
+                                        scope_id=scope_id, scope_region=scope_region, custom=custom)
         rows = self._db.execute(
             "SELECT * FROM registry_office" + where + " ORDER BY code_key, id LIMIT %s OFFSET %s",
             (*parameters, limit, offset),
@@ -286,15 +290,35 @@ class OfficeRegistry:
 
     def count_offices(
         self, *, query="", region_id=None, kind=None, include_archived=False, status=None,
-        scope_id=None, scope_region=None,
+        scope_id=None, scope_region=None, custom=None,
     ) -> int:
         where, parameters = self._where(query=query, region_id=region_id, kind=kind,
                                         include_archived=include_archived, status=status,
-                                        scope_id=scope_id, scope_region=scope_region)
+                                        scope_id=scope_id, scope_region=scope_region, custom=custom)
         row = self._db.execute(
             "SELECT COUNT(*) AS total FROM registry_office" + where, parameters,
         ).fetchone()
         return row["total"]
+
+    def export_offices(self, **filters):
+        where, parameters = self._where(**filters)
+        rows = self._db.execute("SELECT * FROM registry_office" + where + " ORDER BY code_key, id", parameters)
+        return (_result(row) for row in rows)
+
+    def custom_filter(self, key, raw):
+        config = self.configuration()
+        field = next((row for row in config["fields"] if row["key"] == key and not row["archived"]), None)
+        if field is None:
+            raise ValueError("Выберите действующее дополнительное поле.")
+        if field["type"] == "boolean":
+            if raw not in ("true", "false"):
+                raise ValueError("Для фильтра выберите да или нет.")
+            raw = raw == "true"
+        dictionaries = {row["key"]: row for row in config["dictionaries"]}
+        value = _field_value(field, raw, dictionaries)
+        if value is None:
+            raise ValueError("Заполните значение фильтра.")
+        return key, value
 
     def configuration(self):
         with self._db.transaction():

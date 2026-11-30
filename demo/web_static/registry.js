@@ -130,6 +130,34 @@ function renderCustomInputs(office) {
   )));
 }
 
+function renderCustomFilter() {
+  const select = el("custom-filter-key");
+  const previous = select.value;
+  const value = el("custom-filter-value").querySelector("input, select")?.value;
+  const fields = configuration.fields.filter((field) => !field.archived);
+  select.replaceChildren(new Option("Все значения", ""));
+  for (const field of fields) addOption(select, field.key, field.label);
+  select.value = fields.some((field) => field.key === previous) ? previous : "";
+  display("filter-custom-field", fields.length > 0);
+  setCustomFilterValue(select.value === previous ? value : null);
+}
+
+function setCustomFilterValue(value = null) {
+  const field = configuration.fields.find((definition) => definition.key === el("custom-filter-key").value);
+  const container = el("custom-filter-value");
+  container.replaceChildren();
+  display("custom-filter-value", Boolean(field));
+  if (field) container.append(fieldInput({...field, label: "Точное значение"}, value, "value", true));
+}
+
+el("custom-filter-key").addEventListener("change", (event) => {
+  setCustomFilterValue();
+  if (!event.target.value) {
+    page = 0;
+    loadList();
+  }
+});
+
 const dictionaryForm = el("dictionary-form");
 const fieldForm = el("field-form");
 
@@ -203,6 +231,9 @@ for (const [form, path] of [[fieldForm, "field"], [dictionaryForm, "dictionary"]
         payload.options = Object.fromEntries(pairs);
       }
       configuration = await request("/api/registry-configuration/" + path, payload);
+      renderCustomFilter();
+      page = 0;
+      loadList();
       resetConfigurationForm(dictionaryForm, configuration.dictionaries, path === "dictionary" ? payload.key : "");
       resetConfigurationForm(fieldForm, configuration.fields, path === "field" ? payload.key : "");
       if (!editing) renderDetail();
@@ -250,7 +281,9 @@ function renderList() {
 
 async function loadList() {
   const version = ++listRequest;
-  const filters = new FormData(el("registry-filters"));
+  const form = el("registry-filters");
+  if (!form.checkValidity()) return;
+  const filters = new FormData(form);
   const params = new URLSearchParams({ offset: String(page * pageSize), limit: String(pageSize) });
   for (const [key, value] of filters.entries()) {
     if (value.trim()) params.set(key, value.trim());
@@ -268,6 +301,10 @@ async function loadList() {
       return;
     }
     renderList();
+    params.delete("limit");
+    params.delete("offset");
+    el("registry-export").href = "/api/registry-export?" + params.toString();
+    display("registry-export", true);
   } catch (error) {
     if (version === listRequest) message("registry-message", error.message, "error");
   }
@@ -383,7 +420,7 @@ el("registry-filters").addEventListener("submit", (event) => {
   page = 0;
   loadList();
 });
-for (const field of el("registry-filters").querySelectorAll("select")) {
+for (const field of el("registry-filters").querySelectorAll("select[name=region_id], select[name=kind], select[name=status]")) {
   field.addEventListener("change", () => {
     page = 0;
     loadList();
@@ -467,6 +504,7 @@ for (const zone of ["Europe/Moscow", "Europe/Samara", "Asia/Yekaterinburg", "Asi
 window.peiSession.then(async () => {
   try {
     configuration = await request("/api/registry-configuration");
+    renderCustomFilter();
     if (window.peiCan("registry.configure")) {
       resetConfigurationForm(dictionaryForm, configuration.dictionaries);
       resetConfigurationForm(fieldForm, configuration.fields);

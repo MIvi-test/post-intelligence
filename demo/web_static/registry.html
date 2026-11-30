@@ -85,6 +85,7 @@
           <header class="registry-header">
             <h2 id="list-title">Реестр</h2>
             <span id="office-count" class="registry-count"></span>
+            <a id="registry-export" class="button button-subtle" hidden download>Скачать выборку CSV</a>
           </header>
           <form id="registry-filters" class="registry-filters">
             <label class="field registry-search">Поиск
@@ -104,6 +105,10 @@
                 <option value="archived">В архиве</option>
               </select>
             </label>
+            <label class="field" id="filter-custom-field" hidden>Дополнительное поле
+              <select name="field" id="custom-filter-key"></select>
+            </label>
+            <div id="custom-filter-value" hidden></div>
             <button class="button button-subtle" type="submit">Найти</button>
           </form>
           <div class="registry-table-wrap">

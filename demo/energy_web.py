@@ -208,6 +208,15 @@ def _registry_card(row):
     return {**row, "kind": row["type"]}
 
 
+def _registry_csv_text(value):
+    # Quoting a field does not prevent a spreadsheet from executing a formula.
+    if isinstance(value, str) and (value.startswith(("\t", "\r", "\n")) or value.lstrip().startswith(
+        ("=", "+", "-", "@", "＝", "＋", "－", "＠")
+    )):
+        return "'" + value
+    return value
+
+
 def _registry_payload(payload):
     data = dict(payload)
     kind = data.pop("kind", None)
@@ -413,20 +422,50 @@ class WebDemo:
         return {**plan_portfolio(candidates, payload), "dataset_id": self.archive.manifest["dataset_id"],
                 "source": "illustrative-eco-03/1"}
 
-    def registry_list(self, query):
+    def _registry_filters(self, query):
+        scope = self._scope_filters("registry.read")
         def first(field, default=""):
             return query.get(field, [default])[0]
 
-        filters = {
+        key, value = first("field"), first("value")
+        if bool(key) != bool(value):
+            raise ValueError("Укажите дополнительное поле и его значение.")
+        return {
             "query": first("query"), "region_id": first("region_id") or None,
             "kind": first("kind") or None, "status": first("status") or None,
             "include_archived": first("include_archived") == "1",
-            **self._scope_filters("registry.read"),
+            "custom": self.registry.custom_filter(key, value) if key else None,
+            **scope,
         }
-        limit, offset = int(first("limit", "20")), int(first("offset", "0"))
+
+    def registry_list(self, query):
+        filters = self._registry_filters(query)
+        limit, offset = int(query.get("limit", ["20"])[0]), int(query.get("offset", ["0"])[0])
         list_rows = self.registry.list_offices(**filters, limit=limit, offset=offset)
         return {"offices": [_registry_card(row) for row in list_rows],
                 "total": self.registry.count_offices(**filters)}
+
+    def registry_export(self, query):
+        filters = self._registry_filters(query)
+        config = self.registry.configuration()
+        fields = [field for field in config["fields"] if not field["archived"]]
+        dictionaries = {row["key"]: row["options"] for row in config["dictionaries"]}
+        columns = ("code", "name", "region_id", "type", "status", "address_label", "area_m2", "timezone")
+        output = StringIO(newline="")
+        writer = csv.writer(output)
+        writer.writerow((*columns, *(_registry_csv_text(f"{field['key']} · {field['label']}") for field in fields)))
+        for office in self.registry.export_offices(**filters):
+            custom = office.get("custom_fields", {})
+            values = [_registry_csv_text(office[key]) for key in columns]
+            for field in fields:
+                value = custom.get(field["key"])
+                if field["type"] == "dictionary" and value is not None:
+                    value = dictionaries[field["dictionary"]].get(value, value)
+                if type(value) is bool:
+                    value = "true" if value else "false"
+                values.append(value if field["type"] in ("number", "date", "boolean") else _registry_csv_text(value))
+            writer.writerow(values)
+        return output.getvalue().encode("utf-8-sig")
 
     def registry_configuration(self):
         self._require("registry.read")
@@ -1047,6 +1086,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, self.server.app.work_card(unquote(path.removeprefix("/api/operations/"))))
             elif path == "/api/registry":
                 self._json(HTTPStatus.OK, self.server.app.registry_list(query))
+            elif path == "/api/registry-export":
+                self._send(HTTPStatus.OK, self.server.app.registry_export(query), "text/csv; charset=utf-8",
+                           attachment="office-registry.csv")
             elif path == "/api/registry-configuration":
                 self._json(HTTPStatus.OK, self.server.app.registry_configuration())
             elif path.startswith("/api/registry/"):
