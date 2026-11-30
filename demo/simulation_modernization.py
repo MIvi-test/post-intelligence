@@ -4,7 +4,7 @@ from datetime import date
 
 from backend.simulation.analytical import analyze
 from backend.simulation.runner import run
-from demo.simulation_lab import _snapshot
+from demo.simulation_lab import _snapshot, scope_snapshot_id
 
 
 def compare_modernization(payload, *, scoped=None):
@@ -31,7 +31,7 @@ def compare_modernization(payload, *, scoped=None):
         asset = sorted(assets, key=lambda row: (-row["age_years"], row["id"]))[0]
     snapshot = _snapshot("demo-modernization", "modernization-synthetic/1", assets)
     if scoped is not None:
-        snapshot["id"] = f"{scoped['dataset_id']}:modernization:{scoped['as_of']}"
+        snapshot["id"] = scope_snapshot_id(scoped["dataset_id"], "modernization", scoped["scope"], assets)
         snapshot["sources"] = [scoped["source"]]
     snapshot["units"]["asset_age"] = "year"
     replacement = {"id": asset["id"], "date": day, "capex": capex}

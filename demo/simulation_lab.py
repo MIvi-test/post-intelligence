@@ -1,10 +1,19 @@
 """Synthetic staffing and reliability comparisons for the local browser demo."""
 
 import math
+import hashlib
+import json
 from datetime import date, timedelta
 
 from backend.simulation.analytical import analyze
 from backend.simulation.runner import run
+
+
+def scope_snapshot_id(dataset, mode, scope, inputs):
+    """Identify the materialized inputs and actual authorized selection deterministically."""
+    encoded = json.dumps({"scope": scope, "inputs": inputs}, sort_keys=True,
+                         ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return f"{dataset}:{mode}:{hashlib.sha256(encoded).hexdigest()}"
 
 
 def _snapshot(snapshot_id, source_id, assets):
@@ -65,7 +74,7 @@ def compare_crews(payload, *, scoped=None):
         snapshot["inputs"]["assets"] = scoped["assets"]
         if "planned" in limits:
             snapshot["inputs"]["planned"] = limits.pop("planned")
-        snapshot["id"] = f"{scoped['dataset_id']}:staffing:{scoped['as_of']}"
+        snapshot["id"] = scope_snapshot_id(scoped["dataset_id"], "staffing", scoped["scope"], snapshot["inputs"])
         snapshot["sources"] = [scoped["source"]]
         start = date.fromisoformat(scoped["as_of"])
         snapshot["period"].update(start=start.isoformat(), end=(start + timedelta(days=365)).isoformat())
@@ -92,7 +101,7 @@ def compare_aging(payload, *, scoped=None):
             raise ValueError("В выбранной области нет активных архивных позиций оборудования на дату среза.")
     snapshot = _snapshot("demo-aging", "asset-reliability/1", assets)
     if scoped is not None:
-        snapshot["id"] = f"{scoped['dataset_id']}:aging:{scoped['as_of']}"
+        snapshot["id"] = scope_snapshot_id(scoped["dataset_id"], "aging", scoped["scope"], assets)
         snapshot["sources"] = [scoped["source"]]
         start = date.fromisoformat(scoped["as_of"])
         snapshot["period"].update(start=start.isoformat(), end=(start + timedelta(days=365)).isoformat())

@@ -1,6 +1,7 @@
 """Bounded synthetic paired recovery comparison for the browser lab."""
 
 from backend.simulation import monte_carlo
+from demo.simulation_lab import scope_snapshot_id
 
 
 def compare_recovery(payload, *, scoped=None):
@@ -33,8 +34,8 @@ def compare_recovery(payload, *, scoped=None):
         return {"restoration": hours, "loss": hours * state["loss_per_hour"]}
 
     result = monte_carlo.compare(
-        {"delay_hours": 0, "loss_per_hour": values["loss_rate"]},
-        {"delay_hours": values["delay"], "loss_per_hour": values["loss_rate"]},
+        ({"delay_hours": 0} if scoped is not None else {"delay_hours": 0, "loss_per_hour": values["loss_rate"]}),
+        ({"delay_hours": values["delay"]} if scoped is not None else {"delay_hours": values["delay"], "loss_per_hour": values["loss_rate"]}),
         evaluate,
         distributions=({"sample": {"kind": "uniform", "low": 0, "high": 1}} if scoped is not None else
                        {"repair_hours": {"kind": "uniform", "low": values["repair_low"], "high": values["repair_high"]}}),
@@ -55,7 +56,7 @@ def compare_recovery(payload, *, scoped=None):
         ],
     })
     if scoped is not None:
-        result["snapshot_id"] = f"{scoped['source']['id']}:recovery"
+        result["snapshot_id"] = scope_snapshot_id(scoped["source"]["id"], "recovery", scoped["scope"], scoped["incidents"])
         result["sources"] = [scoped["source"]]
         result["scope"] = scoped["scope"]
         result["sample"] = scoped["incidents"]

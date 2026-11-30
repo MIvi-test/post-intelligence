@@ -9,7 +9,7 @@ from copy import deepcopy
 
 from backend.simulation.analytical import analyze
 from backend.simulation.runner import run
-from demo.simulation_lab import _snapshot
+from demo.simulation_lab import _snapshot, scope_snapshot_id
 
 
 def compare_crisis(payload, *, scoped=None):
@@ -57,7 +57,7 @@ def compare_crisis(payload, *, scoped=None):
                               for row in incidents], "arrivals": []}
     snapshot = _snapshot("demo-crisis", "crisis-synthetic/1", [])
     if scoped is not None:
-        snapshot["id"] = f"{scoped['source']['id']}:crisis:2026-01-20"
+        snapshot["id"] = scope_snapshot_id(scoped["source"]["id"], "crisis", scoped["scope"], events)
         snapshot["sources"] = [scoped["source"]]
         snapshot["period"]["start"] = "2026-01-20"
     snapshot["period"]["end"] = "2026-01-22" if scoped is not None else "2026-01-03"
