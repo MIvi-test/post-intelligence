@@ -167,7 +167,7 @@ function Chart({ report }: { report: Report }) {
         return value == null ? null : Number(value);
       });
       chart.setOption({
-        tooltip: { trigger: "axis" },
+        tooltip: { trigger: "axis", renderMode: "richText" },
         grid: { left: 130, right: 25, top: 20, bottom: 35 },
         xAxis: { type: "value" },
         yAxis: {
@@ -186,7 +186,7 @@ function Chart({ report }: { report: Report }) {
     } else {
       const days = report.analytics?.days || [];
       chart.setOption({
-        tooltip: { trigger: "axis" },
+        tooltip: { trigger: "axis", renderMode: "richText" },
         grid: { left: 50, right: 20, top: 20, bottom: 55 },
         xAxis: {
           type: "category",

@@ -12,6 +12,7 @@ from pathlib import Path
 import anyio
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
 import segno
 import uvicorn
 
@@ -23,6 +24,7 @@ from demo.energy_workflow import _encode
 from demo.office_registry import OfficeConflict
 from demo.operations import WorkConflict
 from demo.receipt_comparison import ReceiptConflict
+from demo.road_routing import RoadRoutingUnavailable
 from demo.simulation_closure import compare_closure
 from demo.simulation_crisis import compare_crisis
 from demo.simulation_lab import compare_aging, compare_crews
@@ -31,6 +33,18 @@ from demo.simulation_monte_carlo import compare_recovery
 from demo.simulation_office import ReplayUnavailable
 
 
+_FRONTEND_PAGES = {
+    "/": "resources.html",
+    "/infrastructure-map": "index.html",
+    "/login": "login.html",
+    "/office-energy": "office-energy.html",
+    "/passport": "passport.html",
+    "/savings-portfolio": "savings-portfolio.html",
+    "/registry": "registry.html",
+    "/simulation": "simulation.html",
+    "/simulation/office": "office-forecast.html",
+    "/simulation/history": "simulation-history.html",
+}
 _NOT_READY = {"error": "Хранилище PostgreSQL недоступно."}
 _POLICIES = {
     "Cache-Control": "no-store",
@@ -81,6 +95,13 @@ def create_app(web, public_origin=None):
     # The domain uses one connection per store and mutable preview state.
     # Serialize domain calls on this instance, including each multi-store operation.
     guard = anyio.Lock()
+    policies = dict(_POLICIES)
+    if web.road_routing.tile_origin:
+        policies["Content-Security-Policy"] += f"; img-src 'self' {web.road_routing.tile_origin}"
+    frontend = STATIC_ROOT.parents[1] / "frontend" / "dist"
+    assets = frontend / "assets"
+    if assets.is_dir():
+        api.mount("/frontend-assets/assets", StaticFiles(directory=assets), name="frontend-assets")
 
     @api.middleware("http")
     async def apply_policies(request, call_next):
@@ -89,7 +110,7 @@ def create_app(web, public_origin=None):
             response = await call_next(request)
         else:
             response = _reject(403, "Используйте настроенный адрес сервера.")
-        for key, value in _POLICIES.items():
+        for key, value in policies.items():
             response.headers[key] = value
         return response
 
@@ -140,6 +161,8 @@ def create_app(web, public_origin=None):
             return _reject(410 if path == "/api/confirm" or path.startswith("/api/sample/") else 404, str(error))
         except (TypeError, ValueError, OSError, csv.Error, DecimalException, OverflowError, IntegrityError) as error:
             return _reject(400, str(error))
+        except RoadRoutingUnavailable as error:
+            return _reject(502 if web.road_routing.routing_enabled else 503, str(error))
         except DatabaseError:
             return _json(_NOT_READY, 503)
         finally:
@@ -170,8 +193,11 @@ def create_app(web, public_origin=None):
     api.add_api_route("/healthz", health, methods=["GET"])
 
     for path, (filename, content_type) in STATIC_FILES.items():
-        add(path, "GET", lambda request, filename=filename, content_type=content_type: FileResponse(
-            STATIC_ROOT / filename, media_type=content_type,
+        page = frontend / _FRONTEND_PAGES[path] if path in _FRONTEND_PAGES else None
+        if page is None or not page.is_file():
+            page = STATIC_ROOT / filename
+        add(path, "GET", lambda request, page=page, content_type=content_type: FileResponse(
+            page, media_type=content_type,
         ), public=path in PUBLIC_PATHS)
 
     def qr(request):
@@ -211,6 +237,7 @@ def create_app(web, public_origin=None):
         "/api/demo/infrastructure-map": lambda r: web.infrastructure_overview(_query(r)),
         "/api/demo/infrastructure-map/overuse": lambda r: web.infrastructure_overuse(_query(r)),
         "/api/demo/infrastructure-map/office": lambda r: web.infrastructure_office(_query(r)),
+        "/api/map/road-offices": lambda _: web.road_offices(),
         "/api/demo/savings-portfolio/options": lambda _: web.savings_portfolio_options(),
         "/api/operations/offices": lambda _: web.operations_offices(),
         "/api/incidents": lambda r: web.incidents.list(_query(r)),
@@ -267,6 +294,7 @@ def create_app(web, public_origin=None):
         "/api/operations/template": web.create_template, "/api/operations/template/update": web.update_template,
         "/api/operations/generate": web.generate_work, "/api/access/users": web.create_user,
         "/api/demo/navigation": web.navigation_compare, "/api/demo/savings-portfolio": web.savings_portfolio,
+        "/api/map/route": web.road_route,
         "/api/demo/simulation": compare_crews, "/api/demo/simulation/aging": compare_aging,
         "/api/demo/simulation/closure": compare_closure, "/api/demo/simulation/crisis": compare_crisis,
         "/api/demo/simulation/modernization": compare_modernization,

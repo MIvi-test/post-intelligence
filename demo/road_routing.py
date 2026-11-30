@@ -27,13 +27,28 @@ class RoadRouting:
     def __init__(self):
         self._url = os.environ.get("PEI_OSRM_URL", "").strip().rstrip("/")
         self.dataset = os.environ.get("PEI_OSRM_DATASET", "OSRM").strip() or "OSRM"
-        self.tile_url = os.environ.get("PEI_OSM_TILE_URL", "https://tile.openstreetmap.org/{z}/{x}/{y}.png").strip()
+        self.tile_url = os.environ.get("PEI_OSM_TILE_URL", "").strip() or None
+        self.tile_origin = self._validate_tiles(self.tile_url)
         self.routing_enabled = bool(self._url)
         if self._url:
             parsed = urlsplit(self._url)
             if (parsed.scheme not in ("http", "https") or not parsed.hostname
                     or parsed.username or parsed.password or parsed.query or parsed.fragment):
                 raise ValueError("PEI_OSRM_URL must be an HTTP(S) base URL without credentials, query or fragment")
+
+    @staticmethod
+    def _validate_tiles(template):
+        if template is None:
+            return None
+        if not all(token in template for token in ("{z}", "{x}", "{y}")):
+            raise ValueError("PEI_OSM_TILE_URL должен содержать {z}, {x} и {y}.")
+        if template.startswith("/") and not template.startswith("//") and "\\" not in template:
+            return None
+        parsed = urlsplit(template)
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+                or any(char in parsed.netloc for char in "; \t\r\n\\{}")):
+            raise ValueError("PEI_OSM_TILE_URL должен быть относительным путём или доверенным HTTPS-источником.")
+        return f"https://{parsed.netloc}"
 
     def _request(self, path):
         try:
@@ -46,20 +61,20 @@ class RoadRouting:
                 try:
                     payload = json.load(exc)
                 except (ValueError, OSError):
-                    raise RoadRoutingUnavailable("OSRM request failed") from exc
+                    raise RoadRoutingUnavailable("Сервис дорожной маршрутизации недоступен.") from exc
             else:
-                raise RoadRoutingUnavailable("OSRM request failed") from exc
+                raise RoadRoutingUnavailable("Сервис дорожной маршрутизации недоступен.") from exc
         if not isinstance(payload, dict):
-            raise RoadRoutingUnavailable("Invalid OSRM response")
+            raise RoadRoutingUnavailable("OSRM вернул некорректный ответ.")
         if payload.get("code") in ("NoSegment", "NoRoute", "NoTable"):
             raise RoadRoutingInputError("Для выбранных точек дорожный маршрут недоступен.")
         if payload.get("code") != "Ok":
-            raise RoadRoutingUnavailable("OSRM returned an error")
+            raise RoadRoutingUnavailable("OSRM вернул ошибку.")
         return payload
 
     def route(self, offices):
         if not self.routing_enabled:
-            raise RoadRoutingUnavailable("OSRM is not configured")
+            raise RoadRoutingUnavailable("Сервис OSRM не настроен.")
         if not isinstance(offices, list) or not 2 <= len(offices) <= 8:
             raise RoadRoutingInputError("Выберите от 2 до 8 точек.")
         ids, coords = [], []
@@ -78,16 +93,17 @@ class RoadRouting:
             ids.append(ident)
             coords.append((lon, lat))
         points = ";".join(f"{lon:.7f},{lat:.7f}" for lon, lat in coords)
-        matrix = self._request(f"/table/v1/driving/{points}?annotations=duration").get("durations")
+        radiuses = ";".join(["1000"] * len(coords))
+        matrix = self._request(f"/table/v1/driving/{points}?annotations=duration&radiuses={radiuses}").get("durations")
         n = len(ids)
         if (not isinstance(matrix, list) or len(matrix) != n or
                 any(not isinstance(row, list) or len(row) != n for row in matrix)):
-            raise RoadRoutingUnavailable("Invalid OSRM duration matrix")
+            raise RoadRoutingUnavailable("OSRM вернул некорректную матрицу времени.")
         for row in matrix:
             for value in row:
                 if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))
                                           or not math.isfinite(value) or value < 0 or value > 1e9):
-                    raise RoadRoutingUnavailable("Invalid OSRM duration matrix")
+                    raise RoadRoutingUnavailable("OSRM вернул некорректную матрицу времени.")
         manager = pywrapcp.RoutingIndexManager(n, 1, [0], [n - 1])
         routing = pywrapcp.RoutingModel(manager)
         def cost(a, b):
@@ -117,7 +133,7 @@ class RoadRouting:
         if any(matrix[a][b] is None for a, b in zip(order, order[1:])):
             raise RoadRoutingInputError("Для выбранных точек дорожный маршрут недоступен.")
         ordered_points = ";".join(f"{coords[i][0]:.7f},{coords[i][1]:.7f}" for i in order)
-        routes = self._request(f"/route/v1/driving/{ordered_points}?overview=full&geometries=geojson").get("routes")
+        routes = self._request(f"/route/v1/driving/{ordered_points}?overview=full&geometries=geojson&radiuses={radiuses}").get("routes")
         try:
             route = routes[0]
             duration, distance, geometry = route["duration"], route["distance"], route["geometry"]
@@ -127,7 +143,7 @@ class RoadRouting:
                     or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0 for v in (duration, distance))):
                 raise ValueError
         except (TypeError, KeyError, IndexError, ValueError):
-            raise RoadRoutingUnavailable("Invalid OSRM route response") from None
+            raise RoadRoutingUnavailable("OSRM вернул некорректную геометрию маршрута.") from None
         return {"office_ids": [ids[i] for i in order], "minutes": duration / 60,
                 "distance_km": distance / 1000, "geometry": geometry,
                 "source": {"id": "osrm", "label": self.dataset}}

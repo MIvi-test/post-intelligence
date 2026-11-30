@@ -46,6 +46,9 @@ services:
       PGPASSWORD: ${PEI_POSTGRES_PASSWORD:-pei-local-demo}
       PEI_DB_SCHEMA: ${PEI_DB_SCHEMA:-pei_demo}
       PEI_PUBLIC_ORIGIN: ${PEI_PUBLIC_ORIGIN:-http://localhost:8080}
+      PEI_OSRM_URL: ${PEI_OSRM_URL:-}
+      PEI_OSRM_DATASET: ${PEI_OSRM_DATASET:-}
+      PEI_OSM_TILE_URL: ${PEI_OSM_TILE_URL:-}
     networks: [database, app]
     depends_on:
       postgres:
@@ -56,6 +59,19 @@ services:
       interval: 5s
       timeout: 4s
       retries: 12
+    restart: unless-stopped
+
+  osrm:
+    image: ghcr.io/project-osrm/osrm-backend:v6.0.0
+    profiles: [routing]
+    user: "10003:10003"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    command: ["osrm-routed", "--algorithm", "mld", "--threads", "2", "/data/network.osrm"]
+    volumes:
+      - ${PEI_OSRM_DATA_DIR:-./infra/osrm-data}:/data:ro
+    networks: [app]
     restart: unless-stopped
 
   caddy:

@@ -11,12 +11,14 @@ curl --fail http://localhost:8080/healthz
 
 Откройте `http://localhost:8080`. В режиме Compose созданы пять демонстрационных учётных записей. Пароль `pei-demo-only`, роли перечислены в [руководстве по доступу](ACCESS.md). `docker compose down` сохраняет данные в именованном томе. При повторном запуске схема и демонстрационные записи проверяются без перезаписи пользовательских данных.
 
-Веб-образ собирает виртуальную среду через `uv sync --locked`. Для прямого запуска с уже доступным PostgreSQL укажите `PEI_DATABASE_URL`. Роль подключения должна иметь право создавать схемы в выбранной базе. Например:
+Сборка веб-образа запускает `npm ci` для React и TypeScript и `uv sync --locked` для FastAPI и расчётных библиотек. При прямом запуске с PostgreSQL соберите интерфейс через Node.js 24 и укажите `PEI_DATABASE_URL`. Роли подключения нужно право создавать схемы в выбранной базе.
 
 ```sh
 export PEI_DATABASE_URL='postgresql://USER:PASSWORD@localhost:5432/pei'
+npm ci --prefix frontend
+npm run build --prefix frontend
 uv sync --locked
-uv run --locked python -B -m demo.energy_web --demo-users --db-schema pei_demo
+uv run --locked python -B -m demo.http_api --demo-users --db-schema pei_demo
 ```
 
 ## Роли, сети и данные
@@ -27,6 +29,27 @@ uv run --locked python -B -m demo.energy_web --demo-users --db-schema pei_demo
 - Реестр, роли, сессии, календарь, учёт, история импорта и история симуляций сохраняются в PostgreSQL. При подтверждении PostgreSQL хранит отдельный неизменяемый снимок партии. Предпросмотры используют временные схемы, которые удаляются при закрытии. Для другого набора используйте отдельную постоянную схему. Ранее сохранённые локальные файлы остаются на месте, и приложение их автоматически не переносит.
 - Роли создаются скриптом `infra/postgres-init.sh` только при первом запуске пустого тома. Для уже инициализированного тома смена переменных окружения не меняет пароли и привилегии. Можно оставить прежний том и запустить отдельный Compose-проект со свежим томом. Перенос данных и ролей выполняется отдельно. [Официальный образ PostgreSQL](https://hub.docker.com/_/postgres)
 - Для планового перезапуска базы используйте `docker compose restart postgres`. Compose перезапустит также веб-сервис. После аварийного перезапуска базы дождитесь статуса `healthy` у PostgreSQL и выполните `docker compose restart web`, чтобы открыть новые соединения.
+
+## Дорожная карта OSRM
+
+Подготовьте дорожный граф для рабочего региона из снимка OpenStreetMap в формате `.osm.pbf`. В примере исходный файл называется `region.osm.pbf`, каталог создаётся из корня репозитория. Выберите небольшой регион для локальной проверки.
+
+```sh
+export PEI_OSRM_DATA_DIR="$PWD/infra/osrm-data"
+mkdir -p "$PEI_OSRM_DATA_DIR"
+cp region.osm.pbf "$PEI_OSRM_DATA_DIR/network.osm.pbf"
+osrm_image=ghcr.io/project-osrm/osrm-backend:v6.0.0
+docker run --rm --user "$(id -u):$(id -g)" -v "$PEI_OSRM_DATA_DIR:/data" "$osrm_image" osrm-extract -p /opt/car.lua /data/network.osm.pbf
+docker run --rm --user "$(id -u):$(id -g)" -v "$PEI_OSRM_DATA_DIR:/data" "$osrm_image" osrm-partition /data/network.osrm
+docker run --rm --user "$(id -u):$(id -g)" -v "$PEI_OSRM_DATA_DIR:/data" "$osrm_image" osrm-customize /data/network.osrm
+chmod a+rx "$PEI_OSRM_DATA_DIR"
+chmod a+r "$PEI_OSRM_DATA_DIR"/network.osrm.*
+export PEI_OSRM_URL=http://osrm:5000
+export PEI_OSRM_DATASET='region-YYYY-MM-DD/car'
+docker compose --profile routing up --build -d --wait
+```
+
+OSRM читает граф из внутреннего контейнера с UID 10003. Каталог монтируется только для чтения, сетевой порт доступен внутри Compose, Linux capabilities сброшены. Значение `PEI_OSRM_DATASET` хранит название снимка, дату и профиль, заданные оператором. Для сервиса тайлов задайте `PEI_OSM_TILE_URL` с маркерами `{z}`, `{x}` и `{y}`. При пустой переменной видны маркеры и линия маршрута. Параметры OSM и условия атрибуции описаны в [руководстве по карте](../simulation/INFRASTRUCTURE_MAP.md). Команды подготовки графа сверены с [руководством OSRM](https://github.com/Project-OSRM/osrm-backend#quick-start).
 
 ## Локальный HTTPS через Caddy
 

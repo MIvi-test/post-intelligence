@@ -36,6 +36,7 @@ from demo.navigation_archive import ARCHIVE_OFFICES, build_archive_case
 from demo.office_registry import OfficeRegistry
 from demo.operations import SCHEDULED, TRANSITIONS, OperationsStore
 from demo.receipt_comparison import ReceiptComparisons
+from demo.road_routing import RoadRouting
 from demo.savings_portfolio_data import portfolio_candidates, portfolio_evidence
 from demo.savings_verification import SavingsVerification
 from demo.simulation_history import SimulationHistory
@@ -56,6 +57,7 @@ STATIC_FILES = {
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/registry": ("registry.html", "text/html; charset=utf-8"),
+    "/registry/settings": ("registry.html", "text/html; charset=utf-8"),
     "/registry.css": ("registry.css", "text/css; charset=utf-8"),
     "/office-energy": ("office-energy.html", "text/html; charset=utf-8"),
     "/office-energy.js": ("office-energy.js", "text/javascript; charset=utf-8"),
@@ -219,6 +221,7 @@ class WebDemo:
         self.archive = archive
         self.office_simulation = OfficeSimulation(archive)
         self.infrastructure_map = InfrastructureMap(archive)
+        self.road_routing = RoadRouting()
         self.previews = OrderedDict()
         dataset_id = archive.manifest["dataset_id"]
         self.database = database if database is not None else Database().temporary()
@@ -631,6 +634,39 @@ class WebDemo:
             offices.extend({key: row[key] for key in ("id", "name", "region_id", "timezone")} for row in rows)
             offset += len(rows)
         return {"dataset_id": self.archive.manifest["dataset_id"], "offices": offices}
+
+    @staticmethod
+    def _road_point(office):
+        if (office["dataset_id"] is not None or office["status"] == "archived"
+                or office["lat"] is None or office["lon"] is None):
+            return None
+        return {"id": office["id"], "name": office["name"], "lat": float(office["lat"]), "lon": float(office["lon"])}
+
+    def road_offices(self):
+        filters = self._scope_filters("operations.read")
+        points = []
+        offset = 0
+        while offices := self.registry.list_offices(limit=100, offset=offset, **filters):
+            points.extend(point for office in offices if (point := self._road_point(office)) is not None)
+            offset += len(offices)
+        routing = self.road_routing
+        return {"offices": points, "routing_enabled": routing.routing_enabled,
+                "tile_url": routing.tile_url, "dataset": routing.dataset if routing.routing_enabled else None}
+
+    def road_route(self, payload):
+        self._require("operations.read")
+        ids = payload.get("office_ids")
+        if (not isinstance(ids, list) or not 2 <= len(ids) <= 8
+                or any(not isinstance(value, str) or not 1 <= len(value) <= 100 for value in ids)
+                or len(set(ids)) != len(ids)):
+            raise ValueError("Выберите от 2 до 8 разных отделений.")
+        points = []
+        for office_id in ids:
+            point = self._road_point(self._work_office(office_id))
+            if point is None:
+                raise ValueError("Для дорожного маршрута нужны действующие карточки с заданными координатами.")
+            points.append(point)
+        return self.road_routing.route(points)
 
     def navigation_options(self):
         scope_ids = {office["id"] for office in self.operations_offices()["offices"]}

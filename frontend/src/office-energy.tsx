@@ -102,6 +102,49 @@ function readUpload(file: File, maxMb = 6): Promise<string> {
     reader.readAsDataURL(file);
   });
 }
+function PhotoPreview({ file, label }: { file: File; label: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setVisible(false);
+    if (file.size <= 4 * 1024 * 1024) {
+      createImageBitmap(file)
+        .then((image) => {
+          const target = canvas.current;
+          if (!cancelled && target) {
+            const scale = Math.min(
+              1,
+              420 / Math.max(image.width, image.height),
+            );
+            target.width = Math.max(1, Math.round(image.width * scale));
+            target.height = Math.max(1, Math.round(image.height * scale));
+            target
+              .getContext("2d")
+              ?.drawImage(image, 0, 0, target.width, target.height);
+            setVisible(true);
+          }
+          image.close();
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [file]);
+
+  return (
+    <canvas
+      ref={canvas}
+      className="receipt-preview"
+      role="img"
+      aria-label={label}
+      hidden={!visible}
+    />
+  );
+}
+
 function formValues(data: FormData): Record<string, FormDataEntryValue> {
   const result: Record<string, FormDataEntryValue> = {};
   data.forEach((value, key) => {
@@ -240,12 +283,10 @@ function App() {
   const [meterId, setMeterId] = useState(""),
     [reading, setReading] = useState(""),
     [photo, setPhoto] = useState<File | null>(null),
-    [photoUrl, setPhotoUrl] = useState(""),
     [candidates, setCandidates] = useState<Candidate[]>([]),
     [candidateMeter, setCandidateMeter] = useState(""),
     [meterBusy, setMeterBusy] = useState(false);
   const [receiptPhoto, setReceiptPhoto] = useState<File | null>(null),
-    [receiptUrl, setReceiptUrl] = useState(""),
     [receiptBusy, setReceiptBusy] = useState(false),
     [confirmed, setConfirmed] = useState(false),
     [receiptSource, setReceiptSource] = useState("manual");
@@ -288,24 +329,6 @@ function App() {
     else if (!ledger.can_configure)
       setMessage("Для отделения ещё требуется настроить счётчик и тариф.");
   }, [ledger]);
-  useEffect(() => {
-    if (!photo) {
-      setPhotoUrl("");
-      return;
-    }
-    const url = URL.createObjectURL(photo);
-    setPhotoUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [photo]);
-  useEffect(() => {
-    if (!receiptPhoto) {
-      setReceiptUrl("");
-      return;
-    }
-    const url = URL.createObjectURL(receiptPhoto);
-    setReceiptUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [receiptPhoto]);
   async function loadReceipts() {
     try {
       const result = await request<{ receipts: Receipt[] }>(
@@ -773,14 +796,8 @@ function App() {
                     }}
                   />
                 </label>
-                {photoUrl && (
-                  <p>
-                    <img
-                      src={photoUrl}
-                      width="280"
-                      alt="Фото строки показания"
-                    />
-                  </p>
+                {photo && (
+                  <PhotoPreview file={photo} label="Фото строки показания" />
                 )}
                 <button
                   className="button button-subtle"
@@ -852,11 +869,10 @@ function App() {
                     }}
                   />
                 </label>
-                {receiptUrl && (
-                  <img
-                    src={receiptUrl}
-                    className="receipt-preview"
-                    alt="Выбранное фото квитанции"
+                {receiptPhoto && (
+                  <PhotoPreview
+                    file={receiptPhoto}
+                    label="Выбранное фото квитанции"
                   />
                 )}
                 <button
