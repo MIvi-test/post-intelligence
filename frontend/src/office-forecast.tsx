@@ -1,3 +1,4 @@
+import { GroupForecast } from "./group-forecast";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
@@ -305,6 +306,7 @@ function App() {
             </div>
             <span className="source-pill">Демонстрационные данные</span>
           </section>
+          {options && asOf && <GroupForecast key={asOf} offices={options.offices} date={asOf} />}
           <nav className="lab-nav" aria-label="Сохранённые расчёты">
             <a className="button button-subtle" href="/simulation/history">
               История расчётов
