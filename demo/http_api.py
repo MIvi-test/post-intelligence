@@ -467,7 +467,7 @@ def create_app(web, public_origin=None, *, metrics=None):
         "/api/demo/savings-portfolio/measures": web.save_portfolio_measure,
         "/api/demo/navigation/assign": web.incidents.assign_route,
         "/api/map/route": web.road_route,
-        "/api/demo/simulation": compare_crews, "/api/demo/simulation/aging": compare_aging,
+        "/api/demo/simulation": compare_crews, "/api/demo/simulation/aging": web.simulate_aging,
         "/api/demo/simulation/closure": compare_closure, "/api/demo/simulation/crisis": compare_crisis,
         "/api/demo/simulation/modernization": compare_modernization,
         "/api/demo/simulation/monte-carlo": compare_recovery,

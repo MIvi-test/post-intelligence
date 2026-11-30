@@ -362,6 +362,34 @@ class WebDemo:
         if office["status"] == "archived":
             raise ValueError("Выберите отделение из списка.")
 
+    def simulate_aging(self, payload):
+        from demo.simulation_lab import compare_aging
+        request = dict(payload)
+        selection = request.pop("scope", None)
+        if selection is None:
+            return compare_aging(request)
+        if not isinstance(selection, dict) or set(selection) - {"region_id", "group_id"}:
+            raise ValueError("Некорректная область расчёта.")
+        if not selection or any(not isinstance(value, str) or not value.strip() for value in selection.values()):
+            raise ValueError("Выберите область или группу из реестра.")
+        rows = [row for row in self._scoped_offices("energy.read")
+                if row["id"] in self.archive.offices
+                and all(row.get(key) == value for key, value in selection.items())]
+        if not rows:
+            raise ValueError("Нет доступных архивных ОПС в выбранной области или группе.")
+        as_of = self.office_simulation.date_max
+        assets = []
+        for row in rows:
+            catalog = self.office_simulation.catalog(row["id"], as_of)
+            assets.extend({"id": item["id"], "office_id": row["id"], "age_years": item["age_years"],
+                           "beta": 2, "eta_years": item["life_years"], "life_years": item["life_years"]}
+                          for item in catalog["assets"])
+        dataset = self.archive.manifest["dataset_id"]
+        return compare_aging(request, scoped={"assets": assets, "as_of": as_of, "dataset_id": dataset,
+            "scope": {**selection, "office_ids": [row["id"] for row in rows], "as_of": as_of},
+            "source": {"id": dataset, "origin": "synthetic", "table": "assets.csv",
+                       "sha256": self.archive.manifest["files"]["assets.csv"]["sha256"], "as_of": as_of}})
+
     def simulation_office_assets(self, query):
         office_id = query.get("office_id", [""])[0]
         self._require_simulation_office(office_id)

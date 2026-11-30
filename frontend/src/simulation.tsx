@@ -20,6 +20,7 @@ type Option = {
   queue: { wait_breach: number };
 };
 type Result = {
+  scope?: {region_id?: string; group_id?: string; office_ids: string[]; as_of: string};
   snapshot_id: string;
   snapshot_version: string | number;
   versions: Record<string, string>;
@@ -205,6 +206,15 @@ function Lab() {
   const [budget, setBudget] = useState("");
   const [sla, setSla] = useState("");
   const [years, setYears] = useState("5");
+  const [scopeOffices, setScopeOffices] = useState<{id: string; region_id: string; group_id?: string}[]>([]);
+  const [scopeRegion, setScopeRegion] = useState("");
+  const [scopeGroup, setScopeGroup] = useState("");
+  useEffect(() => {
+    fetch("/api/demo/simulation/office/options").then(r => {
+      if (!r.ok) throw new Error("options");
+      return r.json();
+    }).then(data => setScopeOffices(data.offices)).catch(() => setScopeOffices([]));
+  }, []);
   const [staffing, setStaffing] = useState<Result | null>(null);
   const [aging, setAging] = useState<Result | null>(null);
   const [staffStatus, setStaffStatus] = useState("Ещё не запускалось");
@@ -230,9 +240,10 @@ function Lab() {
     const setBusy = isStaff ? setStaffBusy : setAgingBusy;
     const setStatus = isStaff ? setStaffStatus : setAgingStatus;
     const setResult = isStaff ? setStaffing : setAging;
-    const body: Record<string, number> = isStaff
+    const body: Record<string, number | object> = isStaff
       ? { crews: Number(crews) }
       : { extra_years: Number(years) };
+    if (!isStaff && (scopeRegion || scopeGroup)) body.scope = { ...(scopeRegion ? {region_id: scopeRegion} : {}), ...(scopeGroup ? {group_id: scopeGroup} : {}) };
     if (isStaff && arrival !== "") body.arrival_rate = Number(arrival);
     if (isStaff && budget !== "") body.budget = Number(budget);
     if (isStaff && sla !== "") body.max_wait_breach = Number(sla) / 100;
@@ -511,6 +522,18 @@ function Lab() {
               className="lab-form"
               onSubmit={(event) => void run(event, "aging")}
             >
+              <label className="field">Область
+                <select disabled={agingBusy} value={scopeRegion} onChange={event => { setScopeRegion(event.target.value); setScopeGroup(""); setAging(null); }}>
+                  <option value="">Демонстрационный пример</option>
+                  {[...new Set(scopeOffices.map(office => office.region_id))].sort().map(region => <option key={region} value={region}>{region}</option>)}
+                </select>
+              </label>
+              <label className="field">Группа из реестра
+                <select disabled={agingBusy} value={scopeGroup} onChange={event => { setScopeGroup(event.target.value); setAging(null); }}>
+                  <option value="">Все группы</option>
+                  {[...new Set(scopeOffices.filter(office => !scopeRegion || office.region_id === scopeRegion).map(office => office.group_id).filter((group): group is string => !!group))].sort().map(group => <option key={group} value={group}>{group}</option>)}
+                </select>
+              </label>
               <label className="field">
                 Дополнительный возраст (0–20 лет)
                 <input
@@ -535,6 +558,7 @@ function Lab() {
             <section className="card lab-card">
               <h2>Прогноз отказов на год</h2>
               <p className="lab-details">{describe(aging)}</p>
+              {aging.scope && <p>Выбор: {aging.scope.region_id || "все доступные области"} · {aging.scope.group_id || "все группы"} · ОПС: {aging.scope.office_ids.length} · срез {aging.scope.as_of}</p>}
               <Comparison result={aging} labels={agingLabels} />
               <div className="table-wrap lab-table" tabIndex={0}>
                 <table>

@@ -1,6 +1,7 @@
 """Synthetic staffing and reliability comparisons for the local browser demo."""
 
 import math
+from datetime import date, timedelta
 
 from backend.simulation.analytical import analyze
 from backend.simulation.runner import run
@@ -61,7 +62,7 @@ def compare_crews(payload):
                {"inputs": {"crews": crews, **limits}}, analyze)
 
 
-def compare_aging(payload):
+def compare_aging(payload, *, scoped=None):
     extra_years = payload.get("extra_years")
     if type(extra_years) is not int or not 0 <= extra_years <= 20:
         raise ValueError("Введите целое число дополнительных лет от 0 до 20.")
@@ -71,7 +72,20 @@ def compare_aging(payload):
         {"id": "Вентиляция", "office_id": "DEMO-A", "age_years": 6, "beta": 2, "eta_years": 12},
         {"id": "Насос", "office_id": "DEMO-B", "age_years": 8, "beta": 3, "eta_years": 15},
     ]
+    if scoped is not None:
+        assets = scoped["assets"]
+        if not assets:
+            raise ValueError("В выбранной области нет активных архивных позиций оборудования на дату среза.")
     snapshot = _snapshot("demo-aging", "asset-reliability/1", assets)
+    if scoped is not None:
+        snapshot["id"] = f"{scoped['dataset_id']}:aging:{scoped['as_of']}"
+        snapshot["sources"] = [scoped["source"]]
+        start = date.fromisoformat(scoped["as_of"])
+        snapshot["period"].update(start=start.isoformat(), end=(start + timedelta(days=365)).isoformat())
     snapshot["units"]["asset_age"] = "year"
     older_assets = [dict(asset, age_years=asset["age_years"] + extra_years) for asset in assets]
-    return run(snapshot, {"inputs": {"assets": older_assets}}, analyze)
+    result = run(snapshot, {"inputs": {"assets": older_assets}}, analyze)
+    if scoped is not None:
+        result["scope"] = scoped["scope"]
+        result["assumptions"].append("Возраст и срок службы из архива; beta=2, eta=срок службы. Одна строка — одна логическая позиция независимо от количества. Остальные параметры очереди условные.")
+    return result

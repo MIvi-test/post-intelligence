@@ -29,6 +29,25 @@ class WebImportTest(unittest.TestCase):
         scoped.assert_called_once_with("energy.read")
         self.assertEqual((office["region_id"], office["group_id"]), ("new-region", "new-group"))
 
+    def test_aging_scope_uses_only_permitted_registry_offices(self):
+        with DemoArchive(ARCHIVE) as archive:
+            app = WebDemo.__new__(WebDemo)
+            app.archive = archive
+            from demo.simulation_office import OfficeSimulation
+            app.office_simulation = OfficeSimulation(archive)
+            office_id = MONTHLY["office_id"]
+            rows = [{"id": office_id, "region_id": "current-region", "group_id": "current-group"}]
+            with patch.object(app, "_scoped_offices", return_value=rows):
+                result = app.simulate_aging({"extra_years": 5, "scope": {"group_id": "current-group"}})
+                with self.assertRaises(ValueError):
+                    app.simulate_aging({"extra_years": 5, "scope": {"group_id": "other-group"}})
+            self.assertEqual(result["scope"]["office_ids"], [office_id])
+            assets = result["baseline"]["state"]["inputs"]["assets"]
+            self.assertTrue(assets)
+            self.assertEqual({asset["office_id"] for asset in assets}, {office_id})
+            self.assertEqual(result["sources"][0]["table"], "assets.csv")
+            self.assertEqual(result["variant"]["state"]["inputs"]["assets"][0]["age_years"], assets[0]["age_years"] + 5)
+
     def test_create_office_resolves_verified_address_and_preserves_source(self):
         with DemoArchive(ARCHIVE) as archive:
             app = WebDemo(archive)
