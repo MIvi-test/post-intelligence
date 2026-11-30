@@ -21,7 +21,8 @@ def _args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("validate", help="evaluate detector results against labeled synthetic scenarios")
+    validate = commands.add_parser("validate", help="evaluate detector results against labeled synthetic scenarios")
+    validate.add_argument("--control-year", type=int, help="evaluate clean controls in this year instead of the latest year")
     for name in ("summary", "compare", "peer", "anomalies", "night"):
         command = commands.add_parser(name)
         command.add_argument("start", type=date.fromisoformat, help="inclusive local date YYYY-MM-DD")
@@ -118,7 +119,8 @@ def _usage_report(archive, args):
 
 def evaluate(archive: DemoArchive, args):
     if args.command == "validate":
-        return {"analysis": args.command, "source": archive.evidence(), "result": validate_detectors(archive)}
+        return {"analysis": args.command, "source": archive.evidence(),
+                "result": validate_detectors(archive, control_year=args.control_year)}
     if args.start >= args.end:
         raise ValueError("period must have positive duration")
     if args.command == "night":

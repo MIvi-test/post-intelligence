@@ -10,10 +10,13 @@ from statistics import median
 from backend.analytics.model import Observation
 
 
-MODEL_VERSION = "daily-ridge-1"
+MODEL_VERSION = "daily-ridge-2"
 _ZERO = Decimal(0)
 _DAY = timedelta(days=1)
 _FEATURES = ("open_hours", "visitors", "hdd", "cdd")
+_HEATING = {"heat_16": 16, "heat_12": 12, "heat_4": 4, "heat_minus_8": -8}
+_COOLING = {"cool_21": 21, "cool_24": 24, "cool_27": 27, "cool_30": 30}
+_ELECTRIC_FEATURES = ("open_hours", "visitors", "hdd", *_HEATING, *_COOLING)
 _ACCEPTED_QUALITY = {"measured", "confirmed", "valid", "modeled", "modelled", "synthetic_meter"}
 
 
@@ -76,7 +79,20 @@ def _usable(row: Observation) -> bool:
 
 
 def _feature_values(row: Observation, fields: tuple[str, ...]) -> tuple[Decimal, ...] | None:
-    values = tuple(getattr(row, name) for name in fields)
+    values = []
+    for name in fields:
+        if name in _HEATING or name in _COOLING:
+            temperature = row.temperature_c
+            if temperature is None or not Decimal(temperature).is_finite():
+                return None
+            if name in _HEATING:
+                values.append(max(_ZERO, _HEATING[name] - temperature))
+            elif _nonnegative(row.open_hours):
+                values.append(max(_ZERO, temperature - _COOLING[name]) * row.open_hours)
+            else:
+                return None
+        else:
+            values.append(getattr(row, name))
     if any(not _nonnegative(value) for value in values):
         return None
     return tuple(Decimal(value) for value in values)
@@ -212,6 +228,12 @@ def analyze_anomalies(
     historical = [items[0] for day, items in sorted(by_day.items())
                   if day < start and len(items) == 1 and _usable(items[0])]
     complete = [row for row in historical if _feature_values(row, fields) is not None]
+    if scope[1] == "electricity":
+        weather_complete = [row for row in historical if _feature_values(row, _ELECTRIC_FEATURES) is not None]
+        cold_days = sum(row.temperature_c <= 16 for row in weather_complete)
+        warm_open_days = sum(row.temperature_c >= 21 and row.open_hours > 0 for row in weather_complete)
+        if len(weather_complete) >= policy.min_history and cold_days >= 10 and warm_open_days >= 10:
+            fields, complete = _ELECTRIC_FEATURES, weather_complete
     model = None
     validation = _validate(None, [])
     training_rows = []
@@ -239,7 +261,7 @@ def analyze_anomalies(
                 if expected is not None:
                     method = "weather_adjusted" if "hdd" in fields else "activity_adjusted"
             if expected is None:
-                expected = _fallback(row, historical, fields)
+                expected = _fallback(row, historical, _FEATURES if fields == _ELECTRIC_FEATURES else fields)
                 if expected is not None:
                     method = "comparable_day_median"
             if _usable(row):
@@ -284,6 +306,7 @@ def analyze_anomalies(
             "available_count": len(historical), "count": len(training_rows),
             "start": training_rows[0].day if training_rows else None,
             "end": training_rows[-1].day + _DAY if training_rows else None,
+            "basis": "temperature_segments" if fields == _ELECTRIC_FEATURES else "degree_days" if "hdd" in fields else "activity",
             "coefficients": model.coefficients() if model is not None else None,
         },
         "validation": validation, "days": days, "warnings": warnings, "episodes": episodes,

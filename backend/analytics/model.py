@@ -33,6 +33,7 @@ class Observation:
     hdd: Decimal | None = None
     cdd: Decimal | None = None
     unit_rate: Decimal | None = None
+    temperature_c: Decimal | None = None
 
 
 @dataclass(frozen=True)

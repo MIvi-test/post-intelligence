@@ -120,7 +120,9 @@ class DemoArchive:
         for row in self._rows("weather"):
             point, local_day = row["climate_point_id"], row["local_date"]
             if point in climate and first <= local_day < last:
-                self._insert(result, (point, local_day), (_decimal(row["hdd18"]), _decimal(row["cdd22"])))
+                temperature = row.get("temperature_c")
+                degrees = Decimal(temperature) if temperature else None
+                self._insert(result, (point, local_day), (_decimal(row["hdd18"]), _decimal(row["cdd22"]), degrees))
         return result
 
     def _rate(self, row: dict) -> tuple[str | None, Decimal | None]:
@@ -160,11 +162,11 @@ class DemoArchive:
             quantity = _decimal(row["quantity"])
             tariff_id, rate = self._rate(row)
             hours, visitors = calendar.get(key, (None, None))
-            hdd, cdd = weather.get((self.offices[office].climate_point_id, local_day), (None, None))
+            hdd, cdd, temperature = weather.get((self.offices[office].climate_point_id, local_day), (None, None, None))
             yield Observation(
                 office, date.fromisoformat(local_day), resource, row["unit"], quantity,
                 quantity * rate if quantity is not None and rate is not None else None,
-                row["quality"], tariff_id, hours, visitors, hdd, cdd, rate,
+                row["quality"], tariff_id, hours, visitors, hdd, cdd, rate, temperature,
             )
 
     def hourly(self, office: Office, start: date, end: date) -> Iterator[HourlyObservation]:

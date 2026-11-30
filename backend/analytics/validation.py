@@ -41,14 +41,19 @@ def _case(row, resource, method, start, end, comparable, episodes):
             "comparable_days": comparable, "status": status, "episodes": matching}
 
 
-def validate_detectors(archive):
+def validate_detectors(archive, *, control_year=None):
     labels = list(archive.ground_truth())
     if not labels:
         raise ValueError("ground_truth.csv with scenario labels is required")
     groups = defaultdict(list)
     cases, skipped = [], []
     policy = AnomalyPolicy()
-    control_start, control_end = _quarter(archive.end - timedelta(days=1))
+    last = archive.end - timedelta(days=1)
+    if control_year is not None:
+        last = date(control_year, last.month, min(last.day, 28))
+    control_start, control_end = _quarter(last)
+    if control_start >= archive.end or control_end <= archive.start:
+        raise ValueError("clean control period is outside the archive")
     for row in labels:
         scenario, office_id = row["scenario_id"], row["office_id"]
         clean = scenario == "clean_control"
@@ -98,5 +103,5 @@ def validate_detectors(archive):
         totals[case["method"], case["resource"]][case["status"]] += 1
     summary = [{"method": method, "resource": resource, "outcomes": dict(counts)}
                for (method, resource), counts in sorted(totals.items())]
-    return {"control_period": {"start": control_start, "end_exclusive": min(control_end, archive.end)},
+    return {"control_period": {"start": max(control_start, archive.start), "end_exclusive": min(control_end, archive.end)},
             "labeled_rows": len(labels), "summary": summary, "cases": cases, "out_of_scope": skipped}
