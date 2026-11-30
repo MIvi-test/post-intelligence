@@ -605,10 +605,12 @@ class WebDemo:
             entry = report["current"]
             dates = entry or {}
             resource, unit = report["resource"], report["unit"]
+            estimated_key = "estimated_allocation_present"
         else:
             entry = report["accounting"]
             dates = report["period"]
             resource, unit = entry["resource"], entry["unit"]
+            estimated_key = "estimated"
         if entry is None:
             raise LookupError("Для этой партии нет расчёта выбранного периода.")
         calculation = {
@@ -617,7 +619,7 @@ class WebDemo:
             "resources": [{
                 "resource": resource, "unit": unit, "quantity": entry["quantity"],
                 "variable_charge_rub": entry["variable_charge_rub"], "issues": entry["issues"],
-                "estimated": bool(entry.get("estimated_allocation_present")),
+                "estimated": bool(entry.get(estimated_key)),
             }],
         }
         if format_name == "csv":

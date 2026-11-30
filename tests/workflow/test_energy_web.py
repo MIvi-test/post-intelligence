@@ -1,4 +1,5 @@
 import base64
+import csv
 import unittest
 from io import BytesIO
 from pathlib import Path
@@ -29,6 +30,9 @@ class WebImportTest(unittest.TestCase):
                 self.assertEqual(result["report"]["accounting"]["observed_quantity_subtotal"], "2")
                 self.assertTrue(result["report"]["accounting"]["estimated"])
                 self.assertEqual(result["report"]["analytics_input"]["stored_period_intervals"], 1)
+                content, _ = app.export_import(staged["token"], "csv")
+                exported, = csv.DictReader(content.decode("utf-8-sig").splitlines())
+                self.assertEqual(exported["estimated"], "True")
             finally:
                 app.close()
 
