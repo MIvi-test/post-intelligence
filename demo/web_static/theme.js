@@ -16,14 +16,20 @@
   }
 
   let mode = savedTheme();
-  let picker;
+  let button;
 
   function applyTheme() {
     const resolved = mode === "system" ? (system.matches ? "dark" : "light") : mode;
     document.documentElement.dataset.theme = resolved;
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", resolved === "dark" ? "#11121c" : "#f5f6fa");
-    if (picker) picker.value = mode;
+    document.querySelectorAll("[data-theme-picker]").forEach((picker) => { picker.value = mode; });
+    if (button) {
+      const next = resolved === "dark" ? "светлую" : "тёмную";
+      button.textContent = resolved === "dark" ? "☀" : "☾";
+      button.setAttribute("aria-label", `Включить ${next} тему`);
+      button.title = `Включить ${next} тему`;
+    }
   }
 
   applyTheme();
@@ -33,18 +39,31 @@
     mode = savedTheme();
     applyTheme();
   });
-  document.addEventListener("DOMContentLoaded", () => {
-    picker = document.querySelector("[data-theme-picker]");
-    applyTheme();
-    if (!picker) return;
-    picker.addEventListener("change", () => {
-      mode = picker.value;
+  function setMode(value) {
+      mode = value;
       applyTheme();
       try {
         localStorage.setItem(storageKey, mode);
       } catch {
         // The selected theme still applies to this page.
       }
-    });
+  }
+  function setup() {
+    const topbar = document.querySelector(".topbar");
+    const oldPicker = topbar?.querySelector(".theme-picker");
+    if (oldPicker && !button) {
+      oldPicker.hidden = true;
+      button = document.createElement("button");
+      button.type = "button";
+      button.className = "button button-subtle theme-toggle";
+      button.addEventListener("click", () => setMode(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
+      oldPicker.after(button);
+    }
+    applyTheme();
+  }
+  document.addEventListener("change", (event) => {
+    if (event.target.matches("[data-theme-picker]")) setMode(event.target.value);
   });
+  document.addEventListener("DOMContentLoaded", setup);
+  document.addEventListener("pei:theme-controls", setup);
 })();

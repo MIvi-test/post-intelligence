@@ -100,9 +100,11 @@ function navigationControls(rail, nav) {
   const tooltip = document.createElement("span");
   const identity = rail.querySelector(".identity");
   const mark = identity?.querySelector(".identity-mark");
-  if (mark) mark.textContent = "ПЭ";
+  if (mark) mark.textContent = "PEI";
   const brand = identity?.querySelector("strong");
-  if (brand) brand.textContent = "Почта Энергия";
+  if (brand) brand.textContent = "Post Energy Intelligence";
+  const subtitle = identity?.querySelector("div:not(.identity-mark) > span");
+  if (subtitle) subtitle.textContent = "Управление эффективностью почтовой сети";
 
   nav.id = "pei-nav";
   toggle.type = menu.type = "button";
@@ -250,6 +252,43 @@ function addOfficeSearch() {
 
 function hydrateNavigation() {
   const path = location.pathname.replace(/\/+$/, "") || "/";
+  document.title = document.title.replace(/Почта Энергия|Энергообзор/g, "Post Energy Intelligence");
+  // Older screens provide their own main element but no navigation rail.
+  if (!document.querySelector(".rail") && ["/automation", "/anomalies", "/passport"].includes(path)) {
+    const main = document.querySelector("main");
+    if (main) {
+      const rail = document.createElement("aside");
+      rail.className = "rail";
+      rail.innerHTML = '<div class="identity"><div class="identity-mark" aria-hidden="true"></div><div><strong>Post Energy Intelligence</strong><span>Управление эффективностью почтовой сети</span></div></div><nav class="rail-nav" aria-label="Разделы"></nav>';
+      main.before(rail);
+      main.id ||= "main";
+      if (main.classList.contains("content")) {
+        main.classList.remove("content", "office-energy-main");
+        const content = document.createElement("div");
+        content.className = "content";
+        const header = main.querySelector(":scope > .topbar");
+        for (const child of [...main.childNodes]) if (child !== header) content.append(child);
+        main.append(content);
+      }
+      const header = main.querySelector(":scope > .topbar");
+      if (header && path === "/automation") {
+        header.querySelectorAll(":scope > a").forEach((link) => link.remove());
+        const location = document.createElement("div");
+        location.className = "topbar-location";
+        location.textContent = "Управление / Правила автоматизации";
+        header.prepend(location);
+        const theme = document.createElement("label");
+        theme.className = "theme-picker";
+        theme.textContent = "Тема";
+        const picker = document.createElement("select");
+        picker.setAttribute("data-theme-picker", "");
+        for (const [value, text] of [["system", "Системная"], ["light", "Светлая"], ["dark", "Тёмная"]]) picker.add(new Option(text, value));
+        theme.append(picker);
+        header.append(theme);
+        document.dispatchEvent(new Event("pei:theme-controls"));
+      }
+    }
+  }
   const rail = document.querySelector(".rail");
   if (rail) {
     const nav = rail.querySelector(".rail-nav");
@@ -344,11 +383,17 @@ function updateNavigationPermissions() {
   }
 }
 
-if (document.readyState === "complete") {
-  hydrateNavigation();
-} else {
-  document.addEventListener("DOMContentLoaded", hydrateNavigation, {once: true});
+function waitForShell() {
+  if (document.querySelector(".rail, main")) { hydrateNavigation(); return; }
+  const observer = new MutationObserver(() => {
+    if (!document.querySelector(".rail, main")) return;
+    observer.disconnect();
+    hydrateNavigation();
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
 }
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", waitForShell, {once: true});
+else waitForShell();
 
 window.peiCan = (action) => Boolean(currentSession && (
   !currentSession.enabled || currentSession.permissions.includes(action)
@@ -360,12 +405,28 @@ window.peiSession = fetch("/api/session").then((response) => response.json()).th
     location.replace("/login");
     return;
   }
-  if (!state.enabled) return state;
   const wrapper = document.createElement("div");
   wrapper.className = "session-controls";
+  const profile = document.createElement("details");
+  profile.className = "session-profile";
+  const summary = document.createElement("summary");
+  summary.className = "button button-subtle";
+  summary.textContent = "Профиль";
+  const panel = document.createElement("div");
+  panel.className = "session-panel";
+  const name = document.createElement("strong");
+  name.textContent = state.username || "Демонстрационная среда";
   const label = document.createElement("span");
   label.className = "session-role";
-  label.textContent = roleLabels[state.role] || state.role;
+  label.textContent = state.role ? (roleLabels[state.role] || state.role) : "Вход не настроен";
+  const scope = document.createElement("span");
+  scope.textContent = state.enabled ? "Область доступа определяется учётной записью" : "Демонстрационный доступ";
+  const theme = document.createElement("label");
+  theme.textContent = "Тема ";
+  const picker = document.createElement("select");
+  picker.setAttribute("data-theme-picker", "");
+  for (const [value, text] of [["system", "Системная"], ["light", "Светлая"], ["dark", "Тёмная"]]) picker.add(new Option(text, value));
+  theme.append(picker);
   const logout = document.createElement("button");
   logout.type = "button";
   logout.className = "button button-subtle";
@@ -381,11 +442,20 @@ window.peiSession = fetch("/api/session").then((response) => response.json()).th
       logout.disabled = false;
     }
   });
-  wrapper.append(label, logout);
-  const topbar = document.querySelector(".topbar");
-  if (topbar) topbar.append(wrapper);
-  else if (document.readyState !== "complete") {
-    document.addEventListener("DOMContentLoaded", () => document.querySelector(".topbar")?.append(wrapper), {once: true});
+  panel.append(name, label, scope, theme);
+  if (state.enabled) panel.append(logout);
+  profile.append(summary, panel);
+  wrapper.append(profile);
+  function mountProfile() {
+    const topbar = document.querySelector(".topbar");
+    if (!topbar) return false;
+    topbar.append(wrapper);
+    document.dispatchEvent(new Event("pei:theme-controls"));
+    return true;
+  }
+  if (!mountProfile()) {
+    const observer = new MutationObserver(() => { if (mountProfile()) observer.disconnect(); });
+    observer.observe(document.documentElement, { childList: true, subtree: true });
   }
   return state;
 }).catch(() => {
