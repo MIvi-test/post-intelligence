@@ -9,6 +9,7 @@ from backend.resources.accounting import Meter, Reading
 from backend.resources.billing import TariffVersion
 from backend.resources.repository import RegisteredMeter, ResourceStore
 from backend.resources.service import calculate_charges, register_tariff
+from demo.office_energy import change_tariff, configure
 
 
 def utc(day):
@@ -16,6 +17,22 @@ def utc(day):
 
 
 class WorkspaceTest(unittest.TestCase):
+    def test_office_tariff_correction_keeps_old_calculation(self):
+        office = {"id": "A", "timezone": "Etc/UTC"}
+        tariff = {"resource": "electricity", "tariff_start": "2026-08-01", "tariff_end": "2026-08-03"}
+        with closing(ResourceStore()) as store:
+            configure(store, office, {**tariff, "serial": "SER-1", "installed_at": "2026-08-01", "rate": "7"})
+            meter = store.meters("A")[0].meter
+            for day, value in [(1, 100), (3, 120)]:
+                store.submit_reading(Reading(meter.id, utc(day), Decimal(value), "kWh"), author="demo", status="confirmed")
+            before = calculate_charges(store, office_id="A", start=utc(1), end=utc(3))
+            for _ in range(2):
+                change_tariff(store, office, {**tariff, "rate": "9"})
+            after = calculate_charges(store, office_id="A", start=utc(1), end=utc(3))
+            self.assertEqual(after["resources"][0]["variable_charge_rub"], "180.00")
+            self.assertEqual([row["version"] for row in store.tariff_versions()], [1, 2])
+            self.assertEqual(store.get_calculation(before["id"])["resources"][0]["variable_charge_rub"], "140.00")
+
     def test_partial_or_atomic_import_and_repeat_after_reopen(self):
         database = Database().temporary()
         self.addCleanup(database.drop)

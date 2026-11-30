@@ -83,8 +83,9 @@ def change_tariff(store, office, payload):
         if not any(entry.meter.resource == resource for entry in store.meters(office["id"])):
             raise ValueError("Сначала настройте счётчик этого ресурса.")
         periods = [item for item in office_tariffs(store, office["id"]) if item.resource == resource]
-        if any(item.start == tariff.start and item.end == tariff.end and item.rate == tariff.rate
-               and item.vat_included == tariff.vat_included for item in periods):
+        same_period = next((item for item in periods if item.start == tariff.start and item.end == tariff.end), None)
+        if same_period is not None:
+            register_tariff(store, replace(tariff, id=same_period.id))
             return
         previous = next((item for item in periods if item.start < tariff.start < item.end), None)
         if previous:
