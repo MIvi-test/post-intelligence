@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import * as echarts from "./charts";
-import { AnalyticMap, MapLegend } from "./analytic-map";
+import { AnalyticMap, AnalyticViewport, MapLegend, mapColorTokens, useAnalyticViewport, type MapMarker } from "./analytic-map";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import "./style.css";
@@ -128,7 +128,7 @@ const critical: Record<string, string> = {
   low: "Низкая",
 };
 const markerLabels: Record<string, [string, string | null, string, string]> = {
-  novelty: ["65% и выше", "От 35% до 65%", "Ниже 35%", "Нет данных"],
+  novelty: ["65% и выше", "От 35% до 65%", "Ниже 35% или критичный актив ниже 35%", "Нет данных"],
   risk: ["Ниже 10%", "От 10% до 25%", "25% и выше", "Нет данных"],
   incidents: ["0", "1–2", "3 и более", "Нет данных"],
   scenario: ["Риск снизился", "Без изменения", "Риск вырос", "Вне сценария"],
@@ -183,6 +183,7 @@ function Chart({
   overuse,
   scenario,
   scenarioRegion,
+  marker,
   onChoose,
 }: {
   items: Item[];
@@ -190,6 +191,7 @@ function Chart({
   overuse: Overuse | null;
   scenario?: Scenario;
   scenarioRegion?: string;
+  marker: (item: Item) => MapMarker;
   onChoose: (i: Item) => void;
 }) {
   const el = useRef<HTMLDivElement>(null);
@@ -215,9 +217,10 @@ function Chart({
                 : null
               : i.novelty_pct;
     const rows = items
-      .map((i) => ({ name: i.name, value: value(i) ?? null, id: i.id }))
+      .map((i) => ({ name: i.name, value: value(i) ?? null, id: i.id, tone: marker(i).tone }))
       .sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity));
     const unwatchTheme = echarts.watchChartPalette((theme) => {
+      const palette = getComputedStyle(document.documentElement);
       chart.setOption({
         tooltip: {
           backgroundColor: theme.surface,
@@ -250,8 +253,10 @@ function Chart({
         series: [
           {
             type: "bar",
-            data: rows.map((x) => x.value),
-            itemStyle: { color: theme.primary },
+            data: rows.map((row) => ({
+              value: row.value,
+              itemStyle: { color: palette.getPropertyValue(mapColorTokens[row.tone]).trim() },
+            })),
             label: {
               show: true,
               position: "right",
@@ -274,7 +279,7 @@ function Chart({
       unwatchTheme();
       chart.dispose();
     };
-  }, [items, layer, overuse, scenario, scenarioRegion, onChoose]);
+  }, [items, layer, overuse, scenario, scenarioRegion, marker, onChoose]);
   return (
     <div
       ref={el}
@@ -439,11 +444,12 @@ function App() {
     ),
     [layer, setLayer] = useState("novelty"),
     [resource, setResource] = useState("electricity"),
-    [region, setRegion] = useState<Item | null>(null),
+    [regionIds, setRegionIds] = useState<string[]>([]),
+    [selectedOffices, setSelectedOffices] = useState<string[]>([]),
     [office, setOffice] = useState<Item | null>(null),
     [assets, setAssets] = useState<Asset[]>([]),
     [asset, setAsset] = useState<Asset | null>(null),
-    [overuse, setOveruse] = useState<Overuse | null>(null),
+    [overuseData, setOveruse] = useState<Overuse | null>(null),
     [status, setStatus] = useState("Загрузка карты…"),
     [mode, setMode] = useState(
       params.get("mode") === "road" ? "road" : "analytics",
@@ -451,10 +457,9 @@ function App() {
     [overviewRetry, setOverviewRetry] = useState(0),
     [roadRetry, setRoadRetry] = useState(0),
     [detailStatus, setDetailStatus] = useState(""),
-    [zoom, setZoom] = useState(1),
     [showComparison, setShowComparison] = useState(false),
     [roads, setRoads] = useState<Roads | null>(null),
-    [roadRegion, setRoadRegion] = useState(""),
+    [roadRegionsSelected, setRoadRegionsSelected] = useState<string[]>([]),
     [roadGroup, setRoadGroup] = useState(""),
     [roadAvailability, setRoadAvailability] = useState(""),
     [roadOfficeStatus, setRoadOfficeStatus] = useState(""),
@@ -466,7 +471,9 @@ function App() {
     [route, setRoute] = useState<Route | null>(null),
     [routing, setRouting] = useState(false);
   const officeRequest = useRef(0);
-  const analyticViewport = useRef<HTMLDivElement>(null);
+  const viewport = useAnalyticViewport();
+  const { zoom, changeZoom } = viewport;
+  const overuse = layer === "overuse" && overuseData?.resource === resource ? overuseData : null;
   const initialSelection = useRef(true);
   const [overviewFailed, setOverviewFailed] = useState(false);
   useEffect(() => {
@@ -475,7 +482,7 @@ function App() {
     setOverviewFailed(false);
     setStatus("Загрузка карты…");
     setData(null);
-    setRegion(null);
+    setSelectedOffices([]);
     setOffice(null);
     const p = new URLSearchParams();
     if (date) p.set("as_of", date);
@@ -484,6 +491,7 @@ function App() {
       .then((d) => {
         if (!active) return;
         setData(d);
+        setRegionIds((selected) => selected.filter((id) => d.regions.some((region) => region.id === id)));
         if (d.scenario) setLayer("scenario");
         setStatus(d.regions.length ? "" : "В архиве нет доступных регионов.");
         if (initialSelection.current) {
@@ -494,7 +502,8 @@ function App() {
             (entry) => entry.id === initialOffice?.region_id,
           );
           if (initialRegion && initialOffice) {
-            setRegion(initialRegion);
+            setRegionIds([initialRegion.id]);
+            setSelectedOffices([initialOffice.id]);
             loadOffice(initialOffice, d.as_of);
           }
         }
@@ -575,12 +584,17 @@ function App() {
     return () => request.abort();
   }, [mode, roadRetry]);
 
-  const selectRegion = (entry: Item | null) => {
+  const clearOffice = () => {
     officeRequest.current++;
-    setRegion(entry);
     setOffice(null);
     setDetailStatus("");
-    setZoom(1);
+  };
+  const selectRegions = (ids: string[]) => {
+    setRegionIds(ids);
+    const valid = new Set(data?.offices.filter((entry) => entry.region_id && ids.includes(entry.region_id)).map((entry) => entry.id));
+    setSelectedOffices((selected) => selected.filter((id) => valid.has(id)));
+    if (office && !valid.has(office.id)) clearOffice();
+    changeZoom(1);
   };
   const loadOffice = (i: Item, asOf: string) => {
     const request = ++officeRequest.current;
@@ -612,25 +626,25 @@ function App() {
   };
   const choose = (i: Item) => {
     if (!data) return;
-    if (region) loadOffice(i, data.as_of);
-    else selectRegion(i);
+    if (!i.region_id) {
+      selectRegions([i.id]);
+      return;
+    }
+    if (!regionIds.includes(i.region_id)) selectRegions([...regionIds, i.region_id]);
+    setSelectedOffices((selected) => selected.includes(i.id) ? selected : [...selected, i.id]);
+    loadOffice(i, data.as_of);
   };
-  useEffect(() => {
-    const viewport = analyticViewport.current;
-    const selectedMarker = viewport?.querySelector<HTMLButtonElement>(
-      ".map-marker.is-selected",
-    );
-    if (!viewport || !selectedMarker) return;
-    viewport.scrollTo(
-      selectedMarker.offsetLeft - viewport.clientWidth / 2,
-      selectedMarker.offsetTop - viewport.clientHeight / 2,
-    );
-  }, [office?.id, zoom]);
-  const items = data
-    ? region
-      ? data.offices.filter((i) => i.region_id === region.id)
-      : data.regions
-    : [];
+  const toggleMarker = (item: Item) => {
+    if (!selectedOffices.includes(item.id)) {
+      choose(item);
+      return;
+    }
+    setSelectedOffices((selected) => selected.filter((id) => id !== item.id));
+    if (office?.id === item.id) clearOffice();
+  };
+  const region = regionIds.length === 1 ? data?.regions.find((entry) => entry.id === regionIds[0]) : undefined;
+  const visibleOffices = data?.offices.filter((i) => !regionIds.length || (i.region_id && regionIds.includes(i.region_id))) ?? [];
+  const items = regionIds.length ? visibleOffices : data?.regions ?? [];
   const metric = (i: Item) => overuse?.offices[i.id] ?? overuse?.regions[i.id];
   const scenarioRegion = data?.offices.find(
     (office) => office.id === data.scenario?.office_id,
@@ -673,8 +687,8 @@ function App() {
     }
     const value = item.novelty_pct;
     return label(
-      value == null ? 3 : value >= 65 ? 0 : value >= 35 ? 1 : 2,
-      `новизна ${pct(value)}`,
+      item.critical_under_35 > 0 ? 2 : value == null ? 3 : value >= 65 ? 0 : value >= 35 ? 1 : 2,
+      `новизна ${pct(value)}${item.critical_under_35 > 0 ? ` · критичных активов с новизной ниже 35%: ${item.critical_under_35}` : ""}`,
     );
   };
   const overValues = (m?: Metric) =>
@@ -710,7 +724,7 @@ function App() {
   const roadGroups = Array.from(
     new Set(
       roadEntries
-        .filter((o) => !roadRegion || o.region_id === roadRegion)
+        .filter((o) => !roadRegionsSelected.length || roadRegionsSelected.includes(o.region_id))
         .flatMap((o) => (o.group_id ? [o.group_id] : [])),
     ),
   ).sort();
@@ -722,7 +736,7 @@ function App() {
     () =>
       roadEntries.filter(
         (o) =>
-          (!roadRegion || o.region_id === roadRegion) &&
+          (!roadRegionsSelected.length || roadRegionsSelected.includes(o.region_id)) &&
           (!roadGroup || o.group_id === roadGroup) &&
           (!roadOfficeStatus || o.status === roadOfficeStatus) &&
           (!roadAvailability ||
@@ -730,7 +744,7 @@ function App() {
       ),
     [
       roadEntries,
-      roadRegion,
+      roadRegionsSelected,
       roadGroup,
       roadOfficeStatus,
       roadAvailability,
@@ -756,10 +770,18 @@ function App() {
       setRoadOffice("");
       clearRoute();
     };
-  const resetRoadRegion = changeRoadFilter((value) => {
-    setRoadRegion(value);
+  const resetRoadRegions = (values: string[]) => {
+    setRoadRegionsSelected(values);
     setRoadGroup("");
-  });
+    setRoadOffice("");
+    clearRoute();
+  };
+  const toggleRoadStop = (id: string) => {
+    if (routing || (!selected.includes(id) && selected.length >= 8)) return;
+    setSelected((stops) => stops.includes(id) ? stops.filter((stop) => stop !== id) : [...stops, id]);
+    setRoute(null);
+    setRoadStatus("");
+  };
   const exportRoads = () => {
     const cell = (value: string) => {
       const safe = /^[=+@-]/.test(value.trimStart()) ? "'" + value : value;
@@ -848,13 +870,10 @@ function App() {
             aria-label="Настройки аналитической карты"
           >
             <SearchableSelect
-              label="Регион"
-              value={region?.id || ""}
-              onChange={(value) =>
-                selectRegion(
-                  data?.regions.find((entry) => entry.id === value) || null,
-                )
-              }
+              label="Регионы"
+              multiple
+              value={regionIds}
+              onChange={selectRegions}
               disabled={!data}
               options={[
                 { value: "", label: "Вся сеть" },
@@ -866,25 +885,20 @@ function App() {
               ]}
             />
             <SearchableSelect
-              label="Отделение"
+              label="Отделение для просмотра"
               value={office?.id || ""}
               onChange={(value) => {
-                const entry = data?.offices.find((item) => item.id === value);
-                if (!entry || !data) {
-                  selectRegion(region);
-                  return;
+                const entry = visibleOffices.find((item) => item.id === value);
+                if (entry) choose(entry);
+                else {
+                  clearOffice();
+                  setSelectedOffices([]);
                 }
-                if (entry.region_id !== region?.id)
-                  selectRegion(
-                    data.regions.find((item) => item.id === entry.region_id) ||
-                      null,
-                  );
-                loadOffice(entry, data.as_of);
               }}
               disabled={!data}
               options={[
-                { value: "", label: "Все отделения" },
-                ...(region ? items : (data?.offices ?? [])).map((o) => ({
+                { value: "", label: "Без выбора" },
+                ...visibleOffices.map((o) => ({
                   value: o.id,
                   label: o.name,
                   search: `${o.id} ${o.region_id || ""}`,
@@ -965,11 +979,11 @@ function App() {
           {data && (
             <section className="card map-card">
               <div className="map-heading">
-                <h2>{region?.name || "Регионы"}</h2>
-                {region && (
+                <h2>{region?.name ?? (regionIds.length ? "Отделения выбранных регионов" : "Регионы")}</h2>
+                {!!regionIds.length && (
                   <button
                     className="button button-subtle"
-                    onClick={() => selectRegion(null)}
+                    onClick={() => selectRegions([])}
                   >
                     ← Все регионы
                   </button>
@@ -984,7 +998,7 @@ function App() {
                       className="button button-subtle"
                       aria-label="Уменьшить схему"
                       disabled={zoom === 1}
-                      onClick={() => setZoom((value) => value - 0.5)}
+                      onClick={() => changeZoom(zoom - 0.5)}
                     >
                       −
                     </button>
@@ -992,60 +1006,47 @@ function App() {
                       type="button"
                       className="button button-subtle"
                       aria-label="Увеличить схему"
-                      disabled={zoom === 2.5}
-                      onClick={() => setZoom((value) => value + 0.5)}
+                      disabled={zoom === 4}
+                      onClick={() => changeZoom(zoom + 0.5)}
                     >
                       +
                     </button>
                     <button
                       type="button"
                       className="button button-subtle"
-                      onClick={() => {
-                        setZoom(1);
-                        analyticViewport.current?.scrollTo(0, 0);
-                      }}
+                      onClick={() => changeZoom(1)}
                     >
                       Сбросить масштаб
                     </button>
                   </>
                 }
               >
-                <div
-                  className="analytic-viewport"
-                  data-zoomed={zoom > 1}
-                  ref={analyticViewport}
-                  tabIndex={0}
-                  aria-label="Схема сети. При увеличении перемещайтесь клавишами со стрелками."
-                >
-                  <div
-                    style={{
-                      width: `${zoom * 100}%`,
-                      height: `${zoom * 100}%`,
-                    }}
-                  >
-                    <AnalyticMap
-                      items={items}
-                      marker={marker}
-                      onChoose={choose}
-                      active={office?.id}
-                      showHeat={layer === "overuse"}
-                      heat={
-                        overuse && layer === "overuse"
-                          ? data.offices
-                              .filter(
-                                (point) =>
-                                  !region || point.region_id === region.id,
-                              )
-                              .map((point) => ({
-                                ...point,
-                                weight: Number(metric(point)?.excess ?? 0),
-                              }))
-                          : []
-                      }
-                    />
-                  </div>
-                </div>
+                <AnalyticViewport viewport={viewport}>
+                  <AnalyticMap
+                    items={items}
+                    marker={marker}
+                    onChoose={toggleMarker}
+                    active={office?.id}
+                    selected={selectedOffices}
+                    showHeat={layer === "overuse"}
+                    heat={overuse ? visibleOffices.map((point) => ({
+                      ...point,
+                      weight: Number(metric(point)?.excess ?? 0),
+                    })) : []}
+                  />
+                </AnalyticViewport>
               </MapFrame>
+              <p className="map-note">
+                Масштаб меняется кнопками или Ctrl + колёсико. При увеличении схему можно перетащить.
+                {regionIds.length > 0 && " Нажимайте маркеры, чтобы выбирать несколько отделений."}
+              </p>
+              {selectedOffices.length > 0 && <div className="map-heading">
+                <p role="status">Выбрано отделений: {selectedOffices.length}</p>
+                <button className="button button-subtle" type="button" onClick={() => {
+                  setSelectedOffices([]);
+                  clearOffice();
+                }}>Снять выбор</button>
+              </div>}
               <div className="map-legend-panel">
                 <h3>
                   {layerTitles[layer]}
@@ -1065,7 +1066,9 @@ function App() {
                 </p>
               )}
               <p className="map-summary">
-                {layer === "overuse"
+                {regionIds.length > 1
+                  ? `ОПС ${items.length} · Регионов ${regionIds.length}`
+                  : layer === "overuse"
                   ? overuse
                     ? `Оценено ОПС ${(region ? overuse.regions[region.id] : overuse.summary)?.assessed_offices ?? 0} · ${overValues(region ? overuse.regions[region.id] : overuse.summary).join(" · ")}`
                     : "Данные о перерасходе ещё не загружены."
@@ -1105,7 +1108,7 @@ function App() {
                       {items.map((i) => (
                         <tr
                           key={i.id}
-                          className={office?.id === i.id ? "is-selected" : ""}
+                          className={selectedOffices.includes(i.id) ? "is-selected" : ""}
                         >
                           <th scope="row">{i.name}</th>
                           {(layer === "overuse"
@@ -1151,6 +1154,7 @@ function App() {
                       overuse={overuse}
                       scenario={data.scenario}
                       scenarioRegion={scenarioRegion}
+                      marker={marker}
                       onChoose={choose}
                     />
                   )}
@@ -1304,9 +1308,10 @@ function App() {
             aria-label="Настройки дорожной карты"
           >
             <SearchableSelect
-              label="Регион"
-              value={roadRegion}
-              onChange={resetRoadRegion}
+              label="Регионы"
+              multiple
+              value={roadRegionsSelected}
+              onChange={resetRoadRegions}
               disabled={routing}
               options={[
                 { value: "", label: "Все регионы" },
@@ -1483,6 +1488,11 @@ function App() {
                 >
                   Открыть в реестре
                 </a>
+                {activeRoadPoint && <button className="button button-subtle" type="button"
+                  disabled={routing || (!selected.includes(activeRoad.id) && selected.length >= 8)}
+                  onClick={() => toggleRoadStop(activeRoad.id)}>
+                  {selected.includes(activeRoad.id) ? "Удалить остановку" : "Добавить в маршрут"}
+                </button>}
               </div>
             )}
             {localRoads && localRoads.offices.length > 0 && (
@@ -1497,17 +1507,7 @@ function App() {
                   label="Добавить остановку"
                   value=""
                   disabled={routing || selected.length >= 8}
-                  onChange={(value) => {
-                    if (
-                      !value ||
-                      selected.includes(value) ||
-                      selected.length >= 8
-                    )
-                      return;
-                    setSelected([...selected, value]);
-                    setRoute(null);
-                    setRoadStatus("");
-                  }}
+                  onChange={toggleRoadStop}
                   options={localRoads.offices
                     .filter((o) => !selected.includes(o.id))
                     .map((o) => ({
@@ -1524,13 +1524,7 @@ function App() {
                         <button
                           type="button"
                           disabled={routing}
-                          onClick={() => {
-                            setSelected(
-                              selected.filter((entry) => entry !== id),
-                            );
-                            setRoute(null);
-                            setRoadStatus("");
-                          }}
+                          onClick={() => toggleRoadStop(id)}
                         >
                           Удалить
                         </button>

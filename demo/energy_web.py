@@ -45,7 +45,7 @@ from demo.simulation_office import OfficeSimulation, replay_office_run
 from demo.work_evidence import completion_checklist, prepare_completion
 from demo.workflow_bridge import archive_rows
 from demo.workflow_hourly import prepare_hourly, report_hourly, run_hourly
-from demo.workflow_monthly import prepare_monthly, report_monthly, run_monthly
+from demo.workflow_monthly import monthly_archive_estimate, prepare_monthly, report_monthly, run_monthly
 
 
 MAX_FILE = 6 * 1024 * 1024
@@ -936,7 +936,10 @@ class WebDemo:
     def demo(self, payload):
         mode, office, options = self._selection(payload)
         run = run_monthly if mode == "monthly" else run_hourly
-        return run(self.archive, office, database=self.database, **options)
+        report = run(self.archive, office, database=self.database, **options)
+        if mode == "monthly" and payload.get("include_archive_estimate") is True and report["status"] == "unavailable":
+            report["archive_estimate"] = monthly_archive_estimate(self.archive, office, **options)
+        return report
 
     def daily_diagnosis(self, payload):
         office_id = payload["office_id"]

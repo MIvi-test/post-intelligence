@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 
 type Location = {
   id: string;
@@ -11,11 +11,11 @@ type Coordinates = [number, number];
 type HeatPoint = { position: Coordinates; weight: number };
 export type MapMarker = { tone: number; label: string };
 
-const colors = [
-  "var(--map-good)",
-  "var(--map-warn)",
-  "var(--map-bad)",
-  "var(--map-empty)",
+export const mapColorTokens = [
+  "--map-good",
+  "--map-warn",
+  "--map-bad",
+  "--map-empty",
 ];
 const symbols = ["●", "▲", "!", "?"];
 
@@ -28,7 +28,7 @@ export function MapLegend({ labels }: { labels: (string | null)[] }) {
             <li className="map-key" key={label}>
               <span
                 className="map-swatch"
-                style={{ "--marker": colors[index] } as CSSProperties}
+                style={{ "--marker": `var(${mapColorTokens[index]})` } as CSSProperties}
                 aria-hidden="true"
               >
                 {symbols[index]}
@@ -39,6 +39,111 @@ export function MapLegend({ labels }: { labels: (string | null)[] }) {
       )}
     </ul>
   );
+}
+
+const maxZoom = 4;
+
+export function useAnalyticViewport() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [zoom, setZoom] = useState(1);
+  const anchor = useRef<{ x: number; y: number; left: number; top: number }>();
+  const changeZoom = (value: number, x?: number, y?: number) => {
+    const viewport = ref.current;
+    const next = Math.max(1, Math.min(maxZoom, value));
+    if (!viewport || next === zoom) return;
+    const left = x ?? viewport.clientWidth / 2;
+    const top = y ?? viewport.clientHeight / 2;
+    anchor.current = {
+      x: (viewport.scrollLeft + left) / zoom,
+      y: (viewport.scrollTop + top) / zoom,
+      left,
+      top,
+    };
+    setZoom(next);
+  };
+  useLayoutEffect(() => {
+    const point = anchor.current;
+    if (!point) return;
+    ref.current?.scrollTo(point.x * zoom - point.left, point.y * zoom - point.top);
+    anchor.current = undefined;
+  }, [zoom]);
+  return { ref, zoom, changeZoom };
+}
+
+export function AnalyticViewport({ viewport, children }: {
+  viewport: ReturnType<typeof useAnalyticViewport>;
+  children: ReactNode;
+}) {
+  const { ref, zoom, changeZoom } = viewport;
+  const pointer = useRef<{ id: number; x: number; y: number; left: number; top: number }>();
+  const dragging = useRef(false);
+  const [isDragging, setIsDragging] = useState(false);
+
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const wheel = (event: WheelEvent) => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      const bounds = element.getBoundingClientRect();
+      changeZoom(zoom + (event.deltaY < 0 ? 0.5 : -0.5), event.clientX - bounds.left, event.clientY - bounds.top);
+    };
+    element.addEventListener("wheel", wheel, { passive: false });
+    return () => element.removeEventListener("wheel", wheel);
+  }, [ref, zoom, changeZoom]);
+
+  const endDrag = (event: PointerEvent<HTMLDivElement>) => {
+    if (pointer.current?.id !== event.pointerId) return;
+    pointer.current = undefined;
+    setIsDragging(false);
+  };
+
+  return <div
+    className="analytic-viewport"
+    data-zoomed={zoom > 1}
+    data-dragging={isDragging}
+    ref={ref}
+    tabIndex={0}
+    role="region"
+    aria-label="Схема сети. При увеличении перемещайтесь перетаскиванием или клавишами со стрелками."
+    onPointerDown={(event) => {
+      if (event.button !== 0 || !event.isPrimary) return;
+      dragging.current = false;
+      if (zoom === 1) return;
+      pointer.current = {
+        id: event.pointerId, x: event.clientX, y: event.clientY,
+        left: event.currentTarget.scrollLeft, top: event.currentTarget.scrollTop,
+      };
+    }}
+    onPointerMove={(event) => {
+      const start = pointer.current;
+      if (start?.id !== event.pointerId) return;
+      const x = event.clientX - start.x, y = event.clientY - start.y;
+      if (!dragging.current) {
+        if (Math.hypot(x, y) < 6) return;
+        dragging.current = true;
+        setIsDragging(true);
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }
+      event.currentTarget.scrollTo(start.left - x, start.top - y);
+    }}
+    onPointerLeave={(event) => { if (!dragging.current) endDrag(event); }}
+    onPointerUp={endDrag}
+    onPointerCancel={endDrag}
+    onClickCapture={(event) => {
+      if (!dragging.current || event.detail === 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      dragging.current = false;
+    }}
+    onKeyDown={(event) => {
+      if (event.key !== "+" && event.key !== "-" && event.key !== "=") return;
+      event.preventDefault();
+      changeZoom(zoom + (event.key === "-" ? -0.5 : 0.5));
+    }}
+  >
+    <div style={{ width: `${zoom * 100}%`, height: `${zoom * 100}%` }}>{children}</div>
+  </div>;
 }
 
 function hasCoordinates(point: Location): point is Positioned {
@@ -100,6 +205,7 @@ export function AnalyticMap<T extends Location>({
   items,
   heat = [],
   active,
+  selected = [],
   marker,
   onChoose,
   showHeat,
@@ -107,6 +213,7 @@ export function AnalyticMap<T extends Location>({
   items: T[];
   heat?: (Location & { weight: number })[];
   active?: string;
+  selected?: string[];
   marker: (item: T) => MapMarker;
   onChoose: (item: T) => void;
   showHeat: boolean;
@@ -165,7 +272,7 @@ export function AnalyticMap<T extends Location>({
         const style = {
           left: `${x * 100}%`,
           top: `${y * 100}%`,
-          "--marker": colors[tone],
+          "--marker": `var(${mapColorTokens[tone]})`,
         } as CSSProperties;
         return (
           <button
@@ -174,8 +281,9 @@ export function AnalyticMap<T extends Location>({
             style={style}
             title={label}
             aria-label={label}
+            aria-pressed={item.id === active || selected.includes(item.id)}
             className={
-              active === item.id ? "map-marker is-selected" : "map-marker"
+              active === item.id || selected.includes(item.id) ? "map-marker is-selected" : "map-marker"
             }
             onClick={() => onChoose(item)}
           >

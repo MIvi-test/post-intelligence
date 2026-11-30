@@ -6,15 +6,19 @@ import { officeCalendarDate, periodDays, previousCalendarPeriod, previousYearPer
 import "./home.css";
 
 type Office = { id: string; code?: string; name: string; address_label?: string; region_id: string; timezone: string };
-type Report = {
-  unit: string;
+type Consumption = {
   current?: { quantity: string | null; variable_charge_rub: string | null };
   reference?: { quantity: string | null };
   comparison?: {
-    daily_normalized: boolean;
     quantity_unit: string;
     quantity: { current: string | null; reference: string | null; relative: number | null };
   };
+};
+type Report = Consumption & {
+  unit: string;
+  reason?: string;
+  source: { archive_start: string; archive_end_exclusive: string };
+  archive_estimate?: Consumption & { source: "synthetic_monthly_charges" };
 };
 type Incident = { id: string; title: string; office_id: string; work_status: string | null };
 type Resource = keyof typeof resources;
@@ -43,7 +47,7 @@ const dates = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit
 const params = new URLSearchParams(location.search);
 const legacyResource = params.has("office_id") || params.has("mode") || ["#import", "#reading-import", "#recommendations"].includes(location.hash);
 const initialOffice = params.get("office") || "";
-const initialRegion = params.get("region") || "";
+const initialRegions = [...new Set(params.getAll("region").filter(Boolean))];
 const initialPreset = params.get("period") as Preset;
 const initialResource = params.get("resource") as Resource;
 const archiveRange = { start: "2026-08-01", end: "2026-09-01" };
@@ -55,7 +59,26 @@ function dateRange(start: string, end: string) {
   return dates.format(new Date(start)) + " — " + dates.format(last);
 }
 
-function useData<T>(path: string, payload = "") {
+async function fetchData<T>(path: string, options: RequestInit): Promise<T> {
+  const response = await fetch(path, options);
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new Error(data?.error || "Сервер не смог загрузить данные.");
+  }
+  return response.json();
+}
+
+async function fetchOfficeCount(path: string, options: RequestInit) {
+  const url = new URL(path, location.origin);
+  const regions = url.searchParams.getAll("region_id");
+  if (regions.length <= 1) return fetchData<{ total: number }>(path, options);
+  const counts = await Promise.all(regions.map((region_id) =>
+    fetchData<{ total: number }>("/api/registry?" + new URLSearchParams({ region_id, limit: "1" }), options),
+  ));
+  return { total: counts.reduce((total, count) => total + count.total, 0) };
+}
+
+function useData<T>(path: string, payload = "", load: (path: string, options: RequestInit) => Promise<T> = fetchData) {
   const key = path + payload;
   const [state, setState] = useState<RequestState<T>>();
   const [attempt, setAttempt] = useState(0);
@@ -65,15 +88,10 @@ function useData<T>(path: string, payload = "") {
     const timer = window.setTimeout(async () => {
       setState({ key });
       try {
-        const response = await fetch(path, {
+        const data = await load(path, {
           signal: controller.signal,
           ...(payload ? { method: "POST", headers: { "Content-Type": "application/json" }, body: payload } : {}),
         });
-        if (!response.ok) {
-          const data = await response.json().catch(() => null);
-          throw new Error(data?.error || "Сервер не смог загрузить данные.");
-        }
-        const data: T = await response.json();
         if (!controller.signal.aborted) setState({ key, data });
       } catch (cause) {
         if (!controller.signal.aborted) {
@@ -85,7 +103,7 @@ function useData<T>(path: string, payload = "") {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [key, path, payload, attempt]);
+  }, [key, path, payload, load, attempt]);
   return {
     data: state?.key === key ? state.data : undefined,
     error: state?.key === key ? state.error : undefined,
@@ -157,19 +175,22 @@ function ComparisonChart({ values, labels, unit }: { values: readonly (string | 
 
 function Home() {
   const [role, setRole] = useState("");
-  const [region, setRegion] = useState(initialRegion);
+  const [regionIds, setRegionIds] = useState(initialRegions);
   const [officeId, setOfficeId] = useState(initialOffice);
   const [resource, setResource] = useState<Resource>(Object.hasOwn(resources, initialResource) ? initialResource : "electricity");
   const [preset, setPreset] = useState<Preset>(Object.hasOwn(presets, initialPreset) ? initialPreset : "archive");
   const officeQuery = useData<{ offices: Office[]; dataset_id: string }>("/api/offices");
-  const officeCount = useData<{ total: number }>(region ? "/api/registry?limit=1&" + new URLSearchParams({ region_id: region }) : "/api/registry?limit=1");
+  const registryQuery = new URLSearchParams([["limit", "1"], ...regionIds.map((id) => ["region_id", id])]);
+  const officeCount = useData("/api/registry?" + registryQuery, "", fetchOfficeCount);
   const incidents = useData<{ incidents: Incident[]; offices: Office[] }>("/api/incidents");
   const offices = officeQuery.data?.offices ?? [];
   const accessibleOffices = incidents.data?.offices ?? offices;
-  const regionOptions = [...new Set(accessibleOffices.map((office) => office.region_id))];
-  const filtered = region ? offices.filter((office) => office.region_id === region) : offices;
+  const regionOptions = [...new Set([...accessibleOffices, ...offices].map((office) => office.region_id))]
+    .sort((a, b) => regionName(a).localeCompare(regionName(b), "ru"));
+  const inRegion = (item: Office) => !regionIds.length || regionIds.includes(item.region_id);
+  const filtered = offices.filter(inRegion);
   const office = filtered.find((item) => item.id === officeId) ?? filtered.find((item) => item.id === archivedOffice) ?? filtered[0];
-  const scopeOffice = office ?? accessibleOffices.find((item) => !region || item.region_id === region);
+  const scopeOffice = office ?? accessibleOffices.find(inRegion);
   const range = preset === "archive" ? archiveRange : previousCalendarPeriod(officeCalendarDate(scopeOffice?.timezone), preset);
   const reference = previousYearPeriod(range);
   const resourceParams = new URLSearchParams({
@@ -180,8 +201,9 @@ function Home() {
     mode: "monthly", office_id: office?.id, resource, ...range,
     reference_start: reference.start, reference_end: reference.end,
     normalize_daily: periodDays(range.start, range.end) !== periodDays(reference.start, reference.end),
+    include_archive_estimate: true,
   }));
-  const regionOfficeIds = region ? new Set(accessibleOffices.filter((item) => item.region_id === region).map((item) => item.id)) : null;
+  const regionOfficeIds = regionIds.length ? new Set(accessibleOffices.filter(inRegion).map((item) => item.id)) : null;
   const active = incidents.data?.incidents.filter((item) =>
     item.work_status !== "verified" && item.work_status !== "cancelled" &&
     (!regionOfficeIds || regionOfficeIds.has(item.office_id)));
@@ -190,10 +212,12 @@ function Home() {
   const resourceUrl = "/resources?" + resourceParams;
   const officeParams = scopeOffice ? "?" + new URLSearchParams({ office_id: scopeOffice.id }) : "";
   const readingsUrl = office ? resourceUrl + "&view=import#reading-import" : scopeOffice ? "/office-energy" + officeParams : "";
-  const chart = report.data?.comparison?.quantity;
-  const first = chart?.current ?? report.data?.current?.quantity ?? null;
-  const second = chart?.reference ?? report.data?.reference?.quantity ?? null;
-  const chartUnit = report.data?.comparison?.quantity_unit ?? report.data?.unit ?? "";
+  const estimate = report.data?.archive_estimate;
+  const consumption = estimate ?? report.data;
+  const chart = consumption?.comparison?.quantity;
+  const first = chart?.current ?? null;
+  const second = chart?.reference ?? null;
+  const chartUnit = consumption?.comparison?.quantity_unit ?? report.data?.unit ?? "";
   const localizedUnit = chartUnit.split("/").map((part) => units[part] ?? (part === "day" ? "день" : part)).join("/");
 
   useEffect(() => {
@@ -201,13 +225,20 @@ function Home() {
   }, []);
   useEffect(() => {
     const query = new URLSearchParams({ resource, period: preset });
-    if (region) query.set("region", region);
+    for (const id of regionIds) query.append("region", id);
     if (officeId) query.set("office", officeId);
     history.replaceState(history.state, "", "/?" + query);
-  }, [region, officeId, resource, preset]);
+  }, [regionIds, officeId, resource, preset]);
 
   const officeRole = role === "employee" || role === "office_manager";
   const resourceTitle = resources[resource];
+  const unavailable = !office ? "Для доступных отделений нет данных в архиве потребления."
+    : report.data?.reason === "resource_not_applicable" ? "Этот ресурс не учитывается для выбранного отделения."
+    : report.data?.source && (range.start < report.data.source.archive_start || range.end > report.data.source.archive_end_exclusive)
+      ? "Выбранный период выходит за пределы демонстрационного архива."
+    : report.data?.reason === "no_primary_cumulative_meter" ? "Для выбранного ресурса нет основного прибора и полной месячной оценки в архиве."
+    : "За эти даты нет достаточных показаний для сравнения.";
+  const charge = consumption?.current?.variable_charge_rub;
 
   return <>
     <section className="page-header">
@@ -217,7 +248,10 @@ function Home() {
       </div>
     </section>
     <section className="card home-filters" aria-label="Область обзора">
-      {!officeRole && <SearchableSelect label="Регион" value={region} onChange={(id) => { setRegion(id); setOfficeId(""); }}
+      {!officeRole && <SearchableSelect label="Регионы" multiple value={regionIds} onChange={(ids) => {
+        setRegionIds(ids);
+        if (ids.length && office && !ids.includes(office.region_id)) setOfficeId("");
+      }}
         options={[{ value: "", label: "Все доступные регионы" }, ...regionOptions.map((id) => ({ value: id, label: regionName(id) }))]}
         disabled={!regionOptions.length} />}
       <SearchableSelect label="Отделение для расчёта" value={office?.id ?? ""} onChange={setOfficeId}
@@ -237,15 +271,15 @@ function Home() {
     </section>
     {officeQuery.error && <LoadError text={"Не удалось загрузить отделения. " + officeQuery.error} retry={officeQuery.retry} />}
     <section className="home-metrics" aria-label="Показатели">
-      <Metric label="Начисления по ОПС" value={report.data?.current?.variable_charge_rub == null ? "Нет расчёта" : money.format(Number(report.data.current.variable_charge_rub))}
-        note={office ? "Переменная часть · " + office.name : "Выберите отделение"} href={resourceUrl} busy={officeQuery.busy || report.busy} />
+      <Metric label="Начисления по ОПС" value={charge == null ? "Нет расчёта" : money.format(Number(charge))}
+        note={office ? (estimate ? "Модельное начисление · " : "Переменная часть · ") + office.name : "Выберите отделение"} href={resourceUrl} busy={officeQuery.busy || report.busy} />
       <Metric label="Изменение расхода" value={chart?.relative == null ? "Нет сравнения" : numbers.format(Number(chart.relative) * 100) + " %"}
-        note="К тому же периоду прошлого года" href={resourceUrl} busy={officeQuery.busy || report.busy} />
+        note={estimate ? "К прошлому году · модельные данные" : "К тому же периоду прошлого года"} href={resourceUrl} busy={officeQuery.busy || report.busy} />
       <Metric label={officeRole ? "Открытые инциденты" : "Доступные отделения"} value={officeRole ? active?.length ?? "—" : officeCount.data?.total ?? "—"}
-        note={officeRole ? "Сигналы по вашему отделению" : "В выбранной области"} href={officeRole ? "/incidents" : region ? "/registry?" + new URLSearchParams({ region_id: region }) : "/registry"}
+        note={officeRole ? "Сигналы по вашему отделению" : "В выбранной области"} href={officeRole ? "/incidents" : regionIds.length === 1 ? "/registry?" + new URLSearchParams({ region_id: regionIds[0] }) : "/registry"}
         busy={officeRole ? incidents.busy : officeCount.busy} />
       <Metric label={officeRole ? "Мои работы" : "Открытые инциденты"} value={officeRole ? "Календарь" : active?.length ?? "—"}
-        note={officeRole ? "Сроки и выполнение" : region ? "В выбранном регионе" : "В доступных отделениях"}
+        note={officeRole ? "Сроки и выполнение" : regionIds.length ? "В выбранных регионах" : "В доступных отделениях"}
         href={officeRole ? "/operations" + officeParams : "/incidents"} busy={!officeRole && incidents.busy} />
     </section>
     {!officeRole && officeCount.error && <LoadError text={"Не удалось загрузить число отделений. " + officeCount.error} retry={officeCount.retry} />}
@@ -274,12 +308,13 @@ function Home() {
         : first != null || second != null ? <ComparisonChart values={[first, second]}
           labels={[dateRange(range.start, range.end), dateRange(reference.start, reference.end)]} unit={localizedUnit} />
         : <div className="home-blank">
-          <p>{office ? "За эти даты нет достаточных показаний для сравнения." : "Для доступных отделений нет данных в архиве потребления."}</p>
-          {preset !== "archive" && <button type="button" className="button button-subtle" onClick={() => setPreset("archive")}>Открыть месяц из архива</button>}
+          <p>{unavailable}</p>
+          {preset !== "archive" && report.data?.reason !== "resource_not_applicable" && <button type="button" className="button button-subtle" onClick={() => setPreset("archive")}>Открыть месяц из архива</button>}
         </div>}
       <p className="home-source">
         {officeQuery.data?.dataset_id ? "Демонстрационный архив " + officeQuery.data.dataset_id : "Аналитика по показаниям из демонстрационного архива"}
         {office ? " · " + office.name : ""}
+        {estimate && " · Модельные месячные объёмы и начисления из архива"}
       </p>
     </section>
     <section className="home-links" aria-label="Следующие действия">

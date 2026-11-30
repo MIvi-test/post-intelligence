@@ -81,6 +81,22 @@
   font-weight: 700;
 }
 
+.entity-search-check {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.15rem;
+  height: 1.15rem;
+  margin-right: .55rem;
+  border: 1px solid var(--input-border);
+  border-radius: .25rem;
+}
+
+.entity-search-options > li[aria-selected="true"] .entity-search-check {
+  color: var(--button-ink, var(--ink));
+  background: var(--purple-tint);
+}
+
 .entity-search-options > li[data-active="true"],
 .entity-search-options > li:hover {
   background: var(--paper-muted);
