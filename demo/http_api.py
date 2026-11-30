@@ -461,6 +461,8 @@ def create_app(web, public_origin=None, *, metrics=None):
         "/api/operations/generate": web.generate_work, "/api/access/users": web.create_user,
         "/api/demo/navigation": web.navigation_compare, "/api/demo/savings-portfolio": web.savings_portfolio,
         "/api/demo/savings-portfolio/measures": web.save_portfolio_measure,
+        "/api/demo/savings-portfolio/import/preview": web.preview_portfolio_import,
+        "/api/demo/savings-portfolio/import/confirm": web.confirm_portfolio_import,
         "/api/demo/navigation/assign": web.incidents.assign_route,
         "/api/map/route": web.road_route,
         "/api/demo/simulation": web.simulate_staffing, "/api/demo/simulation/aging": web.simulate_aging,

@@ -40,6 +40,7 @@ from demo.operations import SCHEDULED, TRANSITIONS, OperationsStore
 from demo.receipt_comparison import ReceiptComparisons
 from demo.road_routing import RoadRouting
 from demo.savings_portfolio_data import portfolio_candidates, portfolio_evidence
+from demo.portfolio_import import import_measures
 from demo.savings_verification import SavingsVerification
 from demo.simulation_history import SimulationHistory
 from demo.simulation_office import OfficeSimulation, replay_office_run
@@ -623,6 +624,14 @@ class WebDemo:
                 office_id,title,resource,capex_rub,annual_net_savings_rub""",
                 (self._simulation_owner(), office, title.strip(), resource,
                  validate_amount(payload.get("capex_rub")), validate_amount(payload.get("annual_net_savings_rub")))).fetchone()
+
+    def preview_portfolio_import(self, payload):
+        self._require("registry.update")
+        return import_measures(self.database, self._simulation_owner(), self.offices, payload)
+
+    def confirm_portfolio_import(self, payload):
+        self._require("registry.update")
+        return import_measures(self.database, self._simulation_owner(), self.offices, payload, confirm=True)
 
     def savings_portfolio(self, payload):
         candidates = self._portfolio_catalog({office["id"] for office in self.offices})

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
+import { PortfolioImport } from "./portfolio-import";
 
 type Value = string | number | null;
 type Candidate = {
@@ -28,7 +29,7 @@ type Evidence = {
 };
 type Options = {
   dataset_id: string;
-  offices: {id: string; name: string}[];
+  offices: {id: string; name: string; code: string; resources: string[]}[];
   candidates: Candidate[];
   evidence: Evidence[];
 };
@@ -239,6 +240,7 @@ function App() {
             <span className="source-pill">Демонстрационные данные</span>
           </section>
           <section className="card lab-card">
+            {options && <PortfolioImport offices={options.offices} onComplete={() => { void request<Options>("/api/demo/savings-portfolio/options").then(data => {setOptions(data); setResult(undefined); setStatus("Каталог обновлён после импорта.");}); }} />}
             <h2>Параметры портфеля</h2>
             <p className="lab-details">
               Оптимизация выбирает набор с максимальной экономией за горизонт за
