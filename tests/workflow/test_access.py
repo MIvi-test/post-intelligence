@@ -49,6 +49,8 @@ class AuthStoreTest(unittest.TestCase):
             self.assertTrue(roles["regional_manager"].can("registry.create", office_id="B", region_id="R01"))
             self.assertFalse(roles["regional_manager"].can("registry.relocate", office_id="B", region_id="R01"))
             self.assertTrue(roles["admin"].can("access.manage"))
+            self.assertTrue(roles["admin"].can("operations.create", office_id="B", region_id="R02"))
+            self.assertFalse(employee.can("operations.create", office_id="A", region_id="R01"))
             self.assertFalse(roles["admin"].can("energy.approve", office_id="A", region_id="R01"))
 
     def test_persisted_sessions_expire_and_logout_revokes_only_the_given_token(self):

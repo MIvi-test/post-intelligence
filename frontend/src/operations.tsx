@@ -421,6 +421,7 @@ function Operations() {
       <button ref={newWork} className="button button-primary" id="new-work" type="button"
         disabled={!office || !window.peiCan("operations.create")} onClick={() => setEditor({ start })}>Добавить работу</button>
     </section>
+    {office && !window.peiCan("operations.create") && <p className="operations-hint">Для создания работы обратитесь к руководителю ОПС, сотруднику эксплуатации или администратору.</p>}
     {inbox && <Inbox key={office_id} notices={inbox.notices} zone={zone} error={inbox.error} openWork={openWork} markRead={markRead} />}
     <section className="card operations-filters" aria-label="Фильтры календаря">
       <form id="work-filters" className="operations-filter-grid" onSubmit={(event) => { event.preventDefault(); show(filters); }}>

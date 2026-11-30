@@ -743,6 +743,7 @@ async function initialize() {
   else if (offices.some((office) => office.id === "DEMO-OPS-0012")) officeSelect.value = "DEMO-OPS-0012";
   officeSelect.disabled = false;
   $("new-work").disabled = !window.peiCan("operations.create");
+  $("work-create-permission").hidden = window.peiCan("operations.create");
   templateForm.closest("details").hidden = !window.peiCan("operations.template");
   periods("7");
   const workId = requested.get("work_id");

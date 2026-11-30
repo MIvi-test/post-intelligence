@@ -24,7 +24,7 @@ _PERMISSIONS = {
     "office_manager": _READ | _OPERATION_MANAGER | {"energy.import", "energy.approve", "registry.update"},
     "operations": _READ | _OPERATION_MANAGER | {"operations.work"},
     "regional_manager": _READ | {"registry.create", "registry.update", "registry.archive"},
-    "admin": _READ | {"registry.create", "registry.update", "registry.archive",
+    "admin": _READ | {"operations.create", "registry.create", "registry.update", "registry.archive",
                       "registry.relocate", "registry.configure", "access.manage", "energy.ledger.write",
                       "automation.manage"},
 }
