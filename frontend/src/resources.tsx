@@ -168,12 +168,21 @@ function initialSelection(): Selection {
   };
 }
 
-function periodError(start: string, end: string) {
+function periodError(start: string, end: string, mode: Selection["mode"]) {
   if (!isCalendarDate(start) || !isCalendarDate(end)) return "Укажите обе даты.";
   const days = periodDays(start, end);
   if (days <= 0) return "Конец периода должен быть позже начала.";
   if (days > 366) return "Период должен быть не длиннее 366 дней.";
+  if (mode === "monthly" && (!start.endsWith("-01") || !end.endsWith("-01")))
+    return "Укажите первое число для начала и конца месячного периода.";
   return "";
+}
+
+function comparisonRequiresNormalization(selection: Selection) {
+  const days = periodDays(selection.start, selection.end);
+  const referenceDays = periodDays(selection.reference_start, selection.reference_end);
+  return selection.mode === "monthly" &&
+    days > 0 && referenceDays > 0 && days !== referenceDays;
 }
 
 function archiveNotice(report: Report) {
@@ -375,11 +384,12 @@ function App() {
   const [linkNotice, setLinkNotice] = useState("");
   const savedSelection = useRef<Selection | null>(null);
   const requestController = useRef<AbortController | null>(null);
-  const currentError = periodError(selection.start, selection.end);
+  const currentError = periodError(selection.start, selection.end, selection.mode);
   const referenceError = selection.mode === "monthly"
-    ? periodError(selection.reference_start, selection.reference_end)
+    ? periodError(selection.reference_start, selection.reference_end, selection.mode)
     : "";
   const valid = Boolean(selection.office_id && !currentError && !referenceError);
+  const requiresNormalization = comparisonRequiresNormalization(selection);
   const [offices, setOffices] = useState<Office[]>([]),
     [dataset, setDataset] = useState(""),
     [ready, setReady] = useState(false),
@@ -433,8 +443,8 @@ function App() {
           const next = { ...selectionRef.current, office_id: office.id };
           selectionRef.current = next;
           setSelection(next);
-          setBusy(!periodError(next.start, next.end) &&
-            (next.mode === "hourly" || !periodError(next.reference_start, next.reference_end)));
+          setBusy(!periodError(next.start, next.end, next.mode) &&
+            (next.mode === "hourly" || !periodError(next.reference_start, next.reference_end, next.mode)));
           void loadHistory(office.id);
         }
         if (!office) setSelection({ ...selectionRef.current, office_id: "" });
@@ -481,8 +491,8 @@ function App() {
     reportVersion.current++;
     requestController.current?.abort();
     importVersion.current++;
-    setBusy(Boolean(next.office_id && !periodError(next.start, next.end) &&
-      (next.mode === "hourly" || !periodError(next.reference_start, next.reference_end))));
+    setBusy(Boolean(next.office_id && !periodError(next.start, next.end, next.mode) &&
+      (next.mode === "hourly" || !periodError(next.reference_start, next.reference_end, next.mode))));
     setReportError("");
     setLinkNotice("");
     setImportBusy(false);
@@ -522,6 +532,7 @@ function App() {
     setReport(null);
     const payload = {
       ...source,
+      normalize_daily: source.normalize_daily || comparisonRequiresNormalization(source),
       resource: source.mode === "monthly" ? source.resource : "electricity",
     };
     try {
@@ -572,6 +583,7 @@ function App() {
     try {
       const payload: Record<string, unknown> = {
         ...selection,
+        normalize_daily: selection.normalize_daily || requiresNormalization,
         resource:
           selection.mode === "monthly" ? selection.resource : "electricity",
       };
@@ -608,7 +620,8 @@ function App() {
     setImportStatus("Загружаем приборы…");
     try {
       const params = new URLSearchParams(
-        Object.entries(selection).map(([k, v]) => [k, String(v)]),
+        Object.entries({ ...selection, normalize_daily: selection.normalize_daily || requiresNormalization })
+          .map(([k, v]) => [k, String(v)]),
       );
       const d = await request<{ meters: Meter[] }>(
         `/api/reading-options?${params}`,
@@ -875,11 +888,13 @@ function App() {
             <label className="check-label">
               <input
                 type="checkbox"
-                checked={selection.normalize_daily}
+                checked={selection.normalize_daily || requiresNormalization}
+                disabled={requiresNormalization}
                 onChange={(e) => update({ ...selection, normalize_daily: e.target.checked })}
               />
               Сравнивать среднее за день
             </label>
+            {requiresNormalization && <p className="empty-message">Периоды разной длины сравниваются по среднему расходу за день.</p>}
           </details>
         )}
       </form>
@@ -957,11 +972,9 @@ function App() {
           </div>
           <p className="metric-caption">
             {selection.mode === "monthly"
-              ? selection.normalize_daily
+              ? selection.normalize_daily || requiresNormalization
                 ? "По среднему расходу за день"
-                : periodDays(selection.start, selection.end) !== periodDays(selection.reference_start, selection.reference_end)
-                  ? "Периоды разной длительности"
-                  : "Относительно периода сравнения"
+                : "Относительно периода сравнения"
               : "Сумма по выявленному эпизоду"}
           </p>
         </article>
@@ -986,7 +999,7 @@ function App() {
               </h2>
               <p>
                 {selection.mode === "monthly"
-                  ? `${selection.normalize_daily ? "Средний расход за день" : names[resource]}, ${unit(report?.comparison?.quantity_unit ?? resourceUnits[resource])}`
+                  ? `${selection.normalize_daily || requiresNormalization ? "Средний расход за день" : names[resource]}, ${unit(report?.comparison?.quantity_unit ?? resourceUnits[resource])}`
                   : `Суточные суммы из почасовых показаний, кВт·ч${office ? ` · ${office.timezone}` : ""}`}
               </p>
               <p>
