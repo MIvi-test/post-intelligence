@@ -11,6 +11,7 @@ declare global {
 type Value = string | number | boolean | null;
 type GeographySource = { label: string; url: string; as_of: string };
 type Coordinates = { lat: string; lon: string; source: GeographySource };
+type AddressCandidate = Coordinates & { label: string; token: string };
 type Office = {
   id: string;
   version: number;
@@ -383,6 +384,10 @@ function App() {
     setCardMessage("");
   };
   const editedOffice = mode === "update" ? selected?.office : undefined;
+  const [addressResults, setAddressResults] = useState<AddressCandidate[]>([]);
+  const [addressBusy, setAddressBusy] = useState(false);
+  const [chosenAddress, setChosenAddress] = useState<AddressCandidate | null>(null);
+  const addressRevision = useRef(0);
   const lookupAddress = form.address_label?.trim() || "";
   const lookupRegion = form.region_id;
   useEffect(() => {
@@ -411,6 +416,34 @@ function App() {
     };
   }, [mode, editedOffice, lookupAddress, lookupRegion, manualCoordinates]);
 
+  useEffect(() => {
+    addressRevision.current++;
+    setAddressResults([]);
+    setAddressBusy(false);
+    setChosenAddress(null);
+  }, [mode, editedOffice?.id, lookupAddress, lookupRegion]);
+
+  async function searchAddress() {
+    const revision = ++addressRevision.current;
+    setAddressBusy(true);
+    setAddressResults([]);
+    setCoordinateStatus("Ищем адрес…");
+    try {
+      const { configured, candidates } = await request<{ configured: boolean; candidates: AddressCandidate[] }>(
+        "/api/registry/geocode", { address_label: lookupAddress, region_id: lookupRegion, id: editedOffice?.id, search: true },
+      );
+      if (revision !== addressRevision.current) return;
+      setAddressResults(candidates);
+      setCoordinateStatus(candidates.length ? "Сверьте номер дома и выберите подходящий адрес."
+        : configured ? "Точных адресов не найдено. Проверьте улицу и номер дома."
+          : "Адресный поиск на сервере не настроен. Можно указать координаты вручную.");
+    } catch (error) {
+      if (revision === addressRevision.current) setCoordinateStatus((error as Error).message);
+    } finally {
+      if (revision === addressRevision.current) setAddressBusy(false);
+    }
+  }
+
   function changeField(key: string, value: string) {
     if (key === "address_label" || key === "region_id") {
       setCoordinates(null);
@@ -428,6 +461,7 @@ function App() {
     }
     if (key === "lat" || key === "lon") {
       setManualCoordinates(true);
+      setChosenAddress(null);
       setForm((current) => ({ ...current, lat: coordinates?.lat ?? current.lat,
         lon: coordinates?.lon ?? current.lon, [key]: value }));
       setCoordinates(null);
@@ -441,6 +475,7 @@ function App() {
     if (!mode) return;
     const version = ++detailRequest.current;
     const payload: Record<string, unknown> = { ...form };
+    if (chosenAddress) payload.geocode_token = chosenAddress.token;
     for (const key of ["area_m2", "heated_area_m2", "floors", "lat", "lon"])
       if (payload[key] === "") payload[key] = null;
     const active = config.fields.filter((f) => !f.archived);
@@ -1028,6 +1063,17 @@ function App() {
               </div>
               {coordinateStatus && <p role="status">{coordinateStatus} {coordinates &&
                 <a href={coordinates.source.url} target="_blank" rel="noreferrer">{coordinates.source.label}</a>}</p>}
+              <button type="button" className="button" disabled={!lookupRegion || lookupAddress.length < 5 || addressBusy}
+                onClick={() => void searchAddress()}>Найти координаты по адресу</button>
+              {addressResults.length > 0 && <ul aria-label="Найденные адреса">{addressResults.map((candidate) => (
+                <li key={candidate.token}><button type="button" className="button" onClick={() => {
+                  setCoordinates(candidate);
+                  setChosenAddress(candidate);
+                  setManualCoordinates(true);
+                  setAddressResults([]);
+                  setCoordinateStatus("Координаты будут сохранены с карточкой.");
+                }}>{candidate.label}</button></li>
+              ))}</ul>}
               {activeFields.length > 0 && (
                 <fieldset>
                   <legend>Дополнительные поля</legend>

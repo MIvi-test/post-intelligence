@@ -1,16 +1,20 @@
 """Preview and apply an attributed batch of working office coordinates."""
 
 from collections import Counter
+import base64
 import csv
 from datetime import date
+from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import hmac
 from io import StringIO
 import json
+import os
 from pathlib import Path
 import re
 from secrets import token_bytes
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from demo.office_registry import OfficeConflict, _normalize
 
@@ -41,6 +45,52 @@ def known_coordinates(address, region_id):
         "url": "https://www.openstreetmap.org/copyright",
         "as_of": "2026-11-30",
     }}
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def address_candidates(address, region_name):
+    """Query the operator-configured Nominatim instance on explicit request."""
+    endpoint = os.environ.get("PEI_NOMINATIM_URL", "").strip().rstrip("/")
+    if not endpoint:
+        return None
+    target = urlsplit(endpoint)
+    if (target.scheme not in {"http", "https"} or not target.hostname or target.username is not None
+            or target.query or target.fragment or any(char.isspace() or char == "\\" for char in endpoint)):
+        raise ValueError("Проверьте адрес геокодера на сервере.")
+    if not isinstance(address, str) or not 5 <= len(address.strip()) <= 360:
+        raise ValueError("Укажите населённый пункт, улицу и номер дома.")
+    query = urlencode({"q": ", ".join(filter(None, (address.strip(), region_name))), "format": "jsonv2",
+                       "addressdetails": 1, "countrycodes": "ru", "accept-language": "ru", "limit": 5})
+    request = Request(f"{endpoint}/search?{query}", headers={"User-Agent": "PostEnergyIntelligence/1.0"})
+    try:
+        with build_opener(ProxyHandler({}), _NoRedirect()).open(request, timeout=4) as response:
+            data = json.loads(response.read(65537))
+    except (OSError, ValueError) as error:
+        raise ValueError("Служба поиска адресов временно недоступна.") from error
+    if not isinstance(data, list):
+        raise ValueError("Служба поиска вернула неожиданный ответ.")
+    candidates = []
+    for row in data[:5]:
+        if not isinstance(row, dict) or not isinstance(row.get("address"), dict) or not row["address"].get("house_number"):
+            continue
+        label = row.get("display_name")
+        if not isinstance(label, str) or not label.strip():
+            continue
+        try:
+            lat, lon = (Decimal(str(row.get(axis))) for axis in ("lat", "lon"))
+            if not all(value.is_finite() for value in (lat, lon)) or abs(lat) > 90 or abs(lon) > 180:
+                continue
+        except InvalidOperation:
+            continue
+        candidates.append({"lat": str(lat), "lon": str(lon), "label": label[:500], "source": {
+            "label": "OpenStreetMap · Nominatim", "url": "https://www.openstreetmap.org/copyright",
+            "as_of": date.today().isoformat(),
+        }})
+    return candidates
 
 
 def _source(value):
@@ -134,6 +184,27 @@ class GeographyImport:
     def __init__(self, registry):
         self.registry = registry
         self._key = token_bytes(32)
+
+    def address_token(self, address, region_id, candidate, actor):
+        data = json.dumps([_address_key(address), region_id, actor, candidate], ensure_ascii=False).encode()
+        return base64.urlsafe_b64encode(data).decode() + "." + hmac.new(self._key, data, sha256).hexdigest()
+
+    def resolve_address_token(self, token, address, region_id, actor):
+        error = "Результат поиска адреса устарел. Повторите поиск или введите координаты вручную."
+        if not isinstance(token, str) or len(token) > 6000 or not isinstance(address, str):
+            raise ValueError(error)
+        try:
+            body, signature = token.split(".", 1)
+            data = base64.urlsafe_b64decode(body)
+            expected = hmac.new(self._key, data, sha256).hexdigest()
+            if not hmac.compare_digest(signature, expected):
+                raise ValueError(error)
+            saved_address, saved_region, saved_actor, candidate = json.loads(data)
+            if (saved_address, saved_region, saved_actor) != (_address_key(address), region_id, actor):
+                raise ValueError(error)
+        except (ValueError, TypeError):
+            raise ValueError(error) from None
+        return candidate
 
     def _response(self, proposals, source, actor):
         counts = {action: 0 for action in ("create", "update", "unchanged", "blocked")}

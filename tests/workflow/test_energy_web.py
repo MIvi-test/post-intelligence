@@ -41,6 +41,39 @@ class WebImportTest(unittest.TestCase):
             self.assertNotIn("geography_source", updated)
             self.assertEqual(updated["source_url"], payload["source_url"])
 
+    def test_external_address_choice_persists_attribution_and_is_bound_to_address(self):
+        candidate = {"lat": "57.6", "lon": "39.8", "label": "Проверяемый адрес",
+                     "source": {"label": "OpenStreetMap · Nominatim", "url": "https://www.openstreetmap.org/copyright",
+                                "as_of": "2026-11-30"}}
+        with DemoArchive(ARCHIVE) as archive:
+            app = WebDemo(archive)
+            self.addCleanup(app.close)
+            payload = {"code": "TEST-OPS-GEOCODE", "name": "Проверка", "region_id": "R01", "address_label": "Улица, 20",
+                       "type": "postal_office"}
+            with patch("demo.energy_web.address_candidates", return_value=[candidate]):
+                result = app.registry_geocode({**payload, "search": True})
+            token = result["candidates"][0]["token"]
+            with self.assertRaises(ValueError):
+                app.create_office({**payload, "address_label": "Улица, 21", "geocode_token": token})
+            office = app.create_office({**payload, "geocode_token": token})["office"]
+            self.assertEqual(office["lat"], candidate["lat"])
+            self.assertEqual(office["geography_source"], candidate["source"])
+
+    def test_archive_estimate_distinguishes_unmetered_water_and_inapplicable_heat(self):
+        with DemoArchive(ARCHIVE) as archive:
+            app = WebDemo(archive)
+            self.addCleanup(app.close)
+            selection = {**MONTHLY, "office_id": "DEMO-OPS-0044", "include_archive_estimate": True}
+            water = app.demo({**selection, "resource": "water"})
+            self.assertEqual(water["reason"], "no_primary_cumulative_meter")
+            estimate = water["archive_estimate"]
+            self.assertEqual(estimate["source"], "synthetic_monthly_charges")
+            self.assertIsNotNone(estimate["current"]["quantity"])
+            self.assertIsNotNone(estimate["comparison"]["variable_charge_rub"]["absolute"])
+            heat = app.demo({**selection, "resource": "heat"})
+            self.assertEqual(heat["reason"], "resource_not_applicable")
+            self.assertIsNone(heat["archive_estimate"])
+
     def test_archive_office_options_include_offices_after_first_registry_page(self):
         office_id = MONTHLY["office_id"]
         registry_rows = [{"id": f"new-office-{index}"} for index in range(500)]

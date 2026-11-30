@@ -419,7 +419,7 @@ paths:
       tags:
         - Реестр
       operationId: geocodeOffice
-      summary: Найти точное совпадение адреса в справочнике координат
+      summary: Найти адрес в справочнике координат или в настроенном геокодере
       requestBody:
         required: true
         content:
@@ -430,6 +430,7 @@ paths:
                 id: {type: string, description: Идентификатор редактируемого ОПС}
                 address_label: {type: string}
                 region_id: {type: string}
+                search: {type: boolean, description: Поиск вариантов во внешнем геокодере по запросу оператора.}
               required: [address_label, region_id]
       responses:
         '200':
@@ -439,6 +440,17 @@ paths:
               schema:
                 type: object
                 properties:
+                  configured: {type: boolean}
+                  candidates:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        label: {type: string}
+                        lat: {type: string}
+                        lon: {type: string}
+                        source: {$ref: '#/components/schemas/GeographySource'}
+                        token: {type: string}
                   match:
                     anyOf:
                       - {type: 'null'}
@@ -2621,6 +2633,7 @@ components:
         timezone: {type: string}
         group_id: {type: string}
         address_label: {type: string}
+        geocode_token: {type: string, description: Токен выбранного адреса из поиска координат.}
         source_url: {type: string}
         schedule: {type: string}
         responsible_role: {type: string}
@@ -2657,6 +2670,7 @@ components:
         timezone: {type: string}
         group_id: {type: string}
         address_label: {type: string}
+        geocode_token: {type: string, description: Токен выбранного адреса из поиска координат.}
         source_url: {type: string}
         schedule: {type: string}
         responsible_role: {type: string}
@@ -2910,6 +2924,7 @@ components:
             reference_start: {type: string, format: date}
             reference_end: {type: string, format: date}
             normalize_daily: {type: boolean}
+            include_archive_estimate: {type: boolean}
           required:
             - mode
             - office_id
@@ -3064,6 +3079,13 @@ components:
         unit: {type: string}
         current: {anyOf: [{type: object}, {type: 'null'}]}
         reference: {anyOf: [{type: object}, {type: 'null'}]}
+        archive_estimate:
+          type: [object, 'null']
+          properties:
+            source: {type: string, const: synthetic_monthly_charges}
+            current: {type: object}
+            reference: {type: object}
+            comparison: {type: object}
         comparison:
           type: object
           properties:

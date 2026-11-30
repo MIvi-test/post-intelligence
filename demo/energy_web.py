@@ -34,7 +34,7 @@ from demo.infrastructure_map import InfrastructureMap
 from demo.navigation import reference_case
 from demo.navigation_archive import ARCHIVE_OFFICES, build_archive_case
 from demo.office_registry import OfficeRegistry
-from demo.geography import GeographyImport, known_coordinates
+from demo.geography import GeographyImport, address_candidates, known_coordinates
 from demo.operations import SCHEDULED, TRANSITIONS, OperationsStore
 from demo.receipt_comparison import ReceiptComparisons
 from demo.road_routing import RoadRouting
@@ -341,7 +341,8 @@ class WebDemo:
     @property
     def offices(self):
         return [{"id": row["id"], "code": row["code"], "name": row["name"], "address_label": row["address_label"],
-                 "region_id": self.archive.offices[row["id"]].region_id, "timezone": self.archive.offices[row["id"]].timezone}
+                 "region_id": self.archive.offices[row["id"]].region_id, "timezone": self.archive.offices[row["id"]].timezone,
+                 "resources": [resource for resource in self.archive.resources if (row["id"], resource) in self.archive.applicability]}
                 for row in self._scoped_offices("energy.read") if row["id"] in self.archive.offices]
 
     def simulation_office_options(self):
@@ -592,9 +593,15 @@ class WebDemo:
                                    geography_source=source)
         return self.office_card(row["id"])
 
-    @staticmethod
-    def _fill_registry_coordinates(changes, current=None):
+    def _fill_registry_coordinates(self, changes, current=None):
+        token = changes.pop("geocode_token", None)
         office = {**(current or {}), **changes}
+        if token:
+            match = self.geography_import.resolve_address_token(
+                token, office.get("address_label"), office.get("region_id"), self._actor_name(),
+            )
+            changes.update(lat=match["lat"], lon=match["lon"])
+            return match["source"]
         keys = ("address_label", "region_id")
         address_changed = current is None or any(office.get(key) != current.get(key) for key in keys)
         if not address_changed:
@@ -611,7 +618,17 @@ class WebDemo:
             self._require("registry.update", self.registry.get(office_id))
         else:
             self._require("registry.create", payload)
-        return {"match": known_coordinates(payload.get("address_label"), payload.get("region_id"))}
+        address, region_id = payload.get("address_label"), payload.get("region_id")
+        if payload.get("search") is True:
+            if not isinstance(region_id, str) or not region_id.strip():
+                raise ValueError("Выберите регион для поиска адреса.")
+            region = self.infrastructure_map.source.region_names.get(region_id)
+            candidates = address_candidates(address, region)
+            return {"configured": candidates is not None, "candidates": [
+                {**candidate, "token": self.geography_import.address_token(address, region_id, candidate, self._actor_name())}
+                for candidate in (candidates or [])
+            ]}
+        return {"match": known_coordinates(address, region_id)}
 
     def office_ledger(self, payload, command="status"):
         office_id = payload["office_id"]

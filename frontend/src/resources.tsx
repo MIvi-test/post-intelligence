@@ -69,6 +69,7 @@ type Report = {
   reference?: Period;
   period?: Period;
   accounting?: Period;
+  archive_estimate?: Pick<Report, "current" | "reference" | "comparison"> & { source: "synthetic_monthly_charges" };
   comparison?: {
     daily_normalized: boolean;
     quantity_unit: string;
@@ -206,6 +207,8 @@ function comparisonRequiresNormalization(selection: Selection) {
 }
 
 function archiveNotice(report: Report, selection: Selection) {
+  if (report.archive_estimate && report.current?.quantity == null && report.reference?.quantity == null)
+    return "Для выбранных дат показаны модельные объёмы и начисления из архива. Показания счётчиков за эти периоды недоступны.";
   const { archive_start, archive_end_exclusive } = report.source;
   const outsideArchive = (start: string, end: string) =>
     Boolean(archive_start && archive_end_exclusive &&
@@ -612,11 +615,15 @@ function App() {
       ...source,
       normalize_daily: source.normalize_daily || comparisonRequiresNormalization(source),
       resource: source.mode === "monthly" ? source.resource : "electricity",
+      include_archive_estimate: source.mode === "monthly",
     };
     try {
       const result = await request<Report>("/api/demo", payload, controller.signal);
       if (stamp === reportVersion.current) {
-        setReport(result);
+        const estimate = result.archive_estimate;
+        const useEstimate = estimate && result.current?.quantity == null && result.reference?.quantity == null;
+        setReport(useEstimate ? { ...result, current: estimate.current, reference: estimate.reference,
+          comparison: estimate.comparison } : { ...result, archive_estimate: undefined });
         setReportSource(payload);
         setNotice(archiveNotice(result, source));
       }
@@ -1074,7 +1081,7 @@ function App() {
         <article className="card metric resources-completeness">
           <div className="metric-label">Полнота показаний</div>
           <div className="metric-number">
-            <strong>{!report ? "—" : account?.quantity == null || comparisonUnavailable ? "Есть пропуски" : "Достаточно"}</strong>
+            <strong>{!report ? "—" : report.archive_estimate ? "Модельные данные" : account?.quantity == null || comparisonUnavailable ? "Есть пропуски" : "Достаточно"}</strong>
           </div>
           <p className="metric-caption">
             {selection.mode === "monthly" ? "Для сравнения двух периодов" : "Для итога за выбранный период"}

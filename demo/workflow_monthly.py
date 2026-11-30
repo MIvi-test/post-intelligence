@@ -170,8 +170,12 @@ def monthly_archive_estimate(archive, office, *, resource, start, end, reference
         "current": current,
         "reference": reference,
         "comparison": {
+            "daily_normalized": normalize_daily,
             "quantity_unit": f"{unit}/day" if normalize_daily else unit,
             "quantity": _difference(current["quantity"], reference["quantity"], days, ref_days),
+            "cost_unit": "RUB/day" if normalize_daily else "RUB",
+            "variable_charge_rub": _difference(current["variable_charge_rub"], reference["variable_charge_rub"], days, ref_days),
+            "tax_basis_matches": None,
         },
     }
 

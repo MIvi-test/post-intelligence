@@ -5,7 +5,7 @@ import { SearchableSelect } from "./entity-search";
 import { officeCalendarDate, periodDays, previousCalendarPeriod, previousYearPeriod, type CalendarPreset } from "./resource-periods";
 import "./home.css";
 
-type Office = { id: string; code?: string; name: string; address_label?: string; region_id: string; timezone: string };
+type Office = { id: string; code?: string; name: string; address_label?: string; region_id: string; timezone: string; resources?: string[] };
 type Consumption = {
   current?: { quantity: string | null; variable_charge_rub: string | null };
   reference?: { quantity: string | null };
@@ -190,6 +190,7 @@ function Home() {
   const inRegion = (item: Office) => !regionIds.length || regionIds.includes(item.region_id);
   const filtered = offices.filter(inRegion);
   const office = filtered.find((item) => item.id === officeId) ?? filtered.find((item) => item.id === archivedOffice) ?? filtered[0];
+  const firstApplicableOffice = filtered.find((item) => item.resources?.includes(resource));
   const scopeOffice = office ?? accessibleOffices.find(inRegion);
   const range = preset === "archive" ? archiveRange : previousCalendarPeriod(officeCalendarDate(scopeOffice?.timezone), preset);
   const reference = previousYearPeriod(range);
@@ -212,7 +213,8 @@ function Home() {
   const resourceUrl = "/resources?" + resourceParams;
   const officeParams = scopeOffice ? "?" + new URLSearchParams({ office_id: scopeOffice.id }) : "";
   const readingsUrl = office ? resourceUrl + "&view=import#reading-import" : scopeOffice ? "/office-energy" + officeParams : "";
-  const estimate = report.data?.archive_estimate;
+  const estimate = report.data?.current?.quantity == null && report.data?.reference?.quantity == null
+    ? report.data?.archive_estimate : undefined;
   const consumption = estimate ?? report.data;
   const chart = consumption?.comparison?.quantity;
   const first = chart?.current ?? null;
@@ -255,7 +257,9 @@ function Home() {
         options={[{ value: "", label: "Все доступные регионы" }, ...regionOptions.map((id) => ({ value: id, label: regionName(id) }))]}
         disabled={!regionOptions.length} />}
       <SearchableSelect label="Отделение для расчёта" value={office?.id ?? ""} onChange={setOfficeId}
-        options={filtered.map((item) => ({ value: item.id, label: item.name, search: [item.code, item.address_label, item.region_id].filter(Boolean).join(" ") }))}
+        options={filtered.map((item) => ({ value: item.id, label: item.resources && !item.resources.includes(resource)
+          ? `${item.name} · ресурс не учитывается` : item.name,
+          search: [item.code, item.address_label, item.region_id].filter(Boolean).join(" ") }))}
         disabled={officeQuery.busy || !filtered.length} />
       <label className="field">Ресурс
         <select value={resource} onChange={(event) => setResource(event.target.value as Resource)}>
@@ -268,6 +272,9 @@ function Home() {
         </select>
       </label>
       {role && readingsUrl && (window.peiCan("energy.import") || (!office && window.peiCan("energy.ledger.write"))) && <a className="button button-primary" href={readingsUrl}>Внести показания</a>}
+      {office?.resources && !office.resources.includes(resource) && firstApplicableOffice && (
+        <button type="button" className="button" onClick={() => setOfficeId(firstApplicableOffice.id)}>Выбрать ОПС с учётом ресурса</button>
+      )}
     </section>
     {officeQuery.error && <LoadError text={"Не удалось загрузить отделения. " + officeQuery.error} retry={officeQuery.retry} />}
     <section className="home-metrics" aria-label="Показатели">
