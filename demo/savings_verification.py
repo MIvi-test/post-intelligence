@@ -2,7 +2,7 @@
 
 import json
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
 from backend.analytics.anomalies import analyze_anomalies
@@ -53,9 +53,15 @@ def _assessment_period(work, history, office, payload):
 
 def _rate(archive, tariff_id):
     tariff = archive.rates.get(tariff_id)
-    if not tariff or tariff.get("vat_mode") not in {"gross", "gross_assumed", "net"} or not tariff.get("unit_rate"):
+    if not tariff or tariff.get("vat_mode") not in {"gross", "gross_assumed", "net"}:
         return None, None
-    return Decimal(tariff["unit_rate"]), tariff["vat_mode"]
+    try:
+        rate = Decimal(str(tariff["unit_rate"]))
+    except (KeyError, InvalidOperation, TypeError, ValueError):
+        return None, None
+    if not rate.is_finite() or rate < 0:
+        return None, None
+    return rate, tariff["vat_mode"]
 
 
 def _synthetic_result(archive, office, resource, intervention, start, end):
@@ -120,7 +126,12 @@ def _month_result(archive, imports, office, resource, intervention, payload):
     start, end = _day(current["start"]), _day(current["end_exclusive"])
     if ref_end > intervention or start <= intervention:
         raise ValueError("Базовый месяц должен закончиться до вмешательства, постпериод — начаться после него.")
-    if ref_start.month != start.month or (ref_end - ref_start) != (end - start):
+    def full_month(left, right):
+        return left.day == 1 and right.day == 1 and (right.year * 12 + right.month) == (left.year * 12 + left.month + 1)
+
+    if (not full_month(ref_start, ref_end) or not full_month(start, end)
+            or ref_start.year == start.year or ref_start.month != start.month
+            or (ref_end - ref_start) != (end - start)):
         raise ValueError("Для сопоставимости выберите одинаковые календарные месяцы разных лет.")
     context = payload.get("comparability_note")
     if not isinstance(context, str) or not context.strip() or len(context) > 600:
@@ -143,6 +154,7 @@ def _month_result(archive, imports, office, resource, intervention, payload):
             "readings": report["source"]["readings"], "tariffs": report["source"]["tariffs"],
             "current_tariff_ids": current_ids, "baseline_tariff_ids": prior_ids,
             "current_rate": current_rate, "baseline_rate": prior_rate,
+            "current_tax_basis": current_basis, "baseline_tax_basis": prior_basis,
         },
         "baseline": {
             "method": "same_calendar_month",

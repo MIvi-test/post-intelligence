@@ -27,6 +27,12 @@ def _quarter(day):
     return start, end
 
 
+def comparable_daily_day(day):
+    """Whether the daily episode rule can assess this observation."""
+    return (day["confidence"] == "validated_historical" and day["observed"] is not None
+            and day["expected"] is not None and day["relative"] is not None)
+
+
 def _case(row, resource, method, start, end, comparable, episodes):
     matching = [{"start": left, "end_exclusive": right} for left, right in episodes if left < end and right > start]
     expects_alert = row["detection_expected"] == "yes"
@@ -93,8 +99,7 @@ def validate_detectors(archive, *, control_year=None):
             series[item.office_id].append(item)
         for row, start, end in targets:
             report = analyze_anomalies(series[row["office_id"]], eval_start, eval_end, policy=policy)
-            count = sum(start <= day["day"] < end and day["confidence"] == "validated_historical"
-                        and day["observed"] is not None and day["expected"] is not None for day in report["days"])
+            count = sum(start <= day["day"] < end and comparable_daily_day(day) for day in report["days"])
             episodes = [(item["start"], item["end"]) for item in report["episodes"]]
             cases.append(_case(row, resource, "daily", start, end, count, episodes))
 

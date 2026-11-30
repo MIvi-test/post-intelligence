@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 
 from backend.analytics.anomalies import AnomalyPolicy, MODEL_VERSION, analyze_anomalies
+from backend.analytics.validation import comparable_daily_day
 
 
 _ZERO = Decimal(0)
@@ -36,7 +37,7 @@ def _assessment_candidates(assessments, scoped_ids, resource, start, end):
         except (KeyError, ValueError):
             continue
         amount = _amount(assessment.get("variable_savings_rub"))
-        if amount is None or not start <= left < right <= end:
+        if not start <= left < right <= end:
             continue
         seen.add(work_id)
         candidates[office_id].append((left, right, assessment, amount))
@@ -61,6 +62,30 @@ def _without_overlaps(candidates):
     return accepted
 
 
+def _savings_total(assessments, archive):
+    totals = defaultdict(lambda: _ZERO)
+    unknown = 0
+    for _, _, assessment, amount in assessments:
+        detail = assessment.get("source_detail") or {}
+        basis = detail.get("current_tax_basis")
+        # Older frozen assessments contain the tariff ID, but not its tax basis.
+        if basis is None:
+            ids = detail.get("current_tariff_ids") or []
+            tariff = getattr(archive, "rates", {}).get(ids[0], {}) if len(ids) == 1 else {}
+            basis = tariff.get("vat_mode")
+        if amount is None or basis not in {"gross", "gross_assumed", "net"}:
+            unknown += 1
+        else:
+            totals[basis] += amount
+    known = next(iter(totals.values())) if len(totals) == 1 else None
+    return {
+        "assessed_savings_rub": known if assessments and not unknown and len(totals) == 1 else None,
+        "assessed_savings_known_rub": known,
+        "assessed_savings_by_tax_basis": dict(totals),
+        "unpriced_assessments": unknown,
+    }
+
+
 def _office_cost(analysis, days):
     episodes = [
         {**episode, "baseline": analysis["training"], "validation": analysis["validation"]}
@@ -68,10 +93,7 @@ def _office_cost(analysis, days):
     ] if analysis else []
     priced = [episode["estimated_cost_rub"] for episode in episodes if episode["estimated_cost_rub"] is not None]
     model_cost_known = sum(priced, _ZERO)
-    comparable = sum(
-        day["observed"] is not None and day["confidence"] == "validated_historical"
-        for day in analysis["days"]
-    ) if analysis else 0
+    comparable = sum(comparable_daily_day(day) for day in analysis["days"]) if analysis else 0
     complete = comparable == days and len(priced) == len(episodes)
     return {
         "applicable": analysis is not None,
@@ -106,21 +128,22 @@ def build_financial_screen(archive, points, resource, start, end, assessments, *
     costs = load_costs(*cost_args) if load_costs else calculate_archive_costs(archive, *cost_args)
     candidates = _assessment_candidates(assessments, scoped, resource, start, end)
     rows = []
+    all_accepted = []
     for office_id, point in scoped.items():
         accepted = _without_overlaps(candidates[office_id])
+        all_accepted.extend(accepted)
         rows.append({
             **costs[office_id],
             "id": office_id,
             "name": point.get("name", office_id),
             "assessments": [item[2] for item in accepted],
             "excluded_overlapping_assessments": len(candidates[office_id]) - len(accepted),
-            "assessed_savings_rub": sum((item[3] for item in accepted), _ZERO) if accepted else None,
+            **_savings_total(accepted, archive),
         })
 
     model_rows = [row for row in rows if row["applicable"]]
     complete = bool(model_rows) and all(row["model_cost_rub"] is not None for row in model_rows)
     known_cost = sum((row["model_cost_known_rub"] for row in model_rows), _ZERO)
-    savings = [row["assessed_savings_rub"] for row in rows if row["assessed_savings_rub"] is not None]
     return {
         "resource": resource,
         "unit": archive.resources[resource],
@@ -131,7 +154,7 @@ def build_financial_screen(archive, points, resource, start, end, assessments, *
         "summary": {
             "model_cost_rub": known_cost if complete else None,
             "model_cost_known_rub": known_cost,
-            "assessed_savings_rub": sum(savings, _ZERO) if savings else None,
+            **_savings_total(all_accepted, archive),
             "assessed_works": sum(len(row["assessments"]) for row in rows),
             "comparable_days": sum(row["comparable_days"] for row in rows),
             "eligible_days": sum(row["eligible_days"] for row in rows),

@@ -53,10 +53,17 @@ class EnergyWorkflowTest(unittest.TestCase):
         self.assertEqual(quarter["status"], "available")
         self.assertEqual(quarter["current"]["quantity"], Decimal("2125.354368"))
         self.assertEqual(quarter["reference"]["quantity"], Decimal("1818.481512"))
+        self.assertEqual(quarter["comparison"]["cost_unit"], "RUB")
+        self.assertTrue(quarter["comparison"]["tax_basis_matches"])
+        self.assertEqual(quarter["comparison"]["variable_charge_rub"]["absolute"],
+                         quarter["current"]["variable_charge_rub"] - quarter["reference"]["variable_charge_rub"])
         self.assertEqual(year["status"], "available")
         self.assertEqual(year["comparison"]["quantity_unit"], "kWh/day")
+        self.assertEqual(year["comparison"]["cost_unit"], "RUB/day")
         self.assertEqual(year["comparison"]["quantity"]["current"], year["current"]["quantity"] / 365)
         self.assertEqual(year["comparison"]["quantity"]["reference"], year["reference"]["quantity"] / 366)
+        self.assertEqual(year["comparison"]["variable_charge_rub"]["absolute"],
+                         year["current"]["variable_charge_rub"] / 365 - year["reference"]["variable_charge_rub"] / 366)
 
     def test_missing_hourly_data_yields_measurement_request(self):
         with DemoArchive(ARCHIVE) as archive:

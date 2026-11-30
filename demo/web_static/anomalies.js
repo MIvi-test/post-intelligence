@@ -6,6 +6,7 @@ const status = document.getElementById("diagnosis-status");
 const results = document.getElementById("diagnosis-results");
 const submit = form.querySelector("button");
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
+const percent = new Intl.NumberFormat("ru-RU", { style: "percent", maximumFractionDigits: 2, signDisplay: "exceptZero" });
 const units = { kWh: "кВт·ч", Gcal: "Гкал", m3: "м³" };
 let diagnosisRequest = 0;
 let hasOffices = false;
@@ -64,6 +65,18 @@ function render(card, selection) {
   return item;
 }
 
+function renderWarmDiagnostic(diagnostic) {
+  const card = node("section", "", "card registry-card");
+  card.append(
+    node("h2", "Электричество в тёплые рабочие дни"),
+    node("p", "Сопоставимых дней · " + diagnostic.count + ". Общий расход " + number.format(diagnostic.observed)
+      + " кВт·ч, база " + number.format(diagnostic.expected) + " кВт·ч."
+      + (diagnostic.relative_residual == null ? "" : " Отклонение " + percent.format(diagnostic.relative_residual) + ".")),
+    node("p", "Это справочный показатель по общему вводу. Чтобы проверить работу кондиционера, нужны замеры на его линии и данные о режиме работы."),
+  );
+  return card;
+}
+
 form.addEventListener("input", () => {
   diagnosisRequest += 1;
   results.replaceChildren();
@@ -88,7 +101,10 @@ form.addEventListener("submit", async (event) => {
       low_confidence: "Истории для надёжной оценки недостаточно.",
       available: analysis.episodes?.length ? "Обнаружено эпизодов " + analysis.episodes.length : "Эпизоды не обнаружены.",
     }[analysis.status];
-    results.replaceChildren(...data.recommendations.map((card) => render(card, selection)));
+    const cards = data.recommendations.map((card) => render(card, selection));
+    if (analysis.warm_open_day_diagnostic?.count > 0)
+      cards.unshift(renderWarmDiagnostic(analysis.warm_open_day_diagnostic));
+    results.replaceChildren(...cards);
   } catch (error) {
     if (version === diagnosisRequest) status.textContent = error.message;
   } finally {

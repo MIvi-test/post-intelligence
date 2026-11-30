@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { init, watchChartPalette } from "./charts";
 import { SearchableSelect } from "./entity-search";
 import {
+  calendarMonthContaining,
   isCalendarDate,
   officeCalendarDate,
   periodDays,
@@ -54,6 +55,12 @@ type Recommendation = {
   action: { summary: string; checks: string[] };
   evidence?: { tariff_ids: string[] }[];
 };
+type ComparisonValues = {
+  current: string | null;
+  reference: string | null;
+  absolute: string | null;
+  relative: string | null;
+};
 type Report = {
   mode: "monthly" | "hourly";
   resource?: string;
@@ -65,7 +72,10 @@ type Report = {
   comparison?: {
     daily_normalized: boolean;
     quantity_unit: string;
-    quantity: { current: string | null; reference: string | null; relative: number | null };
+    quantity: ComparisonValues;
+    variable_charge_rub: ComparisonValues;
+    cost_unit: "RUB" | "RUB/day";
+    tax_basis_matches: boolean | null;
   };
   analytics?: {
     days: {
@@ -125,6 +135,7 @@ const fmt = (v: string | number | null | undefined, digits = 2) =>
   v == null || v === "" || !Number.isFinite(Number(v))
     ? "—"
     : Number(v).toLocaleString("ru-RU", { maximumFractionDigits: digits });
+const signedMoney = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2, signDisplay: "exceptZero" });
 const shortDate = new Intl.DateTimeFormat("ru-RU", { timeZone: "UTC" });
 const displayDate = (date: string) => shortDate.format(new Date(date));
 const displayPeriod = (start: string, end: string) =>
@@ -257,10 +268,12 @@ function encodeFile(
 }
 function ReportTable({ report, selection }: { report: Report; selection: Selection }) {
   const monthly = report.mode === "monthly";
+  const normalized = monthly && report.comparison?.daily_normalized;
   const quantityUnit = unit(report.comparison?.quantity_unit || report.unit || "kWh");
+  const cost = report.comparison?.variable_charge_rub;
   const rows = [
-    { label: "Выбранный период", row: report.current, compared: report.comparison?.quantity.current },
-    { label: "Период сравнения", row: report.reference, compared: report.comparison?.quantity.reference },
+    { label: "Выбранный период", row: report.current, compared: report.comparison?.quantity.current, dailyCost: cost?.current },
+    { label: "Период сравнения", row: report.reference, compared: report.comparison?.quantity.reference, dailyCost: cost?.reference },
   ];
   return (
     <details className="resources-chart-data">
@@ -272,11 +285,12 @@ function ReportTable({ report, selection }: { report: Report; selection: Selecti
               <th scope="col">{monthly ? "Период (конец не включён)" : "Дата"}</th>
               <th scope="col" className="numeric">Расход, {quantityUnit}</th>
               <th scope="col" className="numeric">{monthly ? "Переменная часть, ₽" : `База, ${quantityUnit}`}</th>
+              {normalized && <th scope="col" className="numeric">Переменная часть, ₽/день</th>}
               {monthly && <th scope="col">Тарифы</th>}
             </tr>
           </thead>
           <tbody>
-            {monthly ? rows.map(({ label, row, compared }, index) => {
+            {monthly ? rows.map(({ label, row, compared, dailyCost }, index) => {
               const fallbackStart = index === 0 ? selection.start : selection.reference_start;
               const fallbackEnd = index === 0 ? selection.end : selection.reference_end;
               return (
@@ -284,6 +298,7 @@ function ReportTable({ report, selection }: { report: Report; selection: Selecti
                   <th scope="row">{label}<br />{displayPeriod(row?.start ?? fallbackStart, row?.end_exclusive ?? fallbackEnd)}</th>
                   <td className="numeric">{fmt(report.comparison?.daily_normalized ? compared : row?.quantity)}</td>
                   <td className="numeric">{fmt(row?.variable_charge_rub)}</td>
+                  {normalized && <td className="numeric">{fmt(dailyCost)}</td>}
                   <td>{row?.tariff_ids?.join(", ") || "—"}</td>
                 </tr>
               );
@@ -550,7 +565,28 @@ function App() {
       void loadHistory(next.office_id);
   }
   function changeMode(mode: Selection["mode"]) {
-    if (selection.mode !== mode) update({ ...selection, mode });
+    if (selection.mode === mode) return;
+    if (mode === "hourly") {
+      update({ ...selection, mode });
+      return;
+    }
+    let { start, end, reference_start, reference_end } = selection;
+    const invalidCurrent = periodError(start, end, mode);
+    if (invalidCurrent) {
+      const defaults = archiveSelection(mode);
+      const month = isCalendarDate(start) ? calendarMonthContaining(start) : defaults;
+      ({ start, end } = periodError(month.start, month.end, mode) ? defaults : month);
+    }
+    if (invalidCurrent || periodError(reference_start, reference_end, mode)) {
+      const previous = previousYearPeriod({ start, end });
+      if (periodError(previous.start, previous.end, mode)) {
+        ({ reference_start, reference_end } = archiveSelection(mode));
+      } else {
+        reference_start = previous.start;
+        reference_end = previous.end;
+      }
+    }
+    update({ ...selection, mode, start, end, reference_start, reference_end });
   }
 
   function usePreset(preset: CalendarPreset) {
@@ -772,6 +808,8 @@ function App() {
     signal = report?.recommendations?.find((c) => c.status === "potential"),
     errors = preview?.issues.some((i) => i.severity === "error"),
     office = offices.find((o) => o.id === selection.office_id);
+  const costDelta = report?.comparison?.variable_charge_rub?.absolute;
+  const costUnit = report?.comparison?.cost_unit === "RUB/day" ? "₽/день" : "₽";
   return (
     <>
       <section className="page-header" id="overview">
@@ -940,7 +978,7 @@ function App() {
               />
               Сравнивать среднее за день
             </label>
-            {requiresNormalization && <p className="empty-message">Периоды разной длины сравниваются по среднему расходу за день.</p>}
+            {requiresNormalization && <p className="empty-message">Для периодов разной длины сравниваются средние расход и переменное начисление за день.</p>}
           </details>
         )}
       </form>
@@ -997,6 +1035,14 @@ function App() {
                 ? `Переменная часть · в периоде сравнения ${fmt(report.reference.variable_charge_rub)} ₽`
                 : "Переменная часть"}
           </p>
+          {costDelta != null && (
+            <p className="metric-caption">
+              Изменение к периоду сравнения · {signedMoney.format(Number(costDelta))} {costUnit}
+            </p>
+          )}
+          {report?.comparison?.tax_basis_matches === false && (
+            <p className="metric-caption">Для сравнения начислений нужна единая база НДС.</p>
+          )}
         </article>
         <article className="card metric">
           <div className="metric-label">
@@ -1009,7 +1055,7 @@ function App() {
               {selection.mode === "monthly"
                 ? report?.comparison?.quantity.relative == null
                   ? "—"
-                  : `${fmt(report.comparison.quantity.relative * 100, 1)}%`
+                  : `${fmt(Number(report.comparison.quantity.relative) * 100, 1)}%`
                 : fmt(signal?.observation.excess)}
             </strong>
             <span>

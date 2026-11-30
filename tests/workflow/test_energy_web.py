@@ -20,7 +20,7 @@ class WebImportTest(unittest.TestCase):
     def test_archive_office_options_include_offices_after_first_registry_page(self):
         office_id = MONTHLY["office_id"]
         registry_rows = [{"id": f"new-office-{index}"} for index in range(500)]
-        registry_rows.append({"id": office_id, "name": "Archive office"})
+        registry_rows.append({"id": office_id, "code": "0012", "name": "Archive office", "address_label": "Archive address"})
 
         def page(*, limit, offset=0, **scope):
             return registry_rows[offset:offset + limit]
@@ -31,6 +31,8 @@ class WebImportTest(unittest.TestCase):
                 with patch.object(app.registry, "list_offices", side_effect=page):
                     options = app.simulation_office_options()
                 self.assertEqual([office["id"] for office in options["offices"]], [office_id])
+                self.assertEqual(options["offices"][0]["code"], "0012")
+                self.assertEqual(options["offices"][0]["address_label"], "Archive address")
             finally:
                 app.close()
 

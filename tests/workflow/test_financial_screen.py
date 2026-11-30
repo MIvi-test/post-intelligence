@@ -3,7 +3,7 @@ from decimal import Decimal
 from unittest import TestCase
 from unittest.mock import patch
 
-from demo.financial_screen import build_financial_screen
+from demo.financial_screen import _office_cost, _savings_total, build_financial_screen
 
 
 class Archive:
@@ -23,13 +23,14 @@ class Archive:
 
 def assessment(work, start, end, amount, **overrides):
     return {"office_id": "a", "work_id": work, "resource": "electricity", "status": "assessed",
-            "source": "approved_import", "start": start, "end": end, "variable_savings_rub": amount, **overrides}
+            "source": "approved_import", "start": start, "end": end, "variable_savings_rub": amount,
+            "source_detail": {"current_tax_basis": "gross"}, **overrides}
 
 
 class FinancialScreenTests(TestCase):
     def test_scoped_signed_assessments_and_known_cost_with_incomplete_coverage(self):
         analysis = {
-            "days": [{"observed": 1, "confidence": "validated_historical"}],
+            "days": [{"observed": 11, "expected": 10, "relative": Decimal("0.1"), "confidence": "validated_historical"}],
             "episodes": [{"estimated_cost_rub": Decimal("11")}, {"estimated_cost_rub": None}],
             "training": {}, "validation": {},
         }
@@ -48,5 +49,46 @@ class FinancialScreenTests(TestCase):
         self.assertEqual(summary["assessed_works"], 1)
         self.assertEqual(summary["excluded_overlapping_assessments"], 2)
         self.assertIsNone(summary["model_cost_rub"])
+        self.assertEqual(summary["comparable_days"], 1)
         self.assertEqual(summary["model_cost_known_rub"], Decimal("11"))
         self.assertEqual(len(result["offices"]), 1)
+
+    def test_zero_baseline_cannot_count_as_comparable_for_financial_total(self):
+        analysis = {
+            "days": [{"observed": 10, "expected": 0, "relative": None, "confidence": "validated_historical"}],
+            "episodes": [],
+        }
+        result = _office_cost(analysis, 1)
+        self.assertEqual(result["comparable_days"], 0)
+        self.assertIsNone(result["model_cost_rub"])
+
+    def test_unpriced_assessment_and_mixed_tax_bases_do_not_produce_complete_total(self):
+        items = [
+            assessment("1", "2024-01-01", "2024-02-01", "10"),
+            assessment("2", "2024-02-01", "2024-03-01", None),
+            assessment("3", "2024-03-01", "2024-04-01", "-4",
+                       source_detail={"current_tax_basis": "net"}),
+        ]
+        costs = lambda *args: {"a": {"applicable": False, "model_cost_rub": None,
+                                      "model_cost_known_rub": Decimal(0), "comparable_days": 0,
+                                      "eligible_days": 0, "episodes": []}}
+        result = build_financial_screen(Archive(), [{"id": "a"}], "electricity",
+                                        date(2024, 1, 1), date(2024, 4, 1), items, load_costs=costs)
+        summary = result["summary"]
+        self.assertIsNone(summary["assessed_savings_rub"])
+        self.assertIsNone(summary["assessed_savings_known_rub"])
+        self.assertEqual(summary["assessed_savings_by_tax_basis"], {"gross": Decimal(10), "net": Decimal(-4)})
+        self.assertEqual(summary["unpriced_assessments"], 1)
+        self.assertEqual(summary["assessed_works"], 3)
+
+    def test_legacy_basis_and_incomplete_subtotal(self):
+        archive = Archive()
+        archive.rates = {"t": {"vat_mode": "gross"}}
+        entries = [
+            (None, None, {"source_detail": {"current_tariff_ids": ["t"]}}, Decimal("-5")),
+            (None, None, {"source_detail": {}}, None),
+        ]
+        result = _savings_total(entries, archive)
+        self.assertIsNone(result["assessed_savings_rub"])
+        self.assertEqual(result["assessed_savings_known_rub"], Decimal("-5"))
+        self.assertEqual(result["unpriced_assessments"], 1)
