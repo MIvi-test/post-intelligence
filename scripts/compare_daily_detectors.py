@@ -10,11 +10,28 @@ from pathlib import Path
 
 from backend.analytics.archive import DemoArchive
 from backend.analytics.anomalies import analyze_anomalies
+from backend.analytics.validation import comparable_daily_day
 
 ARCHIVE = Path('dataset/pei-demo-2026q3-v1.zip')
 PERIODS = [(date(2025, 7, 1), date(2025, 10, 1)),
            (date(2026, 1, 1), date(2026, 4, 1)),
            (date(2026, 7, 1), date(2026, 10, 1))]
+
+
+def summarize_coverage(reports, start, end):
+    """Separate absence of an alert from absence of comparable observations."""
+    expected_days = (end - start).days
+    counts = [sum(comparable_daily_day(day) for day in report['days']) for report in reports]
+    return {
+        'comparable_days': sum(counts),
+        'expected_days': expected_days * len(reports),
+        'full_coverage_offices': sum(count == expected_days for count in counts),
+        'incomplete_coverage_offices': sum(count < expected_days for count in counts),
+        'no_episode_full_coverage': sum(not report['episodes'] and count == expected_days
+                                        for report, count in zip(reports, counts)),
+        'no_episode_incomplete_coverage': sum(not report['episodes'] and count < expected_days
+                                              for report, count in zip(reports, counts)),
+    }
 
 
 def main():
@@ -47,7 +64,8 @@ def main():
                         results.append({'period': [str(start), str(end)], 'version': version, 'group': group,
                                         'offices': len(members), 'available': sum(r['status'] == 'available' for r in reports),
                                         'offices_with_episode': sum(bool(r['episodes']) for r in reports),
-                                        'episodes': sum(len(r['episodes']) for r in reports)})
+                                        'episodes': sum(len(r['episodes']) for r in reports),
+                                        **summarize_coverage(reports, start, end)})
                     for office, resource in [('DEMO-OPS-0012', 'electricity'), ('DEMO-OPS-0015', 'water'), ('DEMO-OPS-0017', 'electricity')]:
                         r = detector(series[office, resource], start, end)
                         results.append({'period': [str(start), str(end)], 'version': version, 'office': office,

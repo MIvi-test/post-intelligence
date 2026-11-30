@@ -2,6 +2,7 @@ from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal as D
 from unittest import TestCase
+from unittest.mock import Mock
 
 from backend.analytics.anomalies import AnomalyPolicy, analyze_anomalies
 from backend.analytics.model import Observation
@@ -77,3 +78,32 @@ class AnomalyTests(TestCase):
         self.assertEqual(diagnostic["observed"], D(2))
         self.assertEqual(diagnostic["interpretation"], "descriptive_only_not_an_alert_or_cause")
         self.assertEqual(result["episodes"], [])
+
+    def test_nonfinite_temperature_is_not_a_warm_day(self):
+        history = [replace(sample(JANUARY + index * DAY, 0), resource="electricity", unit="kWh",
+                           temperature_c=None) for index in range(35)]
+        start = JANUARY + 35 * DAY
+        current = [replace(history[0], day=start + i * DAY, temperature_c=value)
+                   for i, value in enumerate((D("NaN"), D("Infinity"), D(24)))]
+        result = analyze_anomalies(history + current, start, start + 3 * DAY)
+        self.assertEqual(result["warm_open_day_diagnostic"]["count"], 1)
+
+    def test_web_diagnosis_preserves_descriptive_evidence(self):
+        from demo.energy_web import WebDemo
+
+        start = JANUARY + 35 * DAY
+        history = [replace(sample(JANUARY + index * DAY, 0), resource="electricity", unit="kWh",
+                           temperature_c=D(24)) for index in range(35)]
+        current = [replace(history[0], day=start, quantity=D(2))]
+        office = Mock()
+        archive = Mock(start=JANUARY, end=start + DAY, offices={"A": office},
+                       manifest={"dataset_id": "synthetic"})
+        archive.applicable.return_value = {"A"}
+        archive.daily.return_value = history + current
+        app = Mock(archive=archive)
+        app._work_range.return_value = (start, start + DAY)
+        result = WebDemo.daily_diagnosis(app, {"office_id": "A", "resource": "electricity"})
+        self.assertEqual(result["analysis"]["warm_open_day_diagnostic"]["count"], 1)
+        self.assertEqual(result["analysis"]["warm_open_day_diagnostic"]["interpretation"],
+                         "descriptive_only_not_an_alert_or_cause")
+        self.assertEqual(result["analysis"]["episodes"], [])

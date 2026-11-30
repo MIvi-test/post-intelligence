@@ -285,7 +285,7 @@ def analyze_anomalies(
                      and excess > validation["upper_residual_p90"] and _is_significant(excess, cost, policy))
         if (scope[1] == "electricity" and method == "weather_adjusted" and observed is not None
                 and expected is not None and row.temperature_c is not None
-                and row.temperature_c >= 21 and _nonnegative(row.open_hours) and row.open_hours > 0):
+                and Decimal(row.temperature_c).is_finite() and row.temperature_c >= 21 and _nonnegative(row.open_hours) and row.open_hours > 0):
             warm_residuals.append((observed, expected))
         scored["threshold_exceeded"] = candidate
         days.append(scored)
