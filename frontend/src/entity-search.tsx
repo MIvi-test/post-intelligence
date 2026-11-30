@@ -5,25 +5,19 @@ type Option = { value: string; label: string; search?: string };
 
 type SearchableSelectProps = {
   label: string;
-  value: string;
-  onChange: (value: string) => void;
   options: readonly Option[];
   placeholder?: string;
   disabled?: boolean;
   id?: string;
-};
+} & (
+  | { multiple?: false; value: string; onChange: (value: string) => void }
+  | { multiple: true; value: readonly string[]; onChange: (value: string[]) => void }
+);
 
 const normalize = (text: string) => text.toLocaleLowerCase("ru").replaceAll("ё", "е");
 
-export function SearchableSelect({
-  label,
-  value,
-  onChange,
-  options,
-  placeholder = "Введите название или код",
-  disabled,
-  id,
-}: SearchableSelectProps) {
+export function SearchableSelect(props: SearchableSelectProps) {
+  const { label, options, placeholder = "Введите название или код", disabled, id } = props;
   const generatedId = useId();
   const controlId = id ?? generatedId;
   const listId = controlId + "-options";
@@ -43,6 +37,12 @@ export function SearchableSelect({
     : options;
   const active = matches[activeIndex];
   const activeId = active ? `${listId}-${activeIndex}` : undefined;
+  const isSelected = (value: string) => props.multiple
+    ? value ? props.value.includes(value) : props.value.length === 0
+    : props.value === value;
+  const selectedLabel = props.multiple
+    ? props.value.length > 1 ? `Выбрано: ${props.value.length}` : options.find((option) => isSelected(option.value))?.label
+    : options.find((option) => isSelected(option.value))?.label ?? props.value;
 
   useEffect(() => {
     if (open) input.current?.focus();
@@ -57,7 +57,7 @@ export function SearchableSelect({
   }, [disabled]);
 
   function show(last = false) {
-    const selected = options.findIndex((option) => option.value === value);
+    const selected = options.findIndex((option) => isSelected(option.value));
     setQuery("");
     setActiveIndex(selected >= 0 ? selected : last ? options.length - 1 : 0);
     setOpen(true);
@@ -69,8 +69,15 @@ export function SearchableSelect({
   }
 
   function choose(option: Option) {
-    close(true);
-    if (value !== option.value) onChange(option.value);
+    if (props.multiple) {
+      const { value } = option;
+      props.onChange(!value ? [] : isSelected(value)
+        ? props.value.filter((selected) => selected !== value)
+        : [...props.value, value]);
+    } else {
+      close(true);
+      if (props.value !== option.value) props.onChange(option.value);
+    }
   }
 
   return (
@@ -103,7 +110,7 @@ export function SearchableSelect({
           }
         }}
       >
-        <span id={valueId}>{options.find((option) => option.value === value)?.label ?? (value || "Выбрать")}</span>
+        <span id={valueId}>{selectedLabel || "Выбрать"}</span>
         <span className="entity-search-arrow" aria-hidden="true" />
       </button>
       {open && (
@@ -144,17 +151,18 @@ export function SearchableSelect({
               }
             }}
           />
-          <ul className="entity-search-options" id={listId} role="listbox" aria-labelledby={labelId}>
+          <ul className="entity-search-options" id={listId} role="listbox" aria-labelledby={labelId} aria-multiselectable={props.multiple || undefined}>
             {matches.map((option, index) => (
               <li
                 key={option.value}
                 id={`${listId}-${index}`}
                 role="option"
-                aria-selected={option.value === value}
+                aria-selected={isSelected(option.value)}
                 data-active={index === activeIndex}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(option)}
               >
+                {props.multiple && <span className="entity-search-check" aria-hidden="true">{isSelected(option.value) ? "✓" : ""}</span>}
                 {option.label}
               </li>
             ))}

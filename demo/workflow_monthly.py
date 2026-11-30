@@ -129,6 +129,53 @@ def _difference(value, reference, factor, reference_factor):
     return {"current": current, "reference": prior, "absolute": absolute, "relative": relative}
 
 
+def monthly_archive_estimate(archive, office, *, resource, start, end, reference_start,
+                             reference_end, normalize_daily):
+    """Read modeled monthly charges separately from the cumulative registers."""
+    if "charges.csv" not in archive.archive.namelist() or not archive.applicable(resource, [office]):
+        return None
+
+    periods = ((start, end), (reference_start, reference_end))
+    first = min(left for left, _ in periods).isoformat()
+    last = max(right for _, right in periods).isoformat()
+    rows = {
+        row["period_start"]: row for row in archive_rows(archive, "charges")
+        if row["office_id"] == office.id and row["resource"] == resource
+        and first <= row["period_start"] < last
+    }
+
+    def totals(left, right):
+        quantity = charge = Decimal(0)
+        charge_known = True
+        while left < right:
+            following = date(left.year + (left.month == 12), left.month % 12 + 1, 1)
+            row = rows.get(left.isoformat())
+            if not row or row["period_end"] != following.isoformat() or not row["quantity"]:
+                return {"quantity": None, "variable_charge_rub": None}
+            quantity += Decimal(row["quantity"])
+            if row["amount_gross"]:
+                charge += Decimal(row["amount_gross"])
+            else:
+                charge_known = False
+            left = following
+        return {"quantity": quantity, "variable_charge_rub": charge if charge_known else None}
+
+    current, reference = (totals(left, right) for left, right in periods)
+    if current["quantity"] is None and reference["quantity"] is None:
+        return None
+    days, ref_days = ((right - left).days if normalize_daily else 1 for left, right in periods)
+    unit = archive.resources[resource]
+    return {
+        "source": "synthetic_monthly_charges",
+        "current": current,
+        "reference": reference,
+        "comparison": {
+            "quantity_unit": f"{unit}/day" if normalize_daily else unit,
+            "quantity": _difference(current["quantity"], reference["quantity"], days, ref_days),
+        },
+    }
+
+
 def prepare_monthly(
     store: ResourceStore,
     archive: DemoArchive,

@@ -85,6 +85,13 @@ ul.map-legend {
 .analytic-viewport[data-zoomed="true"] {
   overflow: auto;
   overscroll-behavior: contain;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+.analytic-viewport[data-dragging="true"],
+.analytic-viewport[data-dragging="true"] .map-marker {
+  cursor: grabbing;
 }
 .analytic-viewport .map-canvas {
   height: 100%;
