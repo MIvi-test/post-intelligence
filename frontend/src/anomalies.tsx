@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { SearchableSelect } from "./entity-search";
 
 const resources = {
   electricity: "Электричество",
@@ -17,7 +18,10 @@ type Selection = {
   start: string;
   end: string;
 };
-type Options = { offices: { id: string; name: string }[]; date_max: string };
+type Options = {
+  offices: { id: string; name: string; region_id: string }[];
+  date_max: string;
+};
 type Recommendation = {
   id: string;
   action: { summary: string; checks?: string[] };
@@ -269,7 +273,7 @@ function Anomalies() {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!busy) void diagnose(selection);
+    if (!busy && selection.office_id) void diagnose(selection);
   }
 
   return (
@@ -286,23 +290,17 @@ function Anomalies() {
           className="registry-edit-grid"
           onSubmit={submit}
         >
-          <label className="field">
-            Отделение
-            <select
-              name="office_id"
-              required
-              value={selection.office_id}
-              onChange={(event) =>
-                updateSelection("office_id", event.target.value)
-              }
-            >
-              {offices.map((office) => (
-                <option key={office.id} value={office.id}>
-                  {office.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SearchableSelect
+            label="Отделение"
+            value={selection.office_id}
+            disabled={offices.length === 0}
+            onChange={(value) => updateSelection("office_id", value)}
+            options={offices.map((office) => ({
+              value: office.id,
+              label: office.name,
+              search: office.region_id,
+            }))}
+          />
           <label className="field">
             Ресурс
             <select
