@@ -129,6 +129,40 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+  /api/copilot/model-settings/check:
+    post:
+      tags: [ИИ-помощник]
+      summary: Проверить наличие указанной модели в Ollama
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [endpoint, model]
+              properties:
+                endpoint: {type: string}
+                model: {type: string}
+      responses:
+        '200':
+          description: Ollama вернул описание модели
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [endpoint, model]
+                properties:
+                  endpoint: {type: string}
+                  model: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '502':
+          description: Модель отсутствует или Ollama недоступна
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/copilot/history:
     get:
       tags: [ИИ-помощник]

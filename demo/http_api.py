@@ -2,8 +2,10 @@
 
 from decimal import DecimalException
 from functools import lru_cache, partial
+from http.client import HTTPException
 from io import BytesIO
 from time import monotonic
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 import argparse
 import csv
@@ -146,7 +148,7 @@ def create_app(web, public_origin=None, *, metrics=None):
             error = "Не удалось получить список моделей. Проверьте адрес и доступность сервиса."
         return {"endpoint": model.endpoint, "model": model.model, "models": models, "error": error}
 
-    def save_model_settings(_, payload):
+    def model_from_payload(_, payload):
         web._require("access.manage")
         endpoint = payload["endpoint"]
         model_name = payload["model"]
@@ -155,7 +157,21 @@ def create_app(web, public_origin=None, *, metrics=None):
         endpoint, model_name = endpoint.strip(), model_name.strip()
         if not endpoint or not model_name or len(endpoint) > 500 or len(model_name) > 200:
             raise ValueError("Укажите адрес и название модели.")
-        model = CopilotModel(endpoint, model_name)
+        return CopilotModel(endpoint, model_name)
+
+    async def check_model_settings(_, __, model):
+        try:
+            await anyio.to_thread.run_sync(model.check)
+        except HTTPError as error:
+            if error.code == 404:
+                return _reject(502, "Ollama не нашёл модель. Проверьте её имя и адрес сервера.")
+            return _reject(502, "Ollama отклонил запрос. Проверьте адрес и доступность сервиса.")
+        except (OSError, HTTPException, ValueError, TypeError, RecursionError):
+            return _reject(502, "Не удалось проверить модель. Проверьте адрес и доступность Ollama.")
+        return _json({"endpoint": model.endpoint, "model": model.model})
+
+    def save_model_settings(request, payload):
+        model = model_from_payload(request, payload)
         with web.database.connect() as connection:
             connection.execute("""INSERT INTO copilot_model_settings (singleton, endpoint, model)
                 VALUES (TRUE, %s, %s) ON CONFLICT (singleton) DO UPDATE
@@ -312,6 +328,8 @@ def create_app(web, public_origin=None, *, metrics=None):
         max_body=8192, after=finish_copilot)
     add("/api/copilot/model-settings", "GET", model_settings)
     add("/api/copilot/model-settings", "POST", save_model_settings, max_body=2048)
+    add("/api/copilot/model-settings/check", "POST", model_from_payload,
+        max_body=2048, after=check_model_settings)
     add("/api/copilot/history", "GET", lambda _: history.list())
     add("/api/copilot/history/clear", "POST", lambda _, __: history.clear(), max_body=1024)
 

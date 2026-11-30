@@ -9,7 +9,7 @@ export function CopilotModelSettings() {
   const [settings, setSettings] = useState<ModelSettings>();
   const [endpoint, setEndpoint] = useState("");
   const [model, setModel] = useState("");
-  const [operation, setOperation] = useState<"load" | "refresh" | "save">();
+  const [operation, setOperation] = useState<"load" | "refresh" | "save" | "check">();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
@@ -28,7 +28,7 @@ export function CopilotModelSettings() {
     };
   }, []);
 
-  async function update(action: "load" | "refresh" | "save") {
+  async function update(action: "load" | "refresh" | "save" | "check") {
     if (pending.current) return;
     const controller = new AbortController();
     pending.current = controller;
@@ -36,12 +36,16 @@ export function CopilotModelSettings() {
     setError("");
     setNotice("");
     try {
-      const result = await request<Partial<ModelSettings>>(settingsPath, controller.signal,
-        action === "save" ? { endpoint: endpoint.trim(), model: model.trim() } : undefined);
+      const result = await request<Partial<ModelSettings>>(action === "check" ? `${settingsPath}/check` : settingsPath, controller.signal,
+        action === "save" || action === "check" ? { endpoint: endpoint.trim(), model: model.trim() } : undefined);
       if (controller.signal.aborted) return;
       if (typeof result.endpoint !== "string" || typeof result.model !== "string" ||
-          (action !== "save" && !Array.isArray(result.models))) {
+          (action !== "save" && action !== "check" && !Array.isArray(result.models))) {
         throw new Error(result.error || "Сервер вернул неполные настройки модели.");
+      }
+      if (action === "check") {
+        setNotice("Ollama отвечает, модель доступна. Проверка не запускает генерацию.");
+        return;
       }
       setSettings({ endpoint: result.endpoint, model: result.model, models: result.models ?? [] });
       if (action !== "refresh") {
@@ -87,7 +91,9 @@ export function CopilotModelSettings() {
 
   const endpointChanged = settings && endpoint.trim() !== settings.endpoint;
   return <>
-    <button className="button button-subtle" type="button" onClick={open} aria-haspopup="dialog">Настройки модели</button>
+    <button className="button button-subtle" type="button" onClick={open} aria-haspopup="dialog" aria-label="Настройки модели" title="Настройки модели">
+      <span aria-hidden="true">⚙</span>
+    </button>
     <dialog ref={dialog} className="copilot-model-settings" aria-labelledby="copilot-model-settings-title"
       onClose={close} onCancel={(event) => { if (operation === "save") event.preventDefault(); }}>
       <header className="copilot-inline-actions copilot-model-settings-header">
@@ -125,11 +131,14 @@ export function CopilotModelSettings() {
         <div className="copilot-inline-actions">
           <button className="button button-subtle" type="button" disabled={!!operation || !!endpointChanged}
             onClick={() => void update(settings ? "refresh" : "load")}>Обновить список моделей</button>
+          <button className="button button-subtle" type="button" disabled={!settings || !!operation || !endpoint.trim() || !model.trim()}
+            onClick={() => void update("check")}>Проверить модель</button>
           <button className="button button-primary" type="submit" disabled={!settings || !!operation || !endpoint.trim() || !model.trim()}>Сохранить</button>
         </div>
       </form>
       <p className="copilot-status" role="status">{operation === "load" ? "Загружаем настройки…"
-        : operation === "refresh" ? "Получаем список моделей…" : operation === "save" ? "Сохраняем настройки…" : notice}</p>
+        : operation === "refresh" ? "Получаем список моделей…" : operation === "save" ? "Сохраняем настройки…"
+        : operation === "check" ? "Проверяем модель…" : notice}</p>
       {error && <p className="copilot-model-settings-error" role="alert">{error}</p>}
     </dialog>
   </>;

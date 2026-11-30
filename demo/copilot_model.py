@@ -49,6 +49,18 @@ class CopilotModel:
             raise ValueError("Список моделей слишком большой.")
         return [row["name"] for row in json.loads(data).get("models", []) if isinstance(row.get("name"), str)]
 
+    def check(self):
+        request = Request(self.endpoint + "/api/show",
+                          data=json.dumps({"model": self.model}).encode(),
+                          headers={"Content-Type": "application/json"})
+        with self._client.open(request, timeout=5) as response:
+            data = response.read(_MAX_RESPONSE + 1)
+        if len(data) > _MAX_RESPONSE:
+            raise ValueError("Описание модели слишком большое.")
+        info = json.loads(data)
+        if not isinstance(info, dict) or not isinstance(info.get("details"), dict):
+            raise ValueError("Ollama вернул некорректное описание модели.")
+
     def refine(self, answer):
         if not self.url or not self._lock.acquire(blocking=False):
             return None
