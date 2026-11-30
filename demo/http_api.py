@@ -335,7 +335,7 @@ def create_app(web, public_origin=None, *, metrics=None):
         office_ids = {point["id"] for point in inputs[0]}
 
         def recheck(_):
-            if office_ids != {point["id"] for point in web.financial_offices()}:
+            if office_ids != {point["id"] for point in web.financial_offices(_query(request))}:
                 raise PermissionError("Область доступа изменилась. Обновите отчёт.")
             return result
 
