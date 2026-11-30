@@ -75,7 +75,7 @@ type Report = {
     }[];
   };
   recommendations?: Recommendation[];
-  source: { readings?: string; data_origin?: string };
+  source: { readings?: string; data_origin?: string; archive_start?: string; archive_end_exclusive?: string };
   reason?: string;
 };
 type Office = { id: string; name: string; region_id: string; timezone: string };
@@ -175,7 +175,15 @@ function periodError(start: string, end: string, mode: Selection["mode"]) {
   if (days > 366) return "Период должен быть не длиннее 366 дней.";
   if (mode === "monthly" && (!start.endsWith("-01") || !end.endsWith("-01")))
     return "Укажите первое число для начала и конца месячного периода.";
+  if (mode === "monthly" && calendarMonths(start, end) > 12)
+    return "Выберите не более двенадцати полных месяцев.";
   return "";
+}
+
+function calendarMonths(start: string, end: string) {
+  const [startYear, startMonth] = start.split("-").map(Number);
+  const [endYear, endMonth] = end.split("-").map(Number);
+  return (endYear - startYear) * 12 + endMonth - startMonth;
 }
 
 function comparisonRequiresNormalization(selection: Selection) {
@@ -185,7 +193,16 @@ function comparisonRequiresNormalization(selection: Selection) {
     days > 0 && referenceDays > 0 && days !== referenceDays;
 }
 
-function archiveNotice(report: Report) {
+function archiveNotice(report: Report, selection: Selection) {
+  const { archive_start, archive_end_exclusive } = report.source;
+  const outsideArchive = (start: string, end: string) =>
+    Boolean(archive_start && archive_end_exclusive &&
+      (start < archive_start || end > archive_end_exclusive));
+  if (report.source.data_origin === "synthetic" && outsideArchive(selection.start, selection.end))
+    return "Выбранный период выходит за пределы демоархива. Выберите даты в пределах архива.";
+  if (report.source.data_origin === "synthetic" && report.mode === "monthly" &&
+      outsideArchive(selection.reference_start, selection.reference_end))
+    return "Период сравнения выходит за пределы демоархива.";
   if (report.reason === "resource_not_applicable")
     return "Этот ресурс не учитывается для выбранного отделения.";
   if (report.reason === "no_primary_cumulative_meter")
@@ -390,6 +407,9 @@ function App() {
     : "";
   const valid = Boolean(selection.office_id && !currentError && !referenceError);
   const requiresNormalization = comparisonRequiresNormalization(selection);
+  const multiMonthImport = selection.mode === "monthly" &&
+    (calendarMonths(selection.start, selection.end) > 1 ||
+      calendarMonths(selection.reference_start, selection.reference_end) > 1);
   const [offices, setOffices] = useState<Office[]>([]),
     [dataset, setDataset] = useState(""),
     [ready, setReady] = useState(false),
@@ -410,6 +430,7 @@ function App() {
       approve: false,
       operations: false,
     });
+  const importAvailable = permissions.import && ready && valid && !multiMonthImport;
   const filterForm = useRef<HTMLFormElement>(null);
   const reportVersion = useRef(0),
     savedVersion = useRef(0),
@@ -540,7 +561,7 @@ function App() {
       if (stamp === reportVersion.current) {
         setReport(result);
         setReportSource(payload);
-        setNotice(archiveNotice(result));
+        setNotice(archiveNotice(result, source));
       }
     } catch (e) {
       if (stamp === reportVersion.current && !controller.signal.aborted)
@@ -570,7 +591,7 @@ function App() {
     }
   }
   async function previewImport(file?: File, readings?: unknown[]) {
-    if (!valid || !filterForm.current?.reportValidity()) return;
+    if (!importAvailable || !filterForm.current?.reportValidity()) return;
     const stamp = ++importVersion.current;
     setPreview(null);
     setPartial(false);
@@ -613,7 +634,7 @@ function App() {
       setManual([]);
       return;
     }
-    if (!valid || !filterForm.current?.reportValidity()) return;
+    if (!importAvailable || !filterForm.current?.reportValidity()) return;
     const stamp = ++importVersion.current;
     setPreview(null);
     setImportBusy(true);
@@ -666,7 +687,7 @@ function App() {
         requestController.current?.abort();
         setBusy(false);
         setReportError("");
-        setNotice(archiveNotice(result.report));
+        setNotice(archiveNotice(result.report, selection));
         setReport(result.report);
         setReportSource({ import_token: preview.token });
         setManual([]);
@@ -875,7 +896,11 @@ function App() {
         <div className="filter-meta">
           {office && <span>Местное время ОПС · {office.timezone}</span>}
           <span>Конечная дата не включается</span>
-          <span>Демоархив покрывает ограниченный диапазон дат</span>
+          <span>
+            {report?.source.archive_start && report.source.archive_end_exclusive
+              ? `Демоархив · ${displayPeriod(report.source.archive_start, report.source.archive_end_exclusive)}`
+              : "Демоархив покрывает ограниченный диапазон дат"}
+          </span>
           <span>
             {dataset}
             {report &&
@@ -1131,14 +1156,16 @@ function App() {
         <div className="section-heading import-heading">
           <div>
             <h2>Импорт показаний</h2>
-            <p>Проверьте строки перед подтверждением расчёта.</p>
+            <p>{multiMonthImport
+              ? "Для импорта выберите по одному полному месяцу в каждом периоде."
+              : "Проверьте строки перед подтверждением расчёта."}</p>
           </div>
           <div className="actions">
             {selection.mode === "monthly" && (
               <button
                 type="button"
                 className="button button-subtle"
-                disabled={!permissions.import || importBusy || !ready || !valid}
+                disabled={!importAvailable || importBusy}
                 onClick={openManual}
               >
                 Ввести вручную
@@ -1147,7 +1174,7 @@ function App() {
             <button
               type="button"
               className="button button-subtle"
-              disabled={!permissions.import || importBusy || !ready || !valid}
+              disabled={!importAvailable || importBusy}
               onClick={() => previewImport()}
             >
               Подставить пример
@@ -1157,7 +1184,7 @@ function App() {
               <input
                 type="file"
                 accept=".csv,.xlsx"
-                disabled={!permissions.import || importBusy || !ready || !valid}
+                disabled={!importAvailable || importBusy}
                 onChange={(e) => {
                   const f = e.target.files?.[0];
                   if (f) void previewImport(f);

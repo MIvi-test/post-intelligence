@@ -32,11 +32,14 @@ class PreparedMonthly:
         return tuple(entry.meter.id for entry in self.meters)
 
 
-def _month_days(start: date, end: date) -> int:
+def _month_days(start: date, end: date, *, allow_multiple_months: bool) -> int:
+    months = (end.year - start.year) * 12 + end.month - start.month
     if (
         start.day != 1 or end.day != 1
-        or end.year * 12 + end.month != start.year * 12 + start.month + 1
+        or not 1 <= months <= (12 if allow_multiple_months else 1)
     ):
+        if allow_multiple_months:
+            raise ValueError("Каждый период должен охватывать от одного до двенадцати полных местных календарных месяцев.")
         raise ValueError("monthly mode requires a full local calendar month for each period")
     return (end - start).days
 
@@ -137,9 +140,11 @@ def prepare_monthly(
     reference_start: date,
     reference_end: date,
     normalize_daily: bool = False,
+    allow_multiple_months: bool = False,
 ) -> PreparedMonthly:
     """Register the comparison scope without importing any archive readings."""
-    days, ref_days = _month_days(start, end), _month_days(reference_start, reference_end)
+    days = _month_days(start, end, allow_multiple_months=allow_multiple_months)
+    ref_days = _month_days(reference_start, reference_end, allow_multiple_months=allow_multiple_months)
     if not normalize_daily and days != ref_days:
         raise ValueError("monthly comparison requires equal day counts or explicit daily normalization")
     current_window = period_bounds(office, start, end)
@@ -270,7 +275,7 @@ def run_monthly(
         prepared = prepare_monthly(
             store, archive, office, resource=resource, start=start, end=end,
             reference_start=reference_start, reference_end=reference_end,
-            normalize_daily=normalize_daily,
+            normalize_daily=normalize_daily, allow_multiple_months=True,
         )
         imported = import_rows(store, office.id, prepared.records) if prepared.reason is None else None
         return report_monthly(store, archive, office, prepared, imported=imported)
