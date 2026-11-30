@@ -34,7 +34,7 @@ from backend.resources.repository import ResourceStore, utc_text
 from backend.savings.portfolio import plan_portfolio
 from backend.savings.recommendations import recommend_daily
 from backend.simulation.navigation import compare_routes
-from demo import meter_ocr, office_energy
+from demo import meter_ocr, office_energy, receipt_ocr
 from demo.access import AccountConflict, AuthStore, InvalidCredentials
 from demo.automation import AutomationRules
 from demo.energy_workflow import _encode
@@ -45,6 +45,7 @@ from demo.navigation import reference_case
 from demo.navigation_archive import ARCHIVE_OFFICES, build_archive_case
 from demo.office_registry import OfficeConflict, OfficeRegistry
 from demo.operations import SCHEDULED, TRANSITIONS, OperationsStore, WorkConflict
+from demo.receipt_comparison import ReceiptComparisons, ReceiptConflict
 from demo.savings_portfolio_data import portfolio_candidates, portfolio_evidence
 from demo.savings_verification import SavingsVerification
 from demo.simulation_closure import compare_closure
@@ -260,6 +261,7 @@ class WebDemo:
             lifetime.callback(self.simulation_history.close)
             self.ledger = ResourceStore(self.database)
             lifetime.callback(self.ledger.close)
+            self.receipts = ReceiptComparisons(self.ledger)
             self.operations = OperationsStore(self.database)
             lifetime.callback(self.operations.close)
             self.incidents = IncidentService(self)
@@ -547,6 +549,16 @@ class WebDemo:
             if not any(entry.meter.id == meter_id for entry in self.ledger.meters(office_id)):
                 raise ValueError("Выберите счётчик этого отделения.")
             return {"candidates": meter_ocr.recognize(payload.get("content_base64"))}
+        elif command == "receipt-ocr":
+            if not manager:
+                self._require("energy.import", office)
+            return receipt_ocr.recognize(payload.get("content_base64"))
+        elif command == "receipt-compare":
+            if not manager:
+                self._require("energy.approve", office)
+            return {"receipt": self.receipts.save(office, payload, self._actor_name())}
+        elif command == "receipt-history":
+            return {"receipts": self.receipts.list_for_office(office_id)}
         elif command == "preview":
             if ("readings" in payload) == ("file" in payload):
                 raise ValueError("Передайте показания вручную или загрузите один файл.")
@@ -1147,6 +1159,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, self.server.app.office_card(unquote(path.removeprefix("/api/registry/"))))
             elif path == "/api/office-energy":
                 self._json(HTTPStatus.OK, self.server.app.office_ledger({"office_id": query["office_id"][0]}))
+            elif path == "/api/office-energy/receipts":
+                payload = {"office_id": query["office_id"][0]}
+                self._json(HTTPStatus.OK, self.server.app.office_ledger(payload, "receipt-history"))
             elif path == "/api/reading-options":
                 self._json(HTTPStatus.OK, self.server.app.reading_options(query))
             elif path == "/api/imports":
@@ -1226,7 +1241,8 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/demo/simulation/monte-carlo": compare_recovery,
                     "/api/demo/simulation/history/repeat": app.repeat_simulation,
                     "/api/demo/simulation/office": app.simulate_office}
-        for command in ("configure", "replace", "tariff", "ocr", "preview", "confirm", "calculate"):
+        for command in ("configure", "replace", "tariff", "ocr", "preview", "confirm", "calculate",
+                        "receipt-ocr", "receipt-compare"):
             commands[f"/api/office-energy/{command}"] = lambda payload, command=command: app.office_ledger(payload, command)
         auth_paths = {"/api/auth/login", "/api/auth/logout"} if app.auth is not None else set()
         if path not in commands.keys() | auth_paths:
@@ -1260,7 +1276,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.FORBIDDEN, {"error": str(error)})
         except KeyError as error:
             self._json(HTTPStatus.BAD_REQUEST, {"error": f"Нет обязательного поля: {error.args[0]}."})
-        except (OfficeConflict, WorkConflict, AccountConflict, ReplayUnavailable) as error:
+        except (OfficeConflict, WorkConflict, AccountConflict, ReplayUnavailable, ReceiptConflict) as error:
             self._json(HTTPStatus.CONFLICT, {"error": str(error)})
         except LookupError as error:
             self._json(HTTPStatus.GONE if path == "/api/confirm" else HTTPStatus.NOT_FOUND,

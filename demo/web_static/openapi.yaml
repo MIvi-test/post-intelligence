@@ -719,6 +719,105 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
+  /api/office-energy/receipt-ocr:
+    post:
+      tags: [Учёт]
+      operationId: recognizeOfficeReceipt
+      summary: Распознать реквизиты квитанции по фото
+      description: Возвращает кандидаты для ручной сверки. Изображение и полный текст не сохраняются.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [office_id, content_base64]
+              properties:
+                office_id: {type: string}
+                content_base64: {type: string, contentEncoding: base64, description: JPEG или PNG до 4 МБ.}
+      responses:
+        '200':
+          description: Распознанные значения и список недостающих полей
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [candidates, missing]
+                properties:
+                  candidates:
+                    type: object
+                    properties:
+                      start: {type: [string, 'null'], format: date}
+                      end: {type: [string, 'null'], format: date, description: Конец не включается.}
+                      quantity: {type: [string, 'null']}
+                      unit: {type: [string, 'null'], enum: [kWh, Gcal, m3, null]}
+                      amount_rub: {type: [string, 'null']}
+                      amount_basis: {type: [string, 'null'], enum: [variable, total, null]}
+                  missing: {type: array, items: {type: string}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/office-energy/receipt-compare:
+    post:
+      tags: [Учёт]
+      operationId: compareOfficeReceipt
+      summary: Сохранить сверенную квитанцию и сравнить с начислением
+      description: Сумма к оплате сохраняется справочно. Идентичный запрос с тем же request_id возвращает сохранённую сверку.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: '#/components/schemas/ReceiptInput'}
+                - type: object
+                  required: [office_id, request_id, confirmed]
+                  properties:
+                    office_id: {type: string}
+                    request_id: {type: string, pattern: '^[a-f0-9]{32}$'}
+                    confirmed: {const: true, description: Пользователь вручную проверил значения.}
+      responses:
+        '200':
+          description: Сохранённая сверка
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [receipt]
+                properties:
+                  receipt: {$ref: '#/components/schemas/ReceiptComparison'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/office-energy/receipts:
+    get:
+      tags: [Учёт]
+      operationId: listOfficeReceiptComparisons
+      summary: Получить последние 20 сверок квитанций ОПС
+      parameters:
+        - {$ref: '#/components/parameters/OfficeId'}
+      responses:
+        '200':
+          description: Список сверок для доступного ОПС
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [receipts]
+                properties:
+                  receipts: {type: array, items: {$ref: '#/components/schemas/ReceiptComparison'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /api/office-energy/preview:
     post:
       tags:
@@ -1788,6 +1887,36 @@ components:
       name: pei_demo_session
       description: Сессию выдаёт POST /api/auth/login. В Compose вход включён.
   schemas:
+    ReceiptInput:
+      type: object
+      required: [resource, start, end, quantity, amount_rub, amount_basis]
+      properties:
+        resource: {type: string, enum: [electricity, heat, water, gas]}
+        start: {type: string, format: date}
+        end: {type: string, format: date, description: Конец не включается.}
+        quantity: {type: string, example: "40"}
+        amount_rub: {type: string, example: "310.00"}
+        amount_basis: {type: string, enum: [variable, total]}
+        source: {type: string, enum: [ocr, manual], default: manual}
+    ReceiptComparison:
+      type: object
+      required: [request_id, calculation_id, actor, recorded_at, inputs, comparison]
+      properties:
+        request_id: {type: string}
+        calculation_id: {type: string}
+        actor: {type: string}
+        recorded_at: {type: string, format: date-time}
+        inputs: {$ref: '#/components/schemas/ReceiptInput'}
+        comparison:
+          type: object
+          required: [unit, quantity, variable_charge_rub, estimated, quantity_delta, amount_delta_rub]
+          properties:
+            unit: {type: string}
+            quantity: {type: [string, 'null']}
+            variable_charge_rub: {type: [string, 'null']}
+            estimated: {type: boolean}
+            quantity_delta: {type: [string, 'null'], description: Объём по квитанции минус расчёт.}
+            amount_delta_rub: {type: [string, 'null'], description: Сумма по квитанции минус переменное начисление при сопоставимом виде суммы.}
     OveruseMetric:
       type: object
       required: [comparable_days, eligible_days, episode_count, excess, estimated_cost_rub]

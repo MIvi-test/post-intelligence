@@ -3,7 +3,7 @@ FROM python:3.13-slim-bookworm
 
 WORKDIR /app
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng \
+    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-rus \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 10001 --no-create-home pei
 COPY --from=uv /uv /usr/local/bin/uv
