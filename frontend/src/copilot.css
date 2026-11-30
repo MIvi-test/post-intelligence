@@ -101,3 +101,14 @@
   .copilot-start { padding-top: 2.5rem; }
   .copilot-composer { padding: .75rem; }
 }
+.copilot-model-settings {
+  box-sizing: border-box; width: min(32rem, calc(100% - 2rem)); max-height: calc(100% - 2rem);
+  margin: auto; padding: 1.2rem; overflow: auto; border: 1px solid var(--border);
+  border-radius: 12px; color: var(--ink); background: var(--paper);
+}
+.copilot-model-settings::backdrop { background: #11121c70; }
+.copilot-model-settings-header { justify-content: space-between; margin-bottom: .85rem; }
+.copilot-model-settings-header h2 { font-size: 1.25rem; }
+.copilot-model-settings form { display: grid; gap: .75rem; }
+.copilot-model-settings .copilot-status:empty { margin: 0; }
+.copilot-model-settings-error { margin-top: .75rem; overflow-wrap: anywhere; color: var(--error); }

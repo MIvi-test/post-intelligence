@@ -84,6 +84,51 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/copilot/model-settings:
+    get:
+      tags: [ИИ-помощник]
+      summary: Получить настройки и доступные модели Ollama
+      responses:
+        '200':
+          description: Настройки и список моделей
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [endpoint, model, models, error]
+                properties:
+                  endpoint: {type: string}
+                  model: {type: string}
+                  models: {type: array, items: {type: string}}
+                  error: {type: string}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [ИИ-помощник]
+      summary: Сохранить настройки модели Ollama
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [endpoint, model]
+              properties:
+                endpoint: {type: string}
+                model: {type: string}
+      responses:
+        '200':
+          description: Настройки сохранены
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  endpoint: {type: string}
+                  model: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /api/copilot/history:
     get:
       tags: [ИИ-помощник]
