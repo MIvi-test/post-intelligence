@@ -340,7 +340,8 @@ class WebDemo:
                 for row in self._scoped_offices("energy.read") if row["id"] in self.archive.offices]
 
     def simulation_office_options(self):
-        return {"offices": self.offices, "date_min": self.office_simulation.date_min,
+        offices = [{**office, "group_id": self.archive.offices[office["id"]].group_id} for office in self.offices]
+        return {"offices": offices, "date_min": self.office_simulation.date_min,
                 "date_max": self.office_simulation.date_max}
 
     def _require_simulation_office(self, office_id):
