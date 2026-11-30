@@ -796,6 +796,79 @@ paths:
         '200': {description: Результат диагностики и карточки рекомендаций}
         '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
+  /api/automation:
+    get:
+      operationId: listAutomationRules
+      summary: Получить правила автоматизации выбранного ОПС
+      parameters:
+        - {$ref: '#/components/parameters/OfficeId'}
+      responses:
+        '200': {description: Правила ОПС с действующим статусом и версией}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/automation/{rule_id}:
+    get:
+      operationId: readAutomationRule
+      summary: Получить версию правила, историю версий и журнал
+      parameters:
+        - {name: rule_id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Правило, история версий и последние записи журнала}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/automation/save:
+    post:
+      operationId: saveAutomationDraft
+      summary: Создать правило или новую версию черновика
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/AutomationDraft'}}
+      responses:
+        '200': {description: Сохранённый черновик и история}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/automation/status:
+    post:
+      operationId: setAutomationStatus
+      summary: Активировать или отключить текущее правило
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/AutomationVersion'
+                - {type: object, properties: {status: {enum: [active, disabled]}}, required: [status]}
+      responses:
+        '200': {description: Актуальный статус и история}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/automation/preview:
+    post:
+      operationId: previewAutomationRule
+      summary: Проверить правило на архивных суточных эпизодах без записи действий
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/AutomationPeriod'}}
+      responses:
+        '200': {description: Эпизоды, сравнение условий и контрольная сумма плана запуска}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/automation/execute:
+    post:
+      operationId: executeAutomationRule
+      summary: Применить активное правило с подтверждённым планом
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/AutomationPeriod'
+                - {type: object, properties: {token: {type: string}}, required: [token]}
+      responses:
+        '200': {description: Итог по каждому совпавшему эпизоду и ссылка на инцидент}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: Правило или входы изменились к моменту запуска}
   /api/incidents:
     get:
       operationId: listEnergyIncidents
@@ -1987,6 +2060,45 @@ components:
             file: {$ref: '#/components/schemas/FileUpload'}
             readings: {type: array, minItems: 1, maxItems: 48, items: {$ref: '#/components/schemas/ManualReading'}}
       description: Для архивного примера опустите file и readings. Ручной ввод доступен в месячном режиме.
+    AutomationVersion:
+      type: object
+      properties:
+        id: {type: string}
+        expected_version: {type: integer, minimum: 1}
+        expected_status: {enum: [draft, active, disabled]}
+      required: [id, expected_version, expected_status]
+    AutomationPeriod:
+      allOf:
+        - $ref: '#/components/schemas/AutomationVersion'
+        - type: object
+          properties:
+            start: {type: string, format: date}
+            end: {type: string, format: date, description: Конец не включается}
+          required: [start, end]
+    AutomationDraft:
+      type: object
+      properties:
+        id: {type: string}
+        expected_version: {type: integer, minimum: 1}
+        expected_status: {enum: [draft, active, disabled]}
+        office_id: {type: string}
+        name: {type: string, minLength: 1, maxLength: 100}
+        resource: {enum: [electricity, heat, water, gas]}
+        logic: {enum: [all, any]}
+        cooldown_days: {type: integer, minimum: 0, maximum: 90}
+        conditions:
+          type: array
+          minItems: 1
+          maxItems: 4
+          items:
+            type: object
+            properties:
+              metric: {enum: [relative_percent, excess, cost_rub, days]}
+              minimum: {type: string}
+            required: [metric, minimum]
+      required: [office_id, name, resource, logic, conditions]
+      dependentRequired:
+        id: [expected_version, expected_status]
     LedgerStatus:
       type: object
       properties:

@@ -87,6 +87,7 @@ form.addEventListener("submit", async (event) => {
 
 submit.disabled = true;
 window.peiSession.then(async () => {
+  document.getElementById("automation-link").hidden = !window.peiCan("automation.manage");
   try {
     const data = await request("/api/demo/simulation/office/options");
     fields.office_id.replaceChildren(...data.offices.map((office) => new Option(office.name, office.id)));

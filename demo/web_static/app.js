@@ -694,4 +694,7 @@ async function initialize() {
     notice(error.message);
   }
 }
-window.peiSession.then(initialize);
+window.peiSession.then(() => {
+  byId("automation-link").hidden = !window.peiCan("automation.manage");
+  return initialize();
+});

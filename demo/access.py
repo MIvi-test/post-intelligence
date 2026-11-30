@@ -18,14 +18,15 @@ _USERNAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 _READ = frozenset(("registry.read", "energy.read", "operations.read"))
 _OPERATION_MANAGER = frozenset(("operations.create", "operations.assign", "operations.verify",
-                                "operations.cancel", "operations.template"))
+                                "operations.cancel", "operations.template", "automation.manage"))
 _PERMISSIONS = {
     "employee": _READ | {"energy.import", "operations.work"},
     "office_manager": _READ | _OPERATION_MANAGER | {"energy.import", "energy.approve", "registry.update"},
     "operations": _READ | _OPERATION_MANAGER | {"operations.work"},
     "regional_manager": _READ | {"registry.create", "registry.update", "registry.archive"},
     "admin": _READ | {"registry.create", "registry.update", "registry.archive",
-                      "registry.relocate", "registry.configure", "access.manage", "energy.ledger.write"},
+                      "registry.relocate", "registry.configure", "access.manage", "energy.ledger.write",
+                      "automation.manage"},
 }
 
 

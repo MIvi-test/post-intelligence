@@ -36,6 +36,7 @@ from backend.savings.recommendations import recommend_daily
 from backend.simulation.navigation import compare_routes
 from demo import meter_ocr, office_energy
 from demo.access import AccountConflict, AuthStore, InvalidCredentials
+from demo.automation import AutomationRules
 from demo.energy_workflow import _encode
 from demo.import_history import ImportHistory
 from demo.incidents import IncidentService
@@ -75,6 +76,8 @@ STATIC_FILES = {
     "/passport.js": ("passport.js", "text/javascript; charset=utf-8"),
     "/anomalies": ("anomalies.html", "text/html; charset=utf-8"),
     "/anomalies.js": ("anomalies.js", "text/javascript; charset=utf-8"),
+    "/automation": ("automation.html", "text/html; charset=utf-8"),
+    "/automation.js": ("automation.js", "text/javascript; charset=utf-8"),
     "/registry.js": ("registry.js", "text/javascript; charset=utf-8"),
     "/operations": ("operations.html", "text/html; charset=utf-8"),
     "/operations.css": ("operations.css", "text/css; charset=utf-8"),
@@ -250,6 +253,7 @@ class WebDemo:
             self.operations = OperationsStore(self.database)
             lifetime.callback(self.operations.close)
             self.incidents = IncidentService(self)
+            self.automation = AutomationRules(self)
             self.savings_verification = SavingsVerification(self.database)
             lifetime.callback(self.savings_verification.close)
             self._lifetime = lifetime.pop_all()
@@ -1029,6 +1033,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, self.server.app.operations_offices())
             elif path == "/api/incidents":
                 self._json(HTTPStatus.OK, self.server.app.incidents.list(query))
+            elif path == "/api/automation":
+                self._json(HTTPStatus.OK, self.server.app.automation.list(query))
+            elif path.startswith("/api/automation/"):
+                self._json(HTTPStatus.OK, self.server.app.automation.details(unquote(path.removeprefix("/api/automation/"))))
             elif path == "/api/operations":
                 self._json(HTTPStatus.OK, self.server.app.work_list(query))
             elif path == "/api/operations/notifications":
@@ -1109,6 +1117,8 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/operations/savings": app.work_savings,
                     "/api/incidents/register": app.incidents.register, "/api/incidents/work": app.incidents.create_work,
                     "/api/demo/anomalies": app.daily_diagnosis,
+                    "/api/automation/save": app.automation.save, "/api/automation/status": app.automation.set_status,
+                    "/api/automation/preview": app.automation.preview, "/api/automation/execute": app.automation.execute,
                     "/api/operations/template": app.create_template,
                     "/api/operations/template/update": app.update_template,
                     "/api/operations/generate": app.generate_work, "/api/access/users": app.create_user,
