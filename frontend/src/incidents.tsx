@@ -212,6 +212,12 @@ function Incidents() {
 
   const offices = new Map(data.offices.map((office) => [office.id, office]));
   return <DispatchLayout title="Инциденты" description="Сигналы перерасхода, выездная диагностика и маршрут бригады.">
+    <details className="card lab-card" open={!data.incidents.length}>
+      <summary>Как зарегистрировать инцидент и назначить выезд</summary>
+      <ol><li>Откройте <a href="/anomalies">диагностику отклонений</a> и выберите отделение с обнаруженным сигналом.</li>
+        <li>В карточке сигнала нажмите «Зарегистрировать инцидент».</li>
+        <li>Вернитесь сюда, откройте инцидент и создайте выездную работу. Отметьте работы для сравнения маршрутов.</li></ol>
+    </details>
     <section className="card lab-card" aria-label="Подбор маршрута">
       <form id="dispatch" className="lab-form" onSubmit={dispatch}>
         <label className="field">Стартовое отделение бригады

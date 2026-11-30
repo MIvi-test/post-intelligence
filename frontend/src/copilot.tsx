@@ -282,7 +282,6 @@ function App() {
     <header className="copilot-toolbar">
       <div><strong>ИИ-ассистент</strong> <span className="copilot-muted">{answerMode(active?.answer)}</span></div>
       <div className="copilot-inline-actions">
-        <CopilotModelSettings />
         <button className="button button-subtle" type="button" onClick={() => history.current?.showModal()}>История</button>
         <button className="button button-subtle" type="button" disabled={busy} onClick={() => {
           resetDraft(); setLastContext(null); setActiveId(undefined); setStatus(""); input.current?.focus();
@@ -310,6 +309,7 @@ function App() {
         </div>
         <p className="copilot-muted">Ответы опираются на данные системы. Действия требуют подтверждения.</p>
       </form>
+      <div className="copilot-inline-actions"><CopilotModelSettings /></div>
       {status && <p className="copilot-status" role="status">{status}</p>}
       <details className="copilot-filters">
         <summary>Отделение, ресурс и период{lastContext ? ` · ${topics[lastContext.context.topic]}` : ""}</summary>
