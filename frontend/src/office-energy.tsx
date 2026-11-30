@@ -1,0 +1,1015 @@
+import React, { useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+
+const officeId = new URLSearchParams(location.search).get("office_id");
+const api = "/api/office-energy";
+const resources: Record<string, string> = {
+  electricity: "Электричество",
+  heat: "Тепло",
+  water: "Вода",
+  gas: "Газ",
+};
+const units: Record<string, string> = { kWh: "кВт·ч", Gcal: "Гкал", m3: "м³" };
+const number = (v: string | number | null, unit = "") =>
+  v == null
+    ? "нет данных"
+    : `${Number(v).toLocaleString("ru-RU", { maximumFractionDigits: 6 })} ${unit}`;
+type Meter = {
+  id: string;
+  resource: string;
+  serial: string;
+  unit: string;
+  removed_at: string | null;
+};
+type Ledger = {
+  name: string;
+  timezone: string;
+  meters: Meter[];
+  tariffs: {
+    resource: string;
+    start: string;
+    end: string;
+    rate: string;
+    unit: string;
+    version: number;
+  }[];
+  can_configure: boolean;
+  can_import: boolean;
+  can_approve: boolean;
+};
+type Batch = {
+  batch_id: string;
+  status: string;
+  can_confirm: boolean;
+  candidates: number;
+  applied: number;
+  rows: { measured_at: string; value: string; unit: string }[];
+  issues: { line: number; message: string }[];
+};
+type Receipt = {
+  inputs: {
+    resource: string;
+    start: string;
+    end: string;
+    quantity: string;
+    amount_rub: string;
+    amount_basis: string;
+  };
+  comparison: {
+    unit: string;
+    quantity: string | null;
+    quantity_delta: string | null;
+    variable_charge_rub: string | null;
+    amount_delta_rub: string | null;
+    estimated: boolean;
+  };
+};
+type Candidate = { value: string; confidence: number };
+type ReceiptFields = {
+  resource: string;
+  quantity: string;
+  start: string;
+  end: string;
+  amount_rub: string;
+  amount_basis: string;
+};
+async function request<T>(
+  path: string,
+  body?: Record<string, unknown>,
+): Promise<T> {
+  const response = await fetch(
+    path,
+    body === undefined
+      ? {}
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...body, office_id: officeId }),
+        },
+  );
+  const data = await response.json();
+  if (!response.ok)
+    throw new Error(data.error || "Не удалось выполнить запрос.");
+  return data as T;
+}
+function readUpload(file: File, maxMb = 6): Promise<string> {
+  if (file.size > maxMb * 1024 * 1024)
+    return Promise.reject(new Error(`Файл должен быть не больше ${maxMb} МБ.`));
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",", 2)[1]);
+    reader.onerror = () => reject(new Error("Не удалось прочитать файл."));
+    reader.readAsDataURL(file);
+  });
+}
+function formValues(data: FormData): Record<string, FormDataEntryValue> {
+  const result: Record<string, FormDataEntryValue> = {};
+  data.forEach((value, key) => {
+    result[key] = value;
+  });
+  return result;
+}
+function meterName(m: Meter) {
+  return `${resources[m.resource] || m.resource} · ${m.serial} · ${units[m.unit] || m.unit}${m.removed_at ? " · снят" : ""}`;
+}
+function ResourceSelect({
+  name,
+  values,
+  value,
+  onChange,
+}: {
+  name: string;
+  values: string[];
+  value?: string;
+  onChange?: (value: string) => void;
+}) {
+  return (
+    <select
+      name={name}
+      required
+      value={value}
+      onChange={onChange ? (e) => onChange(e.target.value) : undefined}
+    >
+      {values.map((v) => (
+        <option key={v} value={v}>
+          {resources[v] || v}
+        </option>
+      ))}
+    </select>
+  );
+}
+function MeterSelect({
+  meters,
+  value,
+  onChange,
+}: {
+  meters: Meter[];
+  value?: string;
+  onChange?: (value: string) => void;
+}) {
+  return (
+    <select
+      name="meter_id"
+      required
+      value={value}
+      onChange={onChange ? (e) => onChange(e.target.value) : undefined}
+    >
+      {meters.map((m) => (
+        <option key={m.id} value={m.id}>
+          {meterName(m)}
+        </option>
+      ))}
+    </select>
+  );
+}
+function Vat() {
+  return (
+    <label className="field">
+      НДС
+      <select name="vat_included">
+        <option value="">Не указан</option>
+        <option value="true">Включён</option>
+        <option value="false">Без НДС</option>
+      </select>
+    </label>
+  );
+}
+function TariffFields() {
+  return (
+    <>
+      <label className="field">
+        Начало тарифа
+        <input name="tariff_start" type="date" required />
+      </label>
+      <label className="field">
+        Окончание тарифа (не включается)
+        <input name="tariff_end" type="date" required />
+      </label>
+      <label className="field">
+        Ставка, ₽ за единицу
+        <input
+          name="rate"
+          type="number"
+          min="0"
+          max="100000"
+          step="0.000001"
+          required
+        />
+      </label>
+      <Vat />
+    </>
+  );
+}
+function Form({
+  children,
+  onSubmit,
+}: {
+  children: React.ReactNode;
+  onSubmit: (data: FormData) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      className="registry-edit-grid"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        setBusy(true);
+        try {
+          await onSubmit(data);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <fieldset disabled={busy} style={{ display: "contents" }}>
+        {children}
+      </fieldset>
+    </form>
+  );
+}
+function App() {
+  const [ledger, setLedger] = useState<Ledger | null>(null),
+    [message, setMessage] = useState(""),
+    [batch, setBatch] = useState<Batch | null>(null),
+    [calculation, setCalculation] = useState<string[]>([]),
+    [receipts, setReceipts] = useState<Receipt[]>([]),
+    [receiptStatus, setReceiptStatus] = useState(""),
+    [receiptOcrStatus, setReceiptOcrStatus] = useState("");
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [meterId, setMeterId] = useState(""),
+    [reading, setReading] = useState(""),
+    [photo, setPhoto] = useState<File | null>(null),
+    [photoUrl, setPhotoUrl] = useState(""),
+    [candidates, setCandidates] = useState<Candidate[]>([]),
+    [candidateMeter, setCandidateMeter] = useState(""),
+    [meterBusy, setMeterBusy] = useState(false);
+  const [receiptPhoto, setReceiptPhoto] = useState<File | null>(null),
+    [receiptUrl, setReceiptUrl] = useState(""),
+    [receiptBusy, setReceiptBusy] = useState(false),
+    [confirmed, setConfirmed] = useState(false),
+    [receiptSource, setReceiptSource] = useState("manual");
+  const [receipt, setReceipt] = useState<ReceiptFields>({
+    resource: "",
+    quantity: "",
+    start: "",
+    end: "",
+    amount_rub: "",
+    amount_basis: "",
+  });
+  const receiptVersion = useRef(0),
+    receiptRequestId = useRef<string | undefined>(undefined),
+    photoRef = useRef<File | null>(null),
+    receiptPhotoRef = useRef<File | null>(null),
+    meterRef = useRef("");
+  const configured = Array.from(
+      new Set(ledger?.meters.map((m) => m.resource) || []),
+    ),
+    available = Object.keys(resources).filter((r) => !configured.includes(r));
+  useEffect(() => {
+    if (!officeId) {
+      setMessage("Выберите отделение в реестре.");
+      return;
+    }
+    request<Ledger>(`${api}?${new URLSearchParams({ office_id: officeId })}`)
+      .then(setLedger)
+      .catch((e) => setMessage(e.message));
+  }, []);
+  useEffect(() => {
+    if (!ledger) return;
+    if (!ledger.meters.some((m) => m.id === meterId)) {
+      const id = ledger.meters[0]?.id || "";
+      setMeterId(id);
+      meterRef.current = id;
+    }
+    if (!configured.includes(receipt.resource))
+      setReceipt((r) => ({ ...r, resource: configured[0] || "" }));
+    if (configured.length) loadReceipts();
+    else if (!ledger.can_configure)
+      setMessage("Для отделения ещё требуется настроить счётчик и тариф.");
+  }, [ledger]);
+  useEffect(() => {
+    if (!photo) {
+      setPhotoUrl("");
+      return;
+    }
+    const url = URL.createObjectURL(photo);
+    setPhotoUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [photo]);
+  useEffect(() => {
+    if (!receiptPhoto) {
+      setReceiptUrl("");
+      return;
+    }
+    const url = URL.createObjectURL(receiptPhoto);
+    setReceiptUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [receiptPhoto]);
+  async function loadReceipts() {
+    try {
+      const result = await request<{ receipts: Receipt[] }>(
+        `${api}/receipts?${new URLSearchParams({ office_id: officeId! })}`,
+      );
+      setReceipts(result.receipts);
+    } catch (e) {
+      setReceiptStatus((e as Error).message);
+    }
+  }
+  function resetConfirmation() {
+    receiptVersion.current++;
+    receiptRequestId.current = undefined;
+    setConfirmed(false);
+    setReceiptStatus("");
+  }
+  function updateReceipt<K extends keyof ReceiptFields>(
+    key: K,
+    value: ReceiptFields[K],
+  ) {
+    resetConfirmation();
+    setReceipt((r) => ({ ...r, [key]: value }));
+  }
+  async function submit(path: string, data: FormData, success: string) {
+    setMessage("");
+    try {
+      const payload: Record<string, unknown> = formValues(data);
+      if ("vat_included" in payload)
+        payload.vat_included =
+          payload.vat_included === "" ? null : payload.vat_included === "true";
+      setLedger(await request<Ledger>(`${api}/${path}`, payload));
+      setMessage(success);
+    } catch (e) {
+      setMessage((e as Error).message);
+    }
+  }
+  async function preview(data: Record<string, unknown>) {
+    setBatch(null);
+    setMessage("");
+    try {
+      setBatch(await request<Batch>(`${api}/preview`, data));
+    } catch (e) {
+      setMessage((e as Error).message);
+    }
+  }
+  async function recognizeMeter() {
+    if (!photo || !meterId) return;
+    const file = photo,
+      id = meterId;
+    setMeterBusy(true);
+    setCandidates([]);
+    setMessage("Распознаём показание…");
+    try {
+      const result = await request<{ candidates: Candidate[] }>(`${api}/ocr`, {
+        meter_id: id,
+        content_base64: await readUpload(file, 4),
+      });
+      if (photoRef.current !== file || meterRef.current !== id) return;
+      setCandidateMeter(id);
+      setCandidates(result.candidates);
+      setMessage(
+        result.candidates.length
+          ? "Сверьте число с фото и выберите подходящее."
+          : "Число не распознано. Обрежьте фото или введите число вручную.",
+      );
+    } catch (e) {
+      setMessage((e as Error).message);
+    } finally {
+      setMeterBusy(false);
+    }
+  }
+  async function recognizeReceipt() {
+    if (!receiptPhoto || !ledger) return;
+    const file = receiptPhoto,
+      version = receiptVersion.current;
+    setReceiptBusy(true);
+    setReceiptOcrStatus("Распознаём квитанцию…");
+    try {
+      const result = await request<{
+        candidates: Partial<ReceiptFields> & { unit?: string | null };
+        missing: string[];
+      }>(`${api}/receipt-ocr`, { content_base64: await readUpload(file, 4) });
+      if (receiptPhotoRef.current !== file) return;
+      if (version !== receiptVersion.current) {
+        setReceiptOcrStatus(
+          "Форма изменилась во время распознавания. Повторите распознавание или продолжите вручную.",
+        );
+        return;
+      }
+      resetConfirmation();
+      const c = result.candidates;
+      const matches = [
+        ...new Set(
+          ledger.meters.filter((m) => m.unit === c.unit).map((m) => m.resource),
+        ),
+      ];
+      setReceipt((r) => ({
+        ...r,
+        start: c.start ?? "",
+        end: c.end ?? "",
+        quantity: c.quantity ?? "",
+        amount_rub: c.amount_rub ?? "",
+        amount_basis: c.amount_basis ?? "",
+        resource: matches.length === 1 ? matches[0] : r.resource,
+      }));
+      setReceiptSource(
+        Object.values(c).some((v) => v != null) ? "ocr" : "manual",
+      );
+      setReceiptOcrStatus(
+        `Сверьте предложенные значения с квитанцией. ${result.missing.length ? `Введите вручную ${result.missing.join(", ")}. ` : ""}${c.unit && matches.length !== 1 ? `Проверьте ресурс. Распознана единица ${units[c.unit] || c.unit}.` : ""}`,
+      );
+    } catch (e) {
+      if (receiptPhotoRef.current === file)
+        setReceiptOcrStatus((e as Error).message);
+    } finally {
+      setReceiptBusy(false);
+    }
+  }
+  async function saveReceipt() {
+    setReceiptBusy(true);
+    setReceiptStatus("Сравниваем с начислением…");
+    try {
+      receiptRequestId.current ??= Array.from(
+        crypto.getRandomValues(new Uint8Array(16)),
+        (v) => v.toString(16).padStart(2, "0"),
+      ).join("");
+      await request(`${api}/receipt-compare`, {
+        ...receipt,
+        confirmed,
+        source: receiptSource,
+        request_id: receiptRequestId.current,
+      });
+      setConfirmed(false);
+      setReceiptStatus("Сверка сохранена.");
+      await loadReceipts();
+    } catch (e) {
+      setReceiptStatus((e as Error).message);
+    } finally {
+      setReceiptBusy(false);
+    }
+  }
+  return (
+    <>
+      <section className="page-header">
+        <div>
+          <h1>Учёт ресурсов</h1>
+          <p>{ledger && `${ledger.name} · ${ledger.timezone}`}</p>
+        </div>
+        <a
+          className="button button-subtle"
+          href={
+            officeId
+              ? `/registry?${new URLSearchParams({ id: officeId })}`
+              : "/registry"
+          }
+        >
+          ← К реестру ОПС
+        </a>
+      </section>
+      <p className="registry-message" role="status">
+        {message}
+      </p>
+      {ledger && available.length > 0 && ledger.can_configure && (
+        <section className="card registry-card">
+          <h2>Счётчик и тариф</h2>
+          <Form
+            onSubmit={(d) =>
+              submit("configure", d, "Счётчик и тариф сохранены.")
+            }
+          >
+            <label className="field">
+              Ресурс
+              <ResourceSelect name="resource" values={available} />
+            </label>
+            <label className="field">
+              Серийный номер
+              <input name="serial" required maxLength={80} />
+            </label>
+            <label className="field">
+              Дата установки
+              <input name="installed_at" type="date" required />
+            </label>
+            <TariffFields />
+            <div>
+              <button className="button button-primary">Сохранить</button>
+            </div>
+          </Form>
+        </section>
+      )}
+      {ledger && configured.length > 0 && ledger.can_configure && (
+        <section className="card registry-card">
+          <h2>Смена прибора и тарифа</h2>
+          <Form
+            onSubmit={(d) =>
+              submit(
+                "replace",
+                d,
+                "Новый счётчик сохранён. Внесите граничные показания обоих приборов.",
+              )
+            }
+          >
+            <label className="field">
+              Действующий счётчик
+              <MeterSelect
+                meters={ledger.meters.filter((m) => !m.removed_at)}
+              />
+            </label>
+            <label className="field">
+              Серийный номер нового счётчика
+              <input name="serial" required maxLength={80} />
+            </label>
+            <label className="field">
+              Дата замены
+              <input name="installed_at" type="date" required />
+            </label>
+            <div>
+              <button className="button button-subtle">Заменить счётчик</button>
+            </div>
+          </Form>
+          <Form onSubmit={(d) => submit("tariff", d, "Новый тариф сохранён.")}>
+            <label className="field">
+              Ресурс
+              <ResourceSelect name="resource" values={configured} />
+            </label>
+            <TariffFields />
+            <div>
+              <button className="button button-subtle">
+                Сохранить новый тариф
+              </button>
+            </div>
+          </Form>
+        </section>
+      )}
+      {ledger && configured.length > 0 && (
+        <>
+          <section className="card registry-card">
+            <h2>Показания</h2>
+            <ul>
+              {ledger.meters.map((m) => (
+                <li key={m.id}>
+                  {meterName(m)} · {m.id}
+                </li>
+              ))}
+            </ul>
+            <details>
+              <summary>Периоды тарифов</summary>
+              <ul>
+                {ledger.tariffs.map((t, i) => (
+                  <li key={i}>
+                    {resources[t.resource]} ·{" "}
+                    {new Date(t.start).toLocaleDateString("ru-RU", {
+                      timeZone: ledger.timezone,
+                    })}{" "}
+                    —{" "}
+                    {new Date(t.end).toLocaleDateString("ru-RU", {
+                      timeZone: ledger.timezone,
+                    })}{" "}
+                    · {number(t.rate, `₽/${units[t.unit] || t.unit}`)} · версия{" "}
+                    {t.version}
+                  </li>
+                ))}
+              </ul>
+            </details>
+            {ledger.can_import && (
+              <>
+                <Form
+                  onSubmit={async (d) => {
+                    const m = ledger.meters.find(
+                      (m) => m.id === d.get("meter_id"),
+                    );
+                    if (m)
+                      await preview({
+                        readings: [{ ...formValues(d), unit: m.unit }],
+                      });
+                  }}
+                >
+                  <label className="field">
+                    Счётчик
+                    <MeterSelect
+                      meters={ledger.meters}
+                      value={meterId}
+                      onChange={(v) => {
+                        setMeterId(v);
+                        meterRef.current = v;
+                        setCandidates([]);
+                      }}
+                    />
+                  </label>
+                  <label className="field">
+                    Момент измерения
+                    <input name="measured_at" type="datetime-local" required />
+                  </label>
+                  <label className="field">
+                    Показание
+                    <input
+                      name="value"
+                      type="number"
+                      min="0"
+                      step="any"
+                      required
+                      value={reading}
+                      onChange={(e) => setReading(e.target.value)}
+                    />
+                  </label>
+                  <div>
+                    <button className="button button-subtle">
+                      Проверить показание
+                    </button>
+                  </div>
+                </Form>
+                <Form
+                  onSubmit={async (d) => {
+                    try {
+                      const file = d.get("file") as File;
+                      await preview({
+                        file: {
+                          name: file.name,
+                          content_base64: await readUpload(file),
+                        },
+                      });
+                    } catch (e) {
+                      setMessage((e as Error).message);
+                    }
+                  }}
+                >
+                  <label className="field">
+                    CSV или XLSX
+                    <input
+                      name="file"
+                      type="file"
+                      accept=".csv,.xlsx"
+                      required
+                    />
+                  </label>
+                  <div>
+                    <button className="button button-subtle">
+                      Проверить файл
+                    </button>
+                  </div>
+                </Form>
+                <p>
+                  Столбцы файла <code>meter_id,measured_at,value,unit</code>.
+                  При замене внесите последнее показание старого и начальное
+                  нового счётчика на границе замены.
+                </p>
+                {batch && (
+                  <section>
+                    <h3>Проверка партии</h3>
+                    <ul>
+                      <li>
+                        {batch.status === "preview"
+                          ? `Новых показаний ${batch.candidates}`
+                          : batch.status === "blocked"
+                            ? "Партия не принята. Исправьте ошибки."
+                            : "Партия уже обработана."}
+                      </li>
+                      {batch.status === "preview" &&
+                        batch.candidates > 0 &&
+                        !ledger.can_approve && (
+                          <li>
+                            Подтверждение доступно пользователю с правом
+                            подтверждения, загрузившему партию.
+                          </li>
+                        )}
+                      {batch.rows.map((r, i) => (
+                        <li key={i}>
+                          {r.measured_at} · {r.value} {units[r.unit] || r.unit}
+                        </li>
+                      ))}
+                      {batch.issues.map((issue, i) => (
+                        <li key={i}>
+                          Строка {issue.line} ·{" "}
+                          {issue.message === "duplicate reading"
+                            ? "Показание уже учтено"
+                            : issue.message}
+                        </li>
+                      ))}
+                    </ul>
+                    {batch.can_confirm && ledger.can_approve && (
+                      <button
+                        className="button button-primary"
+                        disabled={confirmBusy}
+                        onClick={async () => {
+                          setConfirmBusy(true);
+                          try {
+                            const result = await request<Batch>(
+                              `${api}/confirm`,
+                              { batch_id: batch.batch_id },
+                            );
+                            setBatch(result);
+                            if (result.status !== "blocked")
+                              setMessage(
+                                `Подтверждено показаний: ${result.applied}`,
+                              );
+                          } catch (e) {
+                            setMessage((e as Error).message);
+                          } finally {
+                            setConfirmBusy(false);
+                          }
+                        }}
+                      >
+                        Подтвердить
+                      </button>
+                    )}
+                  </section>
+                )}
+              </>
+            )}
+          </section>
+          <section className="card registry-card">
+            <h2>Начисление</h2>
+            <Form
+              onSubmit={async (d) => {
+                setCalculation([]);
+                try {
+                  const result = await request<{
+                    resources: {
+                      resource: string;
+                      quantity: string | null;
+                      unit: string;
+                      variable_charge_rub: string | null;
+                      estimated: boolean;
+                    }[];
+                  }>(`${api}/calculate`, formValues(d));
+                  setCalculation(
+                    result.resources.map(
+                      (r) =>
+                        `${resources[r.resource]} · ${r.quantity === null ? "недостаточно показаний" : number(r.quantity, units[r.unit])} · ${r.variable_charge_rub === null ? "начисление недоступно" : number(r.variable_charge_rub, "₽")}${r.estimated ? " · оценка" : ""}`,
+                    ),
+                  );
+                } catch (e) {
+                  setMessage((e as Error).message);
+                }
+              }}
+            >
+              <label className="field">
+                Начало периода
+                <input name="start" type="date" required />
+              </label>
+              <label className="field">
+                Конец периода (не включается)
+                <input name="end" type="date" required />
+              </label>
+              <div>
+                <button className="button button-primary">Рассчитать</button>
+              </div>
+            </Form>
+            {ledger.can_import && (
+              <details>
+                <summary>Распознать показание с фото</summary>
+                <p>
+                  Выберите счётчик в форме выше. На фото должна быть только
+                  строка показания. Сверьте предложенное число с фотографией.
+                </p>
+                <label className="field">
+                  Фото JPEG или PNG до 4 МБ
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] || null;
+                      photoRef.current = f;
+                      setPhoto(f);
+                      setCandidates([]);
+                    }}
+                  />
+                </label>
+                {photoUrl && (
+                  <p>
+                    <img
+                      src={photoUrl}
+                      width="280"
+                      alt="Фото строки показания"
+                    />
+                  </p>
+                )}
+                <button
+                  className="button button-subtle"
+                  disabled={!photo || meterBusy}
+                  onClick={recognizeMeter}
+                >
+                  Распознать
+                </button>
+                <ul aria-live="polite">
+                  {candidates.map((c, i) => (
+                    <li key={i}>
+                      <button
+                        className="button button-subtle"
+                        onClick={() => {
+                          if (meterRef.current !== candidateMeter) {
+                            setMessage(
+                              "Счётчик изменился. Повторите распознавание.",
+                            );
+                            return;
+                          }
+                          setReading(c.value);
+                          setMessage(
+                            "Проверьте число и дату, затем отправьте показание на проверку партии.",
+                          );
+                        }}
+                      >
+                        Использовать {c.value} · OCR {c.confidence}%
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            <ul role="status">
+              {calculation.map((r, i) => (
+                <li key={i}>{r}</li>
+              ))}
+            </ul>
+          </section>
+          <section className="card registry-card">
+            <h2>Сверка квитанций</h2>
+            {(ledger.can_import || ledger.can_approve) && (
+              <details>
+                <summary>Сверить квитанцию</summary>
+                <p>
+                  Загрузите фото страницы с периодом, объёмом и суммой или
+                  введите данные вручную.
+                </p>
+                <label className="field">
+                  Фото квитанции JPEG или PNG до 4 МБ
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] || null;
+                      receiptPhotoRef.current = f;
+                      setReceiptPhoto(f);
+                      resetConfirmation();
+                      setReceipt((r) => ({
+                        ...r,
+                        start: "",
+                        end: "",
+                        quantity: "",
+                        amount_rub: "",
+                        amount_basis: "",
+                      }));
+                      setReceiptSource("manual");
+                      setReceiptOcrStatus("");
+                    }}
+                  />
+                </label>
+                {receiptUrl && (
+                  <img
+                    src={receiptUrl}
+                    className="receipt-preview"
+                    alt="Выбранное фото квитанции"
+                  />
+                )}
+                <button
+                  className="button button-subtle"
+                  disabled={!receiptPhoto || receiptBusy}
+                  onClick={recognizeReceipt}
+                >
+                  Распознать квитанцию
+                </button>
+                <p role="status">{receiptOcrStatus}</p>
+                <form
+                  className="registry-edit-grid"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void saveReceipt();
+                  }}
+                >
+                  <label className="field">
+                    Ресурс
+                    <ResourceSelect
+                      name="resource"
+                      values={configured}
+                      value={receipt.resource}
+                      onChange={(v) => updateReceipt("resource", v)}
+                    />
+                  </label>
+                  <label className="field">
+                    Объём,{" "}
+                    {
+                      units[
+                        ledger.meters.find(
+                          (m) => m.resource === receipt.resource,
+                        )?.unit || ""
+                      ]
+                    }
+                    <input
+                      type="number"
+                      min="0"
+                      max="999999999999"
+                      step="0.000001"
+                      required
+                      value={receipt.quantity}
+                      onChange={(e) =>
+                        updateReceipt("quantity", e.target.value)
+                      }
+                    />
+                  </label>
+                  {(["start", "end"] as const).map((k) => (
+                    <label className="field" key={k}>
+                      {k === "start"
+                        ? "Начало периода"
+                        : "Конец периода (не включается)"}
+                      <input
+                        type="date"
+                        required
+                        value={receipt[k]}
+                        onChange={(e) => updateReceipt(k, e.target.value)}
+                      />
+                    </label>
+                  ))}
+                  <label className="field">
+                    Сумма в квитанции, ₽
+                    <input
+                      type="number"
+                      min="0"
+                      max="999999999999"
+                      step="0.01"
+                      required
+                      value={receipt.amount_rub}
+                      onChange={(e) =>
+                        updateReceipt("amount_rub", e.target.value)
+                      }
+                    />
+                  </label>
+                  <label className="field">
+                    Вид суммы
+                    <select
+                      required
+                      value={receipt.amount_basis}
+                      onChange={(e) =>
+                        updateReceipt("amount_basis", e.target.value)
+                      }
+                    >
+                      <option value="">Выберите вид суммы</option>
+                      <option value="variable">
+                        Переменное начисление за ресурс
+                      </option>
+                      <option value="total">Общая сумма к оплате</option>
+                    </select>
+                  </label>
+                  <p className="registry-span">
+                    Для сравнения в рублях используйте начисление за тот же
+                    ресурс и по той же основе НДС. Общая сумма к оплате
+                    сохраняется справочно.
+                  </p>
+                  {ledger.can_approve && (
+                    <>
+                      <label className="registry-span">
+                        <input
+                          type="checkbox"
+                          required
+                          checked={confirmed}
+                          onChange={(e) => setConfirmed(e.target.checked)}
+                        />{" "}
+                        Я сверил период, объём и сумму с квитанцией
+                      </label>
+                      <div>
+                        <button
+                          className="button button-primary"
+                          disabled={receiptBusy}
+                        >
+                          Сравнить и сохранить
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </form>
+                <p role="status">{receiptStatus}</p>
+              </details>
+            )}
+            <h3>Последние сверки</h3>
+            <ul>
+              {receipts.map(({ inputs, comparison }, i) => (
+                <li key={i}>
+                  <strong>
+                    {resources[inputs.resource]} · {inputs.start} — {inputs.end}
+                  </strong>
+                  <p>
+                    Объём по квитанции{" "}
+                    {number(inputs.quantity, units[comparison.unit])} · расчёт{" "}
+                    {number(comparison.quantity, units[comparison.unit])} ·
+                    разница{" "}
+                    {number(comparison.quantity_delta, units[comparison.unit])}
+                  </p>
+                  <p>
+                    Сумма по квитанции {number(inputs.amount_rub, "₽")} ·
+                    переменное начисление{" "}
+                    {number(comparison.variable_charge_rub, "₽")}
+                    {comparison.estimated ? " (оценка)" : ""} ·{" "}
+                    {inputs.amount_basis === "total"
+                      ? "общая сумма сохранена справочно"
+                      : `разница ${number(comparison.amount_delta_rub, "₽")}`}
+                  </p>
+                </li>
+              ))}
+            </ul>
+            {!receipts.length && (
+              <p role="status">{receiptStatus || "Сверок ещё нет."}</p>
+            )}
+          </section>
+        </>
+      )}
+    </>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);
