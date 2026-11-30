@@ -209,6 +209,8 @@ function Lab() {
   const [scopeOffices, setScopeOffices] = useState<{id: string; region_id: string; group_id?: string}[]>([]);
   const [scopeRegion, setScopeRegion] = useState("");
   const [scopeGroup, setScopeGroup] = useState("");
+  const [staffRegion, setStaffRegion] = useState("");
+  const [staffGroup, setStaffGroup] = useState("");
   useEffect(() => {
     fetch("/api/demo/simulation/office/options").then(r => {
       if (!r.ok) throw new Error("options");
@@ -243,6 +245,7 @@ function Lab() {
     const body: Record<string, number | object> = isStaff
       ? { crews: Number(crews) }
       : { extra_years: Number(years) };
+    if (isStaff && (staffRegion || staffGroup)) body.scope = { ...(staffRegion ? {region_id: staffRegion} : {}), ...(staffGroup ? {group_id: staffGroup} : {}) };
     if (!isStaff && (scopeRegion || scopeGroup)) body.scope = { ...(scopeRegion ? {region_id: scopeRegion} : {}), ...(scopeGroup ? {group_id: scopeGroup} : {}) };
     if (isStaff && arrival !== "") body.arrival_rate = Number(arrival);
     if (isStaff && budget !== "") body.budget = Number(budget);
@@ -389,6 +392,19 @@ function Lab() {
               className="lab-form"
               onSubmit={(event) => void run(event, "staffing")}
             >
+              <label className="field">Область
+                <select disabled={staffBusy} value={staffRegion} onChange={event => { setStaffRegion(event.target.value); setStaffGroup(""); setStaffing(null); }}>
+                  <option value="">Демонстрационный пример</option>
+                  {[...new Set(scopeOffices.map(office => office.region_id))].sort().map(region => <option key={region} value={region}>{region}</option>)}
+                </select>
+              </label>
+              <label className="field">Группа из реестра
+                <select disabled={staffBusy} value={staffGroup} onChange={event => { setStaffGroup(event.target.value); setStaffing(null); }}>
+                  <option value="">Все группы</option>
+                  {[...new Set(scopeOffices.filter(office => !staffRegion || office.region_id === staffRegion).map(office => office.group_id).filter((group): group is string => !!group))].sort().map(group => <option key={group} value={group}>{group}</option>)}
+                </select>
+              </label>
+              {(staffRegion || staffGroup) && <p>К заданному потоку добавляется прогноз отказов активных архивных позиций выбранных ОПС; параметры бригад условные.</p>}
               <label className="field">
                 Число бригад в сценарии (1–11)
                 <input
@@ -452,6 +468,7 @@ function Lab() {
             <section className="card lab-card">
               <h2>Результаты сравнения</h2>
               <p className="lab-details">{describe(staffing)}</p>
+              {staffing.scope && <p>Выбор: {staffing.scope.region_id || "все доступные области"} · {staffing.scope.group_id || "все группы"} · ОПС: {staffing.scope.office_ids.length} · срез {staffing.scope.as_of}</p>}
               {!staffing.variant.analytical.queue.stable && (
                 <p className="notice lab-overload">
                   Очередь в сценарии неустойчива. Увеличьте число бригад до 3

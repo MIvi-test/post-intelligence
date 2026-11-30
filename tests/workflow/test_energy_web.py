@@ -74,6 +74,22 @@ class WebImportTest(unittest.TestCase):
             self.assertEqual(result["scope"]["incident_count"], len(backlog))
             self.assertEqual(result["sources"][0]["table"], "incidents.csv")
 
+    def test_staffing_scope_uses_selected_assets_in_both_scenarios(self):
+        with DemoArchive(ARCHIVE) as archive:
+            app = WebDemo.__new__(WebDemo)
+            app.archive = archive
+            from demo.simulation_office import OfficeSimulation
+            app.office_simulation = OfficeSimulation(archive)
+            office_id = MONTHLY["office_id"]
+            with patch.object(app, "_scoped_offices", return_value=[{"id": office_id, "region_id": "r", "group_id": "g"}]):
+                result = app.simulate_staffing({"crews": 5, "arrival_rate": 2, "scope": {"group_id": "g"}})
+            baseline = result["baseline"]["state"]["inputs"]
+            variant = result["variant"]["state"]["inputs"]
+            self.assertTrue(baseline["assets"])
+            self.assertEqual({asset["office_id"] for asset in baseline["assets"]}, {office_id})
+            self.assertEqual(baseline["assets"], variant["assets"])
+            self.assertEqual((baseline["planned"], variant["planned"]), (2, 2))
+
     def test_create_office_resolves_verified_address_and_preserves_source(self):
         with DemoArchive(ARCHIVE) as archive:
             app = WebDemo(archive)

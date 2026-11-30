@@ -388,6 +388,13 @@ class WebDemo:
             "source": {"id": dataset, "origin": "synthetic", "table": "assets.csv",
                        "sha256": self.archive.manifest["files"]["assets.csv"]["sha256"], "as_of": as_of}}
 
+    def simulate_staffing(self, payload):
+        from demo.simulation_lab import compare_crews
+        request = dict(payload)
+        selection = request.pop("scope", None)
+        return compare_crews(request, scoped=None if selection is None else
+                             self._simulation_scope(selection, self.office_simulation.date_max))
+
     def simulate_aging(self, payload):
         from demo.simulation_lab import compare_aging
         request = dict(payload)

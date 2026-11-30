@@ -34,7 +34,7 @@ def _snapshot(snapshot_id, source_id, assets):
     }
 
 
-def compare_crews(payload):
+def compare_crews(payload, *, scoped=None):
     crews = payload.get("crews")
     if type(crews) is not int or not 1 <= crews <= 11:
         raise ValueError("Введите целое число бригад от 1 до 11.")
@@ -58,8 +58,22 @@ def compare_crews(payload):
             raise ValueError("Поток должен быть больше нуля и не выше 1000 заявок за рабочий день.")
         limits["planned"] = arrival_rate
 
-    return run(_snapshot("demo-staffing", "staffing-acceptance/1", []),
-               {"inputs": {"crews": crews, **limits}}, analyze)
+    snapshot = _snapshot("demo-staffing", "staffing-acceptance/1", [])
+    if scoped is not None:
+        if not scoped["assets"]:
+            raise ValueError("В выбранной области нет активных архивных позиций оборудования на дату среза.")
+        snapshot["inputs"]["assets"] = scoped["assets"]
+        if "planned" in limits:
+            snapshot["inputs"]["planned"] = limits.pop("planned")
+        snapshot["id"] = f"{scoped['dataset_id']}:staffing:{scoped['as_of']}"
+        snapshot["sources"] = [scoped["source"]]
+        start = date.fromisoformat(scoped["as_of"])
+        snapshot["period"].update(start=start.isoformat(), end=(start + timedelta(days=365)).isoformat())
+    result = run(snapshot, {"inputs": {"crews": crews, **limits}}, analyze)
+    if scoped is not None:
+        result["scope"] = scoped["scope"]
+        result["assumptions"].append("Возраст и срок службы из архива; beta=2, eta=срок службы. Прогнозные первые отказы добавляются к заданному потоку заявок; 250 рабочих дней и параметры бригад условные.")
+    return result
 
 
 def compare_aging(payload, *, scoped=None):
