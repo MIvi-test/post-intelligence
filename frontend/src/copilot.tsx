@@ -269,7 +269,6 @@ function App() {
     question: string;
     context: DialogueContext;
   } | null>(null);
-  const [useContext, setUseContext] = useState(false);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const pending = useRef<AbortController>();
@@ -300,6 +299,9 @@ function App() {
     };
   }, [officeSearch]);
   useEffect(() => () => pending.current?.abort(), []);
+  useEffect(() => {
+    if (lastContext) input.current?.focus();
+  }, [lastContext]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -316,7 +318,7 @@ function App() {
         {
           question: message,
           topic,
-          ...(useContext && lastContext ? { context: lastContext.context } : {}),
+          ...(lastContext ? { context: lastContext.context } : {}),
           ...(officeId ? { office_id: officeId } : {}),
           ...(officeDate ? { as_of: officeDate } : {}),
           ...(start ? { start } : {}),
@@ -331,8 +333,8 @@ function App() {
       const entry = { id: ++number.current, question: message, answer };
       setEntries((current) => [entry, ...current].slice(0, 8));
       if (answer.context) {
+        resetDraft();
         setLastContext({ question: message, context: answer.context });
-        setUseContext(false);
       }
       setStatus("Ответ готов.");
     } catch (error) {
@@ -367,8 +369,6 @@ function App() {
     setBudget("");
     setHorizon("");
     setArrival("");
-    setStatus("");
-    input.current?.focus();
   }
 
   return (
@@ -386,38 +386,24 @@ function App() {
         {lastContext && (
           <div className="copilot-context">
             <div>
-              <p>{useContext ? "Контекст уточнения" : "Последний ответ"}</p>
+              <p>Контекст следующего вопроса</p>
               <p className="copilot-caption">
                 {topics[lastContext.context.topic]} · {lastContext.question}
               </p>
             </div>
-            <div className="copilot-actions">
-              {!useContext && (
-                <button
-                  className="button button-subtle"
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    resetDraft();
-                    setUseContext(true);
-                  }}
-                >
-                  Задать уточнение
-                </button>
-              )}
-              <button
-                className="button button-subtle"
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  resetDraft();
-                  setUseContext(false);
-                  setLastContext(null);
-                }}
-              >
-                Новый вопрос
-              </button>
-            </div>
+            <button
+              className="button button-subtle"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                resetDraft();
+                setLastContext(null);
+                setStatus("");
+                input.current?.focus();
+              }}
+            >
+              Новый вопрос
+            </button>
           </div>
         )}
         <label className="field">
@@ -427,6 +413,7 @@ function App() {
             rows={3}
             maxLength={400}
             required
+            disabled={busy}
             value={question}
             onChange={(event) => setQuestion(event.target.value)}
           />
@@ -440,11 +427,13 @@ function App() {
               disabled={busy}
               onClick={() => {
                 resetDraft();
-                setUseContext(false);
+                setLastContext(null);
+                setStatus("");
                 setTopic(example.topic);
                 setQuestion(example.question);
                 setStart(example.topic === "anomaly" ? "2026-08-03" : "");
                 setEnd(example.topic === "anomaly" ? "2026-08-16" : "");
+                input.current?.focus();
               }}
             >
               {example.question}
@@ -455,6 +444,7 @@ function App() {
           <label className="field">
             Тема
             <select
+              disabled={busy}
               value={topic}
               onChange={(event) => setTopic(event.target.value as Topic)}
             >
@@ -468,6 +458,7 @@ function App() {
           <label className="field">
             Поиск отделения
             <input
+              disabled={busy}
               type="search"
               value={officeSearch}
               onChange={(event) => setOfficeSearch(event.target.value)}
@@ -477,6 +468,7 @@ function App() {
           <label className="field">
             Отделение
             <select
+              disabled={busy}
               value={officeId}
               onChange={(event) => setOfficeId(event.target.value)}
             >
@@ -506,6 +498,7 @@ function App() {
                 <label className="field">
                   Дата снимка
                   <input
+                    disabled={busy}
                     type="date"
                     value={officeDate}
                     onChange={(event) => setOfficeDate(event.target.value)}
@@ -517,6 +510,7 @@ function App() {
                   <label className="field">
                     Начало периода
                     <input
+                      disabled={busy}
                       type="date"
                       value={start}
                       onChange={(event) => setStart(event.target.value)}
@@ -525,6 +519,7 @@ function App() {
                   <label className="field">
                     Конец периода (не включается)
                     <input
+                      disabled={busy}
                       type="date"
                       value={end}
                       onChange={(event) => setEnd(event.target.value)}
@@ -536,6 +531,7 @@ function App() {
                 <label className="field">
                   Ресурс
                   <select
+                    disabled={busy}
                     value={resource}
                     onChange={(event) => setResource(event.target.value)}
                   >
@@ -552,6 +548,7 @@ function App() {
                   <label className="field">
                     Бюджет, ₽
                     <input
+                      disabled={busy}
                       type="number"
                       min="0"
                       max="1000000000"
@@ -563,6 +560,7 @@ function App() {
                   <label className="field">
                     Горизонт, месяцев
                     <input
+                      disabled={busy}
                       type="number"
                       min="1"
                       max="60"
@@ -576,6 +574,7 @@ function App() {
                 <label className="field">
                   Заявок за рабочий день
                   <input
+                    disabled={busy}
                     type="number"
                     min="0.001"
                     max="1000"
@@ -594,7 +593,7 @@ function App() {
             type="submit"
             disabled={!question.trim() || busy}
           >
-            {useContext ? "Спросить с контекстом" : "Спросить"}
+            {lastContext ? "Спросить с контекстом" : "Спросить"}
           </button>
           {busy && (
             <button
@@ -611,7 +610,6 @@ function App() {
               type="button"
               onClick={() => {
                 setEntries([]);
-                setUseContext(false);
                 setLastContext(null);
                 setStatus("");
               }}
