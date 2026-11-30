@@ -1,0 +1,12 @@
+services:
+  web:
+    environment:
+      PEI_COPILOT_OLLAMA_URL: ${PEI_COPILOT_OLLAMA_URL:?Set PEI_COPILOT_OLLAMA_URL to the Ollama endpoint}
+      PEI_COPILOT_OLLAMA_MODEL: ${PEI_COPILOT_OLLAMA_MODEL:?Set PEI_COPILOT_OLLAMA_MODEL to the installed model tag}
+    networks: [database, app, monitoring, model_access]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+networks:
+  model_access:
+    driver: bridge

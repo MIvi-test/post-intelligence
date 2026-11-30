@@ -10,6 +10,8 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from demo.copilot import TOPICS
 
 _MAX_RESPONSE = 64 * 1024
+# A cold model may need several seconds to load on a CPU.
+_REQUEST_TIMEOUT_SECONDS = 15
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -80,7 +82,7 @@ class CopilotModel:
             ],
         }
         request = Request(self.url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-        with self._client.open(request, timeout=4) as response:
+        with self._client.open(request, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
             payload = response.read(_MAX_RESPONSE + 1)
         if len(payload) > _MAX_RESPONSE:
             return None
