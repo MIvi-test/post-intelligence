@@ -115,6 +115,11 @@ services:
     depends_on:
       web:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
     restart: unless-stopped
 
   grafana:
@@ -142,6 +147,7 @@ services:
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
     tmpfs:
       - /tmp:rw,nosuid,nodev,noexec,mode=1777
       - /var/lib/grafana:rw,nosuid,nodev,noexec,mode=0750,uid=472,gid=472
@@ -154,6 +160,11 @@ services:
     depends_on:
       grafana-db:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
     restart: unless-stopped
 
   grafana-db:
