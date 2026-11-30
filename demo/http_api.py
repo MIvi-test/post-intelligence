@@ -123,7 +123,45 @@ def create_app(web, public_origin=None, *, metrics=None):
     financial_report = partial(build_financial_screen, web.archive, load_costs=financial_costs)
     copilot = Copilot(web)
     history = CopilotHistory(web)
-    language_model = CopilotModel()
+    default_model = CopilotModel()
+    with web.database.connect() as connection:
+        connection.execute("""CREATE TABLE IF NOT EXISTS copilot_model_settings (
+            singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+            endpoint TEXT NOT NULL, model TEXT NOT NULL
+        )""")
+
+    def configured_model():
+        with web.database.connect() as connection:
+            row = connection.execute("SELECT endpoint, model FROM copilot_model_settings WHERE singleton").fetchone()
+        return CopilotModel(row["endpoint"], row["model"]) if row else default_model
+
+    def model_settings(_):
+        web._require("access.manage")
+        model = configured_model()
+        try:
+            models = model.models()
+            error = ""
+        except (OSError, ValueError, TypeError, KeyError):
+            models = []
+            error = "Не удалось получить список моделей. Проверьте адрес и доступность сервиса."
+        return {"endpoint": model.endpoint, "model": model.model, "models": models, "error": error}
+
+    def save_model_settings(_, payload):
+        web._require("access.manage")
+        endpoint = payload["endpoint"]
+        model_name = payload["model"]
+        if not isinstance(endpoint, str) or not isinstance(model_name, str):
+            raise ValueError("Укажите адрес и название модели.")
+        endpoint, model_name = endpoint.strip(), model_name.strip()
+        if not endpoint or not model_name or len(endpoint) > 500 or len(model_name) > 200:
+            raise ValueError("Укажите адрес и название модели.")
+        model = CopilotModel(endpoint, model_name)
+        with web.database.connect() as connection:
+            connection.execute("""INSERT INTO copilot_model_settings (singleton, endpoint, model)
+                VALUES (TRUE, %s, %s) ON CONFLICT (singleton) DO UPDATE
+                SET endpoint = EXCLUDED.endpoint, model = EXCLUDED.model""", (model.endpoint, model.model))
+        return {"endpoint": model.endpoint, "model": model.model}
+
     log = logging.getLogger("uvicorn.error")
     policies = dict(_POLICIES)
     image_sources = "'self' blob:"
@@ -236,10 +274,10 @@ def create_app(web, public_origin=None, *, metrics=None):
     api.add_api_route("/healthz", health, methods=["GET"])
 
     def copilot_turn(_, payload):
-        return copilot.answer(payload), history.identity()
+        return copilot.answer(payload), history.identity(), configured_model()
 
     async def finish_copilot(request, body, turn):
-        answer, identity = turn
+        answer, identity, language_model = turn
         decision = await anyio.to_thread.run_sync(language_model.refine, answer) if answer.focus is None else None
         if decision and decision[0] == "topic":
             def retry():
@@ -251,7 +289,7 @@ def create_app(web, public_origin=None, *, metrics=None):
                 revised = await anyio.to_thread.run_sync(retry)
             if isinstance(revised, Response):
                 return revised
-            answer, revised_identity = revised
+            answer, revised_identity, _ = revised
             if revised_identity != identity:
                 return _reject(403, "Область доступа изменилась. Задайте вопрос заново.")
         facts = answer.data["facts"]
@@ -272,6 +310,8 @@ def create_app(web, public_origin=None, *, metrics=None):
 
     add("/api/copilot/answer", "POST", copilot_turn,
         max_body=8192, after=finish_copilot)
+    add("/api/copilot/model-settings", "GET", model_settings)
+    add("/api/copilot/model-settings", "POST", save_model_settings, max_body=2048)
     add("/api/copilot/history", "GET", lambda _: history.list())
     add("/api/copilot/history/clear", "POST", lambda _, __: history.clear(), max_body=1024)
 

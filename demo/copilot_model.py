@@ -20,9 +20,11 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 class CopilotModel:
-    def __init__(self):
-        base = os.getenv("PEI_COPILOT_OLLAMA_URL", "").strip().rstrip("/")
-        self.model = os.getenv("PEI_COPILOT_OLLAMA_MODEL", "").strip()
+    _inference_lock = Lock()
+
+    def __init__(self, base=None, model=None):
+        base = (os.getenv("PEI_COPILOT_OLLAMA_URL", "") if base is None else base).strip().rstrip("/")
+        self.model = (os.getenv("PEI_COPILOT_OLLAMA_MODEL", "") if model is None else model).strip()
         self.url = None
         if base and self.model:
             endpoint = urlsplit(base)
@@ -31,8 +33,21 @@ class CopilotModel:
                 raise ValueError("PEI_COPILOT_OLLAMA_URL должен содержать только схему, хост и необязательный порт.")
             _ = endpoint.port
             self.url = base + "/api/chat"
-        self._lock = Lock()
+        self._lock = self._inference_lock
         self._client = build_opener(ProxyHandler({}), _NoRedirect())
+
+    @property
+    def endpoint(self):
+        return self.url.removesuffix("/api/chat") if self.url else ""
+
+    def models(self):
+        if not self.url:
+            return []
+        with self._client.open(self.endpoint + "/api/tags", timeout=5) as response:
+            data = response.read(_MAX_RESPONSE + 1)
+        if len(data) > _MAX_RESPONSE:
+            raise ValueError("Список моделей слишком большой.")
+        return [row["name"] for row in json.loads(data).get("models", []) if isinstance(row.get("name"), str)]
 
     def refine(self, answer):
         if not self.url or not self._lock.acquire(blocking=False):
