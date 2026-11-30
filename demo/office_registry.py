@@ -213,6 +213,9 @@ class OfficeRegistry:
     def close(self):
         self._db.close()
 
+    def transaction(self):
+        return write_transaction(self._db)
+
     def _insert(self, office_id, data, dataset_id, actor, stamp):
         encoded = _json(data)
         self._db.execute(
@@ -400,7 +403,11 @@ class OfficeRegistry:
             raise OfficeNotFound("Отделение не найдено.")
         return _result(row)
 
-    def create(self, payload: Mapping, actor: str) -> dict:
+    def find_by_code(self, code: str) -> dict | None:
+        row = self._db.execute("SELECT * FROM registry_office WHERE code_key = %s", (code.casefold(),)).fetchone()
+        return _result(row) if row else None
+
+    def create(self, payload: Mapping, actor: str, *, geography_source=None) -> dict:
         actor = _clean_text(actor, "actor", 120, required=True)
         if not isinstance(payload, Mapping):
             raise ValueError("Карточка отделения должна быть объектом.")
@@ -413,12 +420,15 @@ class OfficeRegistry:
                 custom = self._custom_fields(payload.get("custom_fields", {}), {})
                 if custom:
                     data["custom_fields"] = custom
+                if geography_source is not None:
+                    data["geography_source"] = geography_source
                 self._insert(office_id, data, None, actor, _utc_now())
                 return self.get(office_id)
         except IntegrityError as error:
             raise OfficeConflict("Отделение с таким кодом или идентификатором уже существует.") from error
 
-    def update(self, office_id: str, payload: Mapping, expected_version: int, actor: str) -> dict:
+    def update(self, office_id: str, payload: Mapping, expected_version: int, actor: str,
+               *, geography_source=None) -> dict:
         actor = _clean_text(actor, "actor", 120, required=True)
         if type(expected_version) is not int or expected_version < 1:
             raise ValueError("Укажите положительную версию карточки.")
@@ -437,6 +447,13 @@ class OfficeRegistry:
                     before["custom_fields"] = previous
                 if values:
                     data["custom_fields"] = values
+                old_source = current.get("geography_source")
+                if old_source is not None:
+                    before["geography_source"] = old_source
+                if geography_source is None and all(data[key] == before[key] for key in ("lat", "lon")):
+                    geography_source = old_source
+                if geography_source is not None:
+                    data["geography_source"] = geography_source
                 if data == before:
                     return current
                 version = expected_version + 1

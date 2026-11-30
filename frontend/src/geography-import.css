@@ -1,0 +1,65 @@
+.geo-import,
+.geo-import-card {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.geo-import-columns code {
+  overflow-wrap: anywhere;
+}
+
+.geo-import-fields {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.geo-import .registry-message {
+  margin: 0;
+}
+
+.geo-import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.geo-import-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem 1.5rem;
+  margin: 0;
+}
+
+.geo-import-counts dt {
+  color: var(--muted);
+}
+
+.geo-import-counts dd {
+  margin: 0;
+  font-weight: 700;
+}
+
+.geo-import-table {
+  max-width: 100%;
+  overflow: auto;
+}
+
+.geo-import-table table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: left;
+}
+
+.geo-import-table th,
+.geo-import-table td {
+  padding: 0.55rem 0.7rem;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.geo-import-table td[data-error] {
+  color: var(--error);
+}

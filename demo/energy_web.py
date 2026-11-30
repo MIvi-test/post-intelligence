@@ -34,6 +34,7 @@ from demo.infrastructure_map import InfrastructureMap
 from demo.navigation import reference_case
 from demo.navigation_archive import ARCHIVE_OFFICES, build_archive_case
 from demo.office_registry import OfficeRegistry
+from demo.geography import GeographyImport
 from demo.operations import SCHEDULED, TRANSITIONS, OperationsStore
 from demo.receipt_comparison import ReceiptComparisons
 from demo.road_routing import RoadRouting
@@ -76,6 +77,7 @@ STATIC_FILES = {
     "/navigation.js": ("navigation.js", "text/javascript; charset=utf-8"),
     "/incidents": ("incidents.html", "text/html; charset=utf-8"),
     "/incidents.js": ("incidents.js", "text/javascript; charset=utf-8"),
+    "/geography/import": ("geography-import.html", "text/html; charset=utf-8"),
     "/infrastructure-map": ("infrastructure-map.html", "text/html; charset=utf-8"),
     "/infrastructure-map.css": ("infrastructure-map.css", "text/css; charset=utf-8"),
     "/infrastructure-map.js": ("infrastructure-map.js", "text/javascript; charset=utf-8"),
@@ -242,6 +244,7 @@ class WebDemo:
             self.registry = OfficeRegistry(self.database)
             lifetime.callback(self.registry.close)
             self.registry.seed(archive_rows(archive, "offices"), dataset_id)
+            self.geography_import = GeographyImport(self.registry)
             if demo_users:
                 self.auth.seed_demo()
             self.import_history = ImportHistory(self.database)
@@ -641,7 +644,16 @@ class WebDemo:
         if (office["dataset_id"] is not None or office["status"] == "archived"
                 or office["lat"] is None or office["lon"] is None):
             return None
-        return {"id": office["id"], "name": office["name"], "lat": float(office["lat"]), "lon": float(office["lon"])}
+        return {
+            "id": office["id"], "code": office["code"], "name": office["name"],
+            "region_id": office["region_id"], "address_label": office["address_label"],
+            "lat": float(office["lat"]), "lon": float(office["lon"]),
+            "geography_source": office.get("geography_source"),
+        }
+
+    def import_geography(self, payload, *, confirm=False):
+        self._require("registry.configure")
+        return self.geography_import.run(payload, self._actor_name(), confirm=confirm)
 
     def road_offices(self):
         filters = self._scope_filters("operations.read")
@@ -652,7 +664,8 @@ class WebDemo:
             offset += len(offices)
         routing = self.road_routing
         return {"offices": points, "routing_enabled": routing.routing_enabled,
-                "tile_url": routing.tile_url, "dataset": routing.dataset if routing.routing_enabled else None}
+                "tile_url": routing.tile_url, "dataset": routing.dataset if routing.routing_enabled else None,
+                "can_import": REQUEST_ACTOR.get() is None or "registry.configure" in REQUEST_ACTOR.get().permissions}
 
     def road_route(self, payload):
         self._require("operations.read")
