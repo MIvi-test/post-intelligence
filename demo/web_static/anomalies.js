@@ -7,6 +7,8 @@ const results = document.getElementById("diagnosis-results");
 const submit = form.querySelector("button");
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
 const units = { kWh: "кВт·ч", Gcal: "Гкал", m3: "м³" };
+let diagnosisRequest = 0;
+let hasOffices = false;
 
 function node(tag, text, className = "") {
   const item = document.createElement(tag);
@@ -53,7 +55,7 @@ function render(card, selection) {
         });
         location.assign("/incidents?" + new URLSearchParams({ id: data.incident.id }));
       } catch (error) {
-        status.textContent = error.message;
+        if (register.isConnected) status.textContent = error.message;
         register.disabled = false;
       }
     });
@@ -62,14 +64,23 @@ function render(card, selection) {
   return item;
 }
 
+form.addEventListener("input", () => {
+  diagnosisRequest += 1;
+  results.replaceChildren();
+  status.textContent = "";
+  submit.disabled = !hasOffices;
+});
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
+  const version = ++diagnosisRequest;
   submit.disabled = true;
   results.replaceChildren();
   status.textContent = "Ищем отклонения…";
   const selection = Object.fromEntries(new FormData(form));
   try {
     const data = await request("/api/demo/anomalies", selection);
+    if (version !== diagnosisRequest) return;
     const analysis = data.analysis;
     status.textContent = {
       not_applicable: "В архиве для отделения нет этого ресурса.",
@@ -79,9 +90,9 @@ form.addEventListener("submit", async (event) => {
     }[analysis.status];
     results.replaceChildren(...data.recommendations.map((card) => render(card, selection)));
   } catch (error) {
-    status.textContent = error.message;
+    if (version === diagnosisRequest) status.textContent = error.message;
   } finally {
-    submit.disabled = false;
+    if (version === diagnosisRequest) submit.disabled = false;
   }
 });
 
@@ -96,7 +107,8 @@ window.peiSession.then(async () => {
     last.setUTCDate(last.getUTCDate() + 1);
     fields.start.value = quarter.toISOString().slice(0, 10);
     fields.end.value = last.toISOString().slice(0, 10);
-    submit.disabled = !data.offices.length;
+    hasOffices = data.offices.length > 0;
+    submit.disabled = !hasOffices;
     const params = new URLSearchParams(location.search);
     const office = params.get("office_id");
     const resource = params.get("resource");
