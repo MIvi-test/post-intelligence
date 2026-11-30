@@ -51,8 +51,8 @@ services:
       PEI_OSRM_URL: ${PEI_OSRM_URL:-}
       PEI_OSRM_DATASET: ${PEI_OSRM_DATASET:-}
       PEI_OSM_TILE_URL: ${PEI_OSM_TILE_URL:-}
-      PEI_COPILOT_OLLAMA_URL: ${PEI_COPILOT_OLLAMA_URL:-}
-      PEI_COPILOT_OLLAMA_MODEL: ${PEI_COPILOT_OLLAMA_MODEL:-}
+      PEI_COPILOT_OLLAMA_URL: ${PEI_COPILOT_OLLAMA_URL-http://ollama:11434}
+      PEI_COPILOT_OLLAMA_MODEL: ${PEI_COPILOT_OLLAMA_MODEL:-qwen3-vl:2b-instruct}
       PEI_METRICS_PORT: "9108"
     networks: [database, app, monitoring]
     depends_on:
@@ -64,6 +64,36 @@ services:
       interval: 5s
       timeout: 4s
       retries: 12
+    restart: unless-stopped
+
+  ollama:
+    build:
+      context: .
+      dockerfile: infra/Ollama.Dockerfile
+    init: true
+    user: "10004:10004"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    environment:
+      HOME: /var/lib/ollama
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_MODELS: /var/lib/ollama/models
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      PEI_COPILOT_OLLAMA_MODEL: ${PEI_COPILOT_OLLAMA_MODEL:-qwen3-vl:2b-instruct}
+    volumes:
+      - ollama_data:/var/lib/ollama
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777
+    networks: [app, ollama_egress]
+    healthcheck:
+      test: ["CMD-SHELL", 'ollama show "$$PEI_COPILOT_OLLAMA_MODEL" > /dev/null']
+      interval: 10s
+      timeout: 5s
+      start_period: 5m
+      retries: 6
     restart: unless-stopped
 
   osrm:
@@ -212,8 +242,10 @@ networks:
   grafana_database:
     internal: true
   grafana_edge:
+  ollama_egress:
 
 volumes:
+  ollama_data:
   postgres_data:
   caddy_data:
   caddy_config:
