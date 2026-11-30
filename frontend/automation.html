@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Конструктор правил ОПС</title>
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/app.css" />
+    <link rel="stylesheet" href="/registry.css" />
+    <script defer src="/session.js"></script>
+  </head>
+  <body>
+    <main class="office-energy-main content">
+      <header class="topbar">
+        <a href="/">Энергообзор</a>
+        <a href="/anomalies">Суточный перерасход</a>
+        <a href="/incidents">Инциденты</a>
+      </header>
+      <div id="root"></div>
+    </main>
+    <script type="module" src="/src/automation.tsx"></script>
+  </body>
+</html>
