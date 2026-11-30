@@ -5,6 +5,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 import json
 import re
+from urllib.parse import urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -70,6 +71,7 @@ _TEXT_FIELDS = {
     "heating_type": 100,
     "timezone": 80,
     "status": 30,
+    "source_url": 500,
 }
 _REQUIRED = frozenset(("code", "name", "region_id", "type", "timezone", "status"))
 _NUMERIC_FIELDS = ("area_m2", "heated_area_m2", "floors", "lat", "lon")
@@ -168,6 +170,16 @@ def _normalize(payload):
     }
     if result["status"] not in _STATUSES:
         raise ValueError("Выберите действующий, временно закрытый или архивный статус.")
+    if source_url := result["source_url"]:
+        try:
+            link = urlsplit(source_url)
+            _ = link.port
+            valid = (link.scheme == "https" and link.hostname and link.username is None
+                     and not any(ord(char) < 33 or ord(char) == 127 or char.isspace() or char == "\\" for char in source_url))
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ValueError("Укажите HTTPS-ссылку на источник без учётных данных.")
     try:
         ZoneInfo(result["timezone"])
     except (ValueError, ZoneInfoNotFoundError) as error:
@@ -439,7 +451,7 @@ class OfficeRegistry:
                 current = self.get(office_id)
                 if current["version"] != expected_version:
                     raise OfficeConflict("Карточка уже изменилась. Откройте актуальную версию.")
-                before = {field: current[field] for field in _FIELDS}
+                before = {field: current.get(field, "") for field in _FIELDS}
                 data = _normalize({**before, **{key: value for key, value in payload.items() if key != "custom_fields"}})
                 previous = current.get("custom_fields", {})
                 values = self._custom_fields(payload["custom_fields"], previous) if "custom_fields" in payload else previous
@@ -450,7 +462,9 @@ class OfficeRegistry:
                 old_source = current.get("geography_source")
                 if old_source is not None:
                     before["geography_source"] = old_source
-                if geography_source is None and all(data[key] == before[key] for key in ("lat", "lon")):
+                if geography_source is None and all(
+                    data[key] == before[key] for key in ("lat", "lon", "address_label", "region_id")
+                ):
                     geography_source = old_source
                 if geography_source is not None:
                     data["geography_source"] = geography_source

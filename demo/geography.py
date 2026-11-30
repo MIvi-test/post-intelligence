@@ -7,6 +7,7 @@ from hashlib import sha256
 import hmac
 from io import StringIO
 import json
+from pathlib import Path
 import re
 from secrets import token_bytes
 from urllib.parse import urlsplit
@@ -16,6 +17,30 @@ from demo.office_registry import OfficeConflict, _normalize
 _COLUMNS = ("code", "name", "region_id", "address_label", "lat", "lon", "timezone", "type")
 MAX_CSV = 256 * 1024
 MAX_ROWS = 1000
+PILOT_PATH = Path(__file__).resolve().parents[1] / "dataset" / "geography" / "veliky-novgorod.csv"
+
+
+def _address_key(address):
+    return re.sub(r"\s*,\s*", ",", " ".join(address.casefold().replace("ё", "е").split()))
+
+
+def known_coordinates(address, region_id):
+    """Resolve an exact address using the attributed local pilot snapshot."""
+    if not isinstance(address, str) or not address.strip() or len(address) > 360:
+        return None
+    address_key = _address_key(address)
+    if not PILOT_PATH.is_file():
+        return None
+    with PILOT_PATH.open(encoding="utf-8-sig", newline="") as source:
+        matches = [row for row in csv.DictReader(source)
+                   if row["region_id"] == region_id and _address_key(row["address_label"]) == address_key]
+    if len(matches) != 1:
+        return None
+    return {"lat": matches[0]["lat"], "lon": matches[0]["lon"], "source": {
+        "label": "OpenStreetMap · Великий Новгород",
+        "url": "https://www.openstreetmap.org/copyright",
+        "as_of": "2026-11-30",
+    }}
 
 
 def _source(value):

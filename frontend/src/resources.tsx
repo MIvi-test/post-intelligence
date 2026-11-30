@@ -90,7 +90,7 @@ type Report = {
   reason?: string;
 };
 type Office = { id: string; code?: string; name: string; address_label?: string; region_id: string; timezone: string };
-type Meter = { id: string; unit: string };
+type Meter = { id: string; unit: string; boundaries?: string[] };
 type Preview = {
   token: string;
   source: string;
@@ -712,13 +712,14 @@ function App() {
         );
         return;
       }
-      setManual([
-        {
-          meter_id: d.meters.length === 1 ? d.meters[0].id : "",
-          measured_at: `${selection.start}T00:00`,
-          value: "",
-        },
-      ]);
+      const rows = d.meters.flatMap((meter) => (meter.boundaries ?? []).map((measured_at) => ({
+        meter_id: meter.id, measured_at, value: "",
+      })));
+      setManual(rows.length ? rows.slice(0, 48) : [{
+        meter_id: d.meters.length === 1 ? d.meters[0].id : "",
+        measured_at: `${selection.start}T00:00`,
+        value: "",
+      }]);
       setImportStatus("");
     } catch (e) {
       if (stamp === importVersion.current)
@@ -1223,12 +1224,14 @@ function App() {
         <div className="section-heading import-heading">
           <div>
             <h2>Импорт показаний</h2>
-            <p>{multiMonthImport
+            <p>{selection.mode === "hourly"
+              ? "Почасовые данные можно загрузить файлом. Для ручного ввода выберите месячный режим."
+              : multiMonthImport
               ? "Для импорта выберите по одному полному месяцу в каждом периоде."
               : "Проверьте строки перед подтверждением расчёта."}</p>
           </div>
           <div className="actions">
-            {selection.mode === "monthly" && (
+            {selection.mode === "monthly" ? (
               <button
                 type="button"
                 className="button button-subtle"
@@ -1237,7 +1240,9 @@ function App() {
               >
                 Ввести вручную
               </button>
-            )}
+            ) : <button type="button" className="button button-subtle" onClick={() => changeMode("monthly")}>
+              Перейти к месячному вводу
+            </button>}
             <button
               type="button"
               className="button button-subtle"
@@ -1278,8 +1283,9 @@ function App() {
           >
             <h3>Показания прибора</h3>
             <p className="small-note">
-              Время отделения · {office?.timezone}. Для сравнения добавьте
-              показания на границах обоих периодов.
+              Введите накопительные показания с прибора или из журнала учёта.
+              Для расчёта нужны значения на начало и конец каждого периода.
+              Даты указаны по местному времени отделения ({office?.timezone}).
             </p>
             <div className="manual-rows">
               {manual.map((row, i) => (
@@ -1312,6 +1318,7 @@ function App() {
                     Местное время
                     <input
                       type="datetime-local"
+                      step="1"
                       required
                       value={row.measured_at}
                       onChange={(e) =>
@@ -1356,19 +1363,11 @@ function App() {
                 className="button button-subtle"
                 disabled={manual.length >= 48}
                 onClick={() => {
-                  const dates = [
-                    selection.start,
-                    selection.end,
-                    selection.reference_start,
-                    selection.reference_end,
-                  ];
                   setManual([
                     ...manual,
                     {
                       meter_id: meters.length === 1 ? meters[0].id : "",
-                      measured_at: dates[manual.length]
-                        ? `${dates[manual.length]}T00:00`
-                        : "",
+                      measured_at: "",
                       value: "",
                     },
                   ]);

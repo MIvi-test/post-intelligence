@@ -9,6 +9,8 @@ declare global {
   }
 }
 type Value = string | number | boolean | null;
+type GeographySource = { label: string; url: string; as_of: string };
+type Coordinates = { lat: string; lon: string; source: GeographySource };
 type Office = {
   id: string;
   version: number;
@@ -30,6 +32,8 @@ type Office = {
   heating_type?: string;
   lat?: number | null;
   lon?: number | null;
+  source_url?: string;
+  geography_source?: GeographySource;
   custom_fields?: Record<string, Value>;
   valid_from?: string;
   created_at?: string;
@@ -45,6 +49,7 @@ type Field = {
   default: Value;
 };
 type Config = {
+  groups: { id: string; region_id: string; type: string }[];
   fields: Field[];
   dictionaries: {
     key: string;
@@ -77,6 +82,11 @@ const statuses: Record<string, string> = {
   active: "Работает",
   temporarily_closed: "Временно закрыто",
   archived: "В архиве",
+};
+const statusHelp: Record<string, string> = {
+  active: "Отделение принимает клиентов.",
+  temporarily_closed: "Работа приостановлена. Карточка остаётся в реестре.",
+  archived: "Отделение снято с учёта. Карточка доступна через фильтр «В архиве».",
 };
 const heating: Record<string, string> = {
   central: "Центральное",
@@ -211,6 +221,7 @@ function App() {
   const [config, setConfig] = useState<Config>({
       fields: [],
       dictionaries: [],
+      groups: [],
     }),
     [ready, setReady] = useState(false),
     [filters, setFilters] = useState(initialFilters),
@@ -229,6 +240,9 @@ function App() {
     [message, setMessage] = useState(""),
     [cardMessage, setCardMessage] = useState(""),
     [saving, setSaving] = useState(false),
+    [coordinates, setCoordinates] = useState<Coordinates | null>(null),
+    [coordinateStatus, setCoordinateStatus] = useState(""),
+    [manualCoordinates, setManualCoordinates] = useState(false),
     [refresh, setRefresh] = useState(0),
     [permissions, setPermissions] = useState({
       create: false,
@@ -248,7 +262,7 @@ function App() {
       });
       try {
         const c = await request<Config>("/api/registry-configuration");
-        if (active) setConfig(c);
+        if (active) setConfig({ ...c, groups: c.groups ?? [] });
       } catch (e) {
         if (active) setMessage((e as Error).message);
       }
@@ -350,7 +364,11 @@ function App() {
         : defaults[k];
       values[k] = v == null ? "" : String(v);
     });
+    values.source_url = office?.source_url ?? "";
     setForm(values);
+    setCoordinates(null);
+    setCoordinateStatus("");
+    setManualCoordinates(false);
     setCustom(
       Object.fromEntries(
         config.fields
@@ -364,6 +382,60 @@ function App() {
     setMode(office ? "update" : "create");
     setCardMessage("");
   };
+  const editedOffice = mode === "update" ? selected?.office : undefined;
+  const lookupAddress = form.address_label?.trim() || "";
+  const lookupRegion = form.region_id;
+  useEffect(() => {
+    if (!mode || manualCoordinates || !lookupAddress || (
+      lookupAddress === editedOffice?.address_label && lookupRegion === editedOffice.region_id
+    )) return;
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      setCoordinateStatus("Ищем адрес в справочнике координат…");
+      try {
+        const { match } = await request<{ match: Coordinates | null }>("/api/registry/geocode", {
+          address_label: lookupAddress,
+          region_id: lookupRegion,
+          id: editedOffice?.id,
+        });
+        if (!active) return;
+        setCoordinates(match);
+        setCoordinateStatus(match ? "Координаты найдены по адресу." : "Адреса нет в справочнике координат. Можно заполнить координаты вручную.");
+      } catch {
+        if (active) setCoordinateStatus("Справочник координат недоступен. Можно заполнить координаты вручную.");
+      }
+    }, 350);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [mode, editedOffice, lookupAddress, lookupRegion, manualCoordinates]);
+
+  function changeField(key: string, value: string) {
+    if (key === "address_label" || key === "region_id") {
+      setCoordinates(null);
+      setCoordinateStatus("");
+      setManualCoordinates(false);
+      setForm((current) => {
+        const next = { ...current, [key]: value };
+        const original = next.address_label.trim() === editedOffice?.address_label &&
+          next.region_id === editedOffice.region_id;
+        return { ...next, lat: original ? String(editedOffice.lat ?? "") : "",
+          lon: original ? String(editedOffice.lon ?? "") : "",
+          ...(key === "region_id" ? { group_id: original ? editedOffice.group_id ?? "" : "" } : {}) };
+      });
+      return;
+    }
+    if (key === "lat" || key === "lon") {
+      setManualCoordinates(true);
+      setForm((current) => ({ ...current, lat: coordinates?.lat ?? current.lat,
+        lon: coordinates?.lon ?? current.lon, [key]: value }));
+      setCoordinates(null);
+      setCoordinateStatus("");
+      return;
+    }
+    setForm((current) => ({ ...current, [key]: value }));
+  }
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!mode) return;
@@ -422,6 +494,21 @@ function App() {
       setSaving(false);
     }
   };
+  const configuredGroups = config.dictionaries.find((entry) => entry.key === "office_groups")?.options ?? {};
+  const archiveGroups = Object.fromEntries(config.groups.map((group) => [
+    group.id, `${regions[group.region_id] ?? group.region_id} · ${kinds[group.type] ?? group.type}`,
+  ]));
+  const groupLabels = { ...archiveGroups, ...configuredGroups };
+  const formGroups = {
+    ...Object.fromEntries(config.groups.filter((group) => group.region_id === form.region_id)
+      .map((group) => [group.id, archiveGroups[group.id]])),
+    ...configuredGroups,
+  };
+  const selectOptions: Record<string, Record<string, string>> = {
+    region_id: regions, status: statuses, type: kinds, group_id: formGroups,
+  };
+  const cardValue = (key: string, row: Office) =>
+    key === "group_id" && row.group_id ? groupLabels[row.group_id] ?? row.group_id : shown(key, row);
   const activeFields = config.fields.filter((f) => !f.archived),
     filterField = activeFields.find((f) => f.key === filters.field),
     office = selected?.office;
@@ -708,9 +795,15 @@ function App() {
                   .map(([k, label]) => (
                     <div key={k}>
                       <dt>{label}</dt>
-                      <dd>{shown(k, office)}</dd>
+                      <dd>{cardValue(k, office)}</dd>
                     </div>
                   ))}
+                {office.source_url && (
+                  <div><dt>Источник данных</dt><dd><a href={office.source_url} target="_blank" rel="noreferrer">Открыть источник</a></dd></div>
+                )}
+                {office.geography_source && (
+                  <div><dt>Источник координат</dt><dd><a href={office.geography_source.url} target="_blank" rel="noreferrer">{office.geography_source.label}</a> · {office.geography_source.as_of}</dd></div>
+                )}
                 {config.fields
                   .filter(
                     (f) => !f.archived || office.custom_fields?.[f.key] != null,
@@ -727,6 +820,7 @@ function App() {
                     </div>
                   ))}
               </dl>
+              <p>{statusHelp[office.status]}</p>
               <a
                 className="button button-subtle"
                 href={`/copilot?${new URLSearchParams({ office_id: office.id })}`}
@@ -734,12 +828,14 @@ function App() {
                 Спросить помощника
               </a>{" "}
               {!office.dataset_id && office.status !== "archived" && (
-                <a
-                  className="button button-subtle"
-                  href={`/office-energy?${new URLSearchParams({ office_id: office.id })}`}
-                >
-                  Учёт ресурсов
-                </a>
+                <>
+                  <a className="button button-subtle" href={`/office-energy?${new URLSearchParams({ office_id: office.id })}`}>
+                    Учёт ресурсов
+                  </a>{" "}
+                  <a className="button button-subtle" href={`/office-energy?${new URLSearchParams({ office_id: office.id })}#receipt-comparison`}>
+                    Расходы по квитанциям
+                  </a>
+                </>
               )}{" "}
               {office.dataset_id && (
                 <a
@@ -774,14 +870,16 @@ function App() {
                           <>
                             {Object.entries(fields)
                               .filter(
-                                ([k]) => shown(k, r) !== shown(k, all[i + 1]),
+                                ([k]) => cardValue(k, r) !== cardValue(k, all[i + 1]),
                               )
                               .map(([k, label]) => (
                                 <p key={k}>
-                                  {label} · {shown(k, all[i + 1])} →{" "}
-                                  {shown(k, r)}
+                                  {label} · {cardValue(k, all[i + 1])} →{" "}
+                                  {cardValue(k, r)}
                                 </p>
                               ))}
+                            {(r.source_url ?? "") !== (all[i + 1].source_url ?? "") &&
+                              <p>Источник данных · {all[i + 1].source_url || "—"} → {r.source_url || "—"}</p>}
                             {config.fields
                               .filter(
                                 (f) =>
@@ -832,20 +930,16 @@ function App() {
                 {Object.entries(fields).map(([key, label]) => (
                   <label className="field" key={key}>
                     {label}
-                    {key === "region_id" || key === "status" ? (
+                    {selectOptions[key] ? (
                       <select
-                        required
+                        required={key !== "group_id"}
                         value={form[key] || ""}
-                        onChange={(e) =>
-                          setForm({ ...form, [key]: e.target.value })
-                        }
+                        onChange={(e) => changeField(key, e.target.value)}
                       >
-                        {key === "region_id" &&
-                          form[key] &&
-                          !regions[form[key]] && <option>{form[key]}</option>}
-                        {Object.entries(
-                          key === "region_id" ? regions : statuses,
-                        ).map(([k, v]) => (
+                        {key === "group_id" && <option value="">Без группы</option>}
+                        {form[key] && !selectOptions[key][form[key]] &&
+                          <option value={form[key]}>{groupLabels[form[key]] ?? form[key]}</option>}
+                        {Object.entries(selectOptions[key]).map(([k, v]) => (
                           <option key={k} value={k}>
                             {v}
                           </option>
@@ -853,10 +947,8 @@ function App() {
                       </select>
                     ) : (
                       <input
-                        value={form[key] || ""}
-                        onChange={(e) =>
-                          setForm({ ...form, [key]: e.target.value })
-                        }
+                        value={((key === "lat" || key === "lon") ? coordinates?.[key] : undefined) ?? form[key] ?? ""}
+                        onChange={(e) => changeField(key, e.target.value)}
                         disabled={key === "code" && mode === "update"}
                         required={["code", "name", "type", "timezone"].includes(
                           key,
@@ -899,9 +991,7 @@ function App() {
                           key === "lat" ? 90 : key === "lon" ? 180 : undefined
                         }
                         list={
-                          key === "type"
-                            ? "known-kinds"
-                            : key === "heating_type"
+                          key === "heating_type"
                               ? "known-heating"
                               : key === "timezone"
                                 ? "known-timezones"
@@ -909,15 +999,15 @@ function App() {
                         }
                       />
                     )}
+                    {key === "status" && <small>{statusHelp[form.status]}</small>}
                   </label>
                 ))}
-                <datalist id="known-kinds">
-                  {Object.entries(kinds).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v}
-                    </option>
-                  ))}
-                </datalist>
+                <label className="field">
+                  Ссылка на источник данных
+                  <input type="url" maxLength={500} placeholder="https://…" value={form.source_url ?? ""}
+                    onChange={(e) => changeField("source_url", e.target.value)} />
+                  <small>Укажите ссылку на документ, по которому заполнили карточку.</small>
+                </label>
                 <datalist id="known-heating">
                   {Object.entries(heating).map(([k, v]) => (
                     <option key={k} value={k}>
@@ -936,6 +1026,8 @@ function App() {
                   ))}
                 </datalist>
               </div>
+              {coordinateStatus && <p role="status">{coordinateStatus} {coordinates &&
+                <a href={coordinates.source.url} target="_blank" rel="noreferrer">{coordinates.source.label}</a>}</p>}
               {activeFields.length > 0 && (
                 <fieldset>
                   <legend>Дополнительные поля</legend>
