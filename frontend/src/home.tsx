@@ -21,7 +21,7 @@ type Report = Consumption & {
   source: { archive_start: string; archive_end_exclusive: string };
   archive_estimate?: Consumption & { source: "synthetic_monthly_charges" };
 };
-type Incident = { id: string; title: string; office_id: string; resource: string; work_status: string | null; safety_priority?: boolean };
+type Incident = { id: string; title: string; office_id: string; resource: string; work_status: string | null; safety_priority?: boolean; due_at: string | null; assignee: string | null };
 type Resource = keyof typeof resources;
 type ResourceFilter = Resource | "all";
 type Amount = { amount_rub: string | null; known_rub: string | null; covered: number; eligible: number };
@@ -44,6 +44,7 @@ const presets = {
   year: "Прошлый год",
 };
 const units: Record<string, string> = { kWh: "кВт·ч", m3: "м³", Gcal: "Гкал" };
+const workStatuses: Record<string, string> = { planned: "Запланирована", assigned: "Назначена", accepted: "Принята", in_progress: "В работе", completed: "Ожидает приёмки", rejected: "Отклонена" };
 const regions = new Intl.DisplayNames(["ru"], { type: "region" });
 const numbers = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
 const money = new Intl.NumberFormat("ru-RU", {
@@ -303,7 +304,10 @@ function Home() {
   const active = incidents.data?.incidents.filter((item) =>
     item.work_status !== "verified" && item.work_status !== "cancelled" &&
     (resource === "all" || resource === item.resource) &&
-    (!regionOfficeIds || regionOfficeIds.has(item.office_id)));
+    (!regionOfficeIds || regionOfficeIds.has(item.office_id))).sort((a, b) => {
+      const deadline = (item: Incident) => item.due_at && Number.isFinite(Date.parse(item.due_at)) ? Date.parse(item.due_at) : Infinity;
+      return Number(Boolean(b.safety_priority)) - Number(Boolean(a.safety_priority)) || deadline(a) - deadline(b) || a.id.localeCompare(b.id);
+    });
   const incidentScope = new URLSearchParams();
   for (const id of regionIds) incidentScope.append("region", id);
   if (group) incidentScope.set("group", group);
@@ -311,8 +315,7 @@ function Home() {
   if (resource !== "all") incidentScope.set("resource", resource);
   const incidentUrl = "/incidents?" + incidentScope;
   const critical = active?.filter(item => item.safety_priority === true);
-  const selected = critical?.[0] ?? active?.[0];
-  const issue = selected && incidents.data?.offices.find((item) => item.id === selected.office_id);
+  const attentionOffices = new Map(incidents.data?.offices.map((item) => [item.id, item]) ?? []);
   const resourceUrl = office && resource !== "all" ? "/resources?" + resourceParams : chargesUrl;
   const officeParams = scopeOffice ? "?" + new URLSearchParams({ office_id: scopeOffice.id }) : "";
   const portfolioScope = new URLSearchParams();
@@ -422,7 +425,7 @@ function Home() {
         note="Строки по ОПС, ресурсам и полным месяцам" href={chargesUrl} busy={summary.busy} />
       <Metric label="Потенциал экономии" value="Рассчитать" note="Выберите бюджет и горизонт в портфеле" href={portfolioUrl} />
       <Metric label="Открытые инциденты" value={active?.length ?? "—"} note="Состояние сейчас" href={incidentUrl} busy={incidents.busy} />
-      <Metric label="Критические выезды" value={critical?.length ?? "—"} note="С приоритетом безопасности" href={incidentUrl + (incidentScope.size ? "&" : "") + "priority=urgent"} busy={incidents.busy} />
+      <Metric label="Критические инциденты" value={critical?.length ?? "—"} note="С приоритетом безопасности" href={incidentUrl + (incidentScope.size ? "&" : "") + "priority=urgent"} busy={incidents.busy} />
       <Metric label="Просроченные работы" value={summary.data?.overdue_works ?? "—"} note="По текущим срокам" href={"/operations" + officeParams} busy={summary.busy}
         tone={summary.data?.overdue_works ? "danger" : undefined} />
     </section>
@@ -434,10 +437,18 @@ function Home() {
       </div>
       {incidents.error ? <LoadError text={"Не удалось загрузить инциденты. " + incidents.error} retry={incidents.retry} />
         : incidents.busy ? <p role="status">Загружаем открытые инциденты…</p>
-        : selected ? <div className="home-signal">
-          <div><strong>{selected.title}</strong>{issue && <p>{issue.name}</p>}</div>
-          <a className="button button-subtle" href={"/incidents?" + new URLSearchParams({ id: selected.id, office_id: selected.office_id })}>Открыть инцидент</a>
-        </div> : <p>Открытых инцидентов в выбранной области нет.</p>}
+        : active?.length ? <ul className="home-attention-list">{active.slice(0, 5).map((incident) => {
+          const point = attentionOffices.get(incident.office_id);
+          const due = incident.due_at && Number.isFinite(Date.parse(incident.due_at))
+            ? new Date(incident.due_at).toLocaleString("ru-RU", { timeZone: point?.timezone || "UTC", dateStyle: "short", timeStyle: "short" }) : "не указан";
+          return <li className="home-signal" key={incident.id}>
+            <div><strong>{incident.title}</strong><p>{point?.name ?? incident.office_id} · {incident.safety_priority ? "Аварийный приоритет · " : ""}{workStatuses[incident.work_status ?? ""] ?? "Выезд не создан"}</p>
+              <p>Срок: {due} · Исполнитель: {incident.assignee || "не назначен"}</p></div>
+            <a className="button button-subtle" href={"/incidents?" + new URLSearchParams({ id: incident.id, office_id: incident.office_id })}>Открыть инцидент</a>
+          </li>;
+        })}</ul> : <p>Открытых инцидентов в выбранной области нет.</p>}
+      {(active?.length ?? 0) > 5 && <p className="home-source">Показано 5 из {active?.length} открытых инцидентов.</p>}
+      {!incidents.error && !incidents.busy && <p className="home-source">Новые сигналы отдельно рассчитываются в разделе инцидентов; отсутствие открытых инцидентов не означает отсутствие сигналов.</p>}
     </section>
     <MonthlyTrend scope={summaryQuery.toString()} end={range.end} enabled={Boolean(officeQuery.data && role)} />
     {!aggregated && <section className="card home-chart-card" aria-labelledby="home-chart-title" aria-busy={report.busy || summary.busy || officeQuery.busy}>
