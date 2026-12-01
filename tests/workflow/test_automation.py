@@ -36,11 +36,14 @@ class AutomationTest(TestCase):
                     (incident_id, office),
                 )
                 with patch.object(app.incidents, "record_recommendation", return_value={"id": incident_id}) as register:
-                    statuses = []
+                    statuses, proposals = [], []
                     for start, end in [("03", "06"), ("03", "13"), ("07", "13")]:
                         period = {**version, "start": "2026-08-" + start, "end": "2026-08-" + end}
-                        token = app.automation.preview(period)["token"]
-                        outcome, = app.automation.execute({**period, "token": token})["outcomes"]
+                        plan = app.automation.preview(period)
+                        proposals.append(plan["episodes"][0]["planned_action"]["status"])
+                        self.assertEqual(register.call_count, int(bool(statuses)))
+                        outcome, = app.automation.execute({**period, "token": plan["token"]})["outcomes"]
                         statuses.append(outcome["status"])
+                    self.assertEqual(proposals, ["candidate", "duplicate", "duplicate"])
                     self.assertEqual(statuses, ["applied", "duplicate", "duplicate"])
                     register.assert_called_once()

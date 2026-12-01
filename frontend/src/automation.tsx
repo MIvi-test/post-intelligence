@@ -29,6 +29,12 @@ const outcomes = {
   duplicate: "Уже учтён",
   cooldown: "Пропущен из-за паузы",
 };
+const plannedActions = {
+  candidate: "Предлагается зарегистрировать сигнал",
+  duplicate: "Уже учтён",
+  cooldown: "Пауза между действиями",
+  skipped: "Условия не выполнены",
+};
 const number = new Intl.NumberFormat("ru", { maximumFractionDigits: 4 });
 const api = "/api/automation";
 const maxActionCount = 10;
@@ -81,6 +87,7 @@ type Plan = Range & {
     start: string;
     end_exclusive: string;
     matched: boolean;
+    planned_action?: {status: keyof typeof plannedActions; incident_id?: string};
     checks: (Condition & { value: string | number | null; passed: boolean })[];
   }[];
 };
@@ -327,7 +334,8 @@ function Automation() {
           api + "/" + encodeURIComponent(current.id),
         ),
       );
-      setMessage("Правило выполнено. Итог записан в журнал.");
+      const count = (status: Outcome["status"]) => executed.outcomes.filter(outcome => outcome.status === status).length;
+      setMessage(`Обработано: ${count("applied")}. Повторов: ${count("duplicate")}. Пропущено из-за паузы: ${count("cooldown")}.`);
     });
   }
 
@@ -627,13 +635,14 @@ function Automation() {
                 {plan?.episodes.map((row) => (
                   <li key={row.episode}>
                     {row.start} — {row.end_exclusive} ·{" "}
-                    {row.matched ? "Подходит" : "Пропущен"} ·{" "}
+                    {row.planned_action ? plannedActions[row.planned_action.status] : row.matched ? "Подходит" : "Пропущен"} ·{" "}
                     {row.checks
                       .map(
                         (check) =>
                           `${metrics[check.metric]} ${check.value == null ? "нет данных" : number.format(Number(check.value))} / порог ${check.minimum}${check.passed ? " ✓" : ""}`,
                       )
                       .join(", ")}
+                    {row.planned_action?.incident_id && <> · <a href={"/incidents?" + new URLSearchParams({ id: row.planned_action.incident_id })}>Связанный инцидент</a></>}
                   </li>
                 ))}
               </ul>

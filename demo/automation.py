@@ -201,7 +201,10 @@ class AutomationRules:
     def preview(self, payload):
         rule = self._load(payload["id"])
         self._require_revision(rule, payload)
-        plan, _ = self._plan(rule, payload)
+        plan, entries = self._plan(rule, payload)
+        for _, entry in entries:
+            status, prior = self._prior_execution(rule, entry) if entry["matched"] else ("skipped", None)
+            entry["planned_action"] = {"status": status, **({"incident_id": prior["incident_id"]} if prior else {})}
         return plan
 
     def execute(self, payload):
@@ -224,7 +227,7 @@ class AutomationRules:
                                                 "filtered": len(entries) - len(outcomes)})
         return {"outcomes": outcomes, "match_count": plan["match_count"]}
 
-    def _apply(self, rule, card, entry):
+    def _prior_execution(self, rule, entry):
         start, end = entry["start"], entry["end_exclusive"]
         cooldown = timedelta(days=rule["spec"]["cooldown_days"])
         key = (rule["id"], rule["version"])
@@ -234,16 +237,22 @@ class AutomationRules:
                ORDER BY (episode=%s) DESC, (episode_start < %s AND episode_end > %s) DESC, episode_start LIMIT 1""",
             (*key, entry["episode"], end + cooldown, start - cooldown, entry["episode"], end, start),
         ).fetchone()
+        if earlier is None:
+            return "candidate", None
+        overlaps = earlier["episode_start"] < end and earlier["episode_end"] > start
+        return ("duplicate" if earlier["episode"] == entry["episode"] or overlaps else "cooldown"), earlier
+
+    def _apply(self, rule, card, entry):
+        start, end = entry["start"], entry["end_exclusive"]
+        key = rule["id"], rule["version"]
+        status, earlier = self._prior_execution(rule, entry)
         if earlier:
-            overlaps = earlier["episode_start"] < end and earlier["episode_end"] > start
-            duplicate = earlier["episode"] == entry["episode"] or overlaps
-            if duplicate:
+            if status == "duplicate":
                 self.db.execute(
                     """UPDATE automation_execution SET episode_start=LEAST(episode_start,%s),
                        episode_end=GREATEST(episode_end,%s) WHERE rule_id=%s AND version=%s AND episode=%s""",
                     (start, end, *key, earlier["episode"]),
                 )
-            status = "duplicate" if duplicate else "cooldown"
             return {"episode": entry["episode"], "status": status, "incident_id": earlier["incident_id"]}
         incident = self.app.incidents.record_recommendation(card)
         self.db.execute("INSERT INTO automation_execution VALUES (%s,%s,%s,%s,%s,%s)",
