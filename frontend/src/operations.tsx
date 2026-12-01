@@ -30,16 +30,22 @@ function WorkType({ initial = "cleaning" }: { initial?: string }) {
 
 function WorkEditor({ editor, office, mutate, close }: { editor: Editor; office: string; mutate: Mutation; close: () => void }) {
   const title = useRef<HTMLHeadingElement>(null);
+  const requestId = useRef<string>();
+  const submitting = useRef(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => { title.current?.focus(); }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const payload = { ...formFields(event.currentTarget), office_id: office };
+    if (submitting.current) return;
+    submitting.current = true;
+    requestId.current ??= crypto.randomUUID();
+    const payload = { ...formFields(event.currentTarget), office_id: office, request_id: requestId.current };
     setBusy(true);
     try {
       await mutate("/api/operations/create", payload, () => "Работа создана.", close);
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
@@ -47,6 +53,7 @@ function WorkEditor({ editor, office, mutate, close }: { editor: Editor; office:
   return <section className="card operations-section" aria-labelledby="editor-title" id="work-editor">
     <h2 ref={title} id="editor-title" tabIndex={-1}>Новая работа</h2>
     <form id="work-form" onSubmit={(event) => void submit(event)}>
+      <fieldset disabled={busy} className="operations-editor-fields">
       <div className="operations-form-grid">
         <WorkType initial={editor.portfolioTitle ? "modernization" : editor.recommendation ? "diagnosis" : "cleaning"} />
         <label className="field">Название<input name="title" maxLength={160} required defaultValue={editor.portfolioTitle ?? (editor.recommendation ? "Проверить ночную нагрузку" : "")} /></label>
@@ -59,6 +66,7 @@ function WorkEditor({ editor, office, mutate, close }: { editor: Editor; office:
         <button className="button button-subtle" id="cancel-work" type="button" onClick={close}>Отмена</button>
         <button className="button button-primary" disabled={busy}>Сохранить работу</button>
       </div>
+      </fieldset>
     </form>
   </section>;
 }
@@ -445,7 +453,9 @@ function Operations() {
     } catch (error) {
       if (!sameOffice()) return;
       const conflict = error instanceof RequestError && error.status === 409;
-      report(conflict ? "Данные изменились. Календарь обновлён." : messageOf(error), true);
+      report(error instanceof TypeError && path === "/api/operations/create"
+        ? "Не удалось получить ответ сервера. Повторите сохранение с теми же данными: повторный запрос не создаст дубль."
+        : conflict ? (path === "/api/operations/create" ? messageOf(error) : "Данные изменились. Календарь обновлён.") : messageOf(error), true);
       if (conflict) await refresh(filterValue.current, office?.timezone).catch((failure: unknown) => {
         if (sameOffice()) report(messageOf(failure), true);
       });

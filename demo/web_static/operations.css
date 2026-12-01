@@ -3,6 +3,7 @@
 .operations-filter-grid > *, .operations-form-grid > * { min-width: 0; }
 .operations-filter-foot { display: flex; flex-wrap: wrap; gap: .55rem 1rem; justify-content: space-between; align-items: center; margin-top: .75rem; }
 .operations-periods { display: flex; flex-wrap: wrap; gap: .38rem; }
+.operations-editor-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
 .operations-periods .button { min-height: 2.05rem; padding: .28rem .68rem; font-size: .815rem; }
 .operations-layout { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: .95rem; margin-top: .95rem; align-items: start; }
 .operations-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .35rem .65rem; }
