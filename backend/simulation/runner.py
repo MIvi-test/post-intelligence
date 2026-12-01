@@ -296,7 +296,8 @@ def _analytical(state, analyze, period, versions, check):
             before = _segment_risk(analyze, prepared, asset, fraction, versions, check)
             after = _segment_risk(analyze, prepared, replacement, 1 - fraction, versions, check)
             probabilities[asset["id"]] = before + (1 - before) * after
-        expected = fsum(probabilities.values())
+        counts = {risk["id"]: risk.get("q_effective", 1) for risk in result["risks"]}
+        expected = fsum(probabilities[key] * counts[key] for key in probabilities)
         days = prepared["working_days"]
         queue_inputs = deepcopy(prepared)
         queue_inputs["assets"] = []
@@ -324,7 +325,7 @@ def _analyze(analyze, inputs, versions, check):
 def _segment_risk(analyze, inputs, asset, fraction, versions, check):
     segment = dict(inputs, assets=[asset], working_days=0, candidates=[],
                    horizon_years=inputs["horizon_years"] * fraction)
-    return _analyze(analyze, segment, versions, check)["expected_failures"]
+    return _analyze(analyze, segment, versions, check)["risks"][0]["probability"]
 
 
 def _offices(state, forecasts, risks, analyze, versions, check):
@@ -382,7 +383,7 @@ def _offices(state, forecasts, risks, analyze, versions, check):
                                     "unstable_queue") for key, unit in QUEUE_UNITS.items()},
         }
     for row in projected.values():
-        row["expected_failures"] = _metric(fsum(risk["probability"] for risk in row["risks"]),
+        row["expected_failures"] = _metric(fsum(risk["probability"] * risk.get("q_effective", 1) for risk in row["risks"]),
                                            "failures") if row["risks"] else _metric(
                                                None, "failures", "asset_data_missing"
                                            )

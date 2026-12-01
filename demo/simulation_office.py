@@ -1,8 +1,7 @@
 """Archive-backed office reliability scenarios for the local demonstration.
 
 The Weibull parameters and queue inputs are illustrative assumptions, not
-calibrated operating data. One archive row is one modelled logical position,
-even when its quantity represents a group of physical items.
+calibrated operating data. Legacy archive rows represent assemblies; explicit physical-unit groups use quantity.
 """
 
 from datetime import date, timedelta
@@ -11,9 +10,10 @@ from functools import cached_property
 from backend.simulation.analytical import analyze
 from backend.simulation.runner import run
 from demo.workflow_bridge import archive_rows
+from demo.asset_risk import risk_unit_and_count
 
 
-ADAPTER_VERSION = "office-archive-synthetic/1"
+ADAPTER_VERSION = "office-archive-synthetic/2"
 FORECAST_DAYS = 365
 DAYS_PER_YEAR = 365.25
 WEIBULL_BETA = 2
@@ -82,8 +82,12 @@ class OfficeSimulation:
             installed = _date(row["installed_at"], "installed_at")
             retired = _date(row["retired_at"], "retired_at") if row["retired_at"] else None
             if installed <= day and (retired is None or day < retired):
+                unit, effective = risk_unit_and_count(row)
+                if effective is None:
+                    raise ValueError(f"assets.{row['id']}: risk unit or quantity unavailable")
                 assets.append({
                     "id": row["id"], "type": row["type"], "quantity": int(row["quantity"]),
+                    "risk_unit": unit, "q_effective": effective,
                     "installed_at": row["installed_at"], "age_years": (day - installed).days / DAYS_PER_YEAR,
                     "life_years": float(row["lifetime_years"]),
                     "replacement_cost_rub": float(row["replacement_cost_rub"]),
@@ -121,7 +125,8 @@ class OfficeSimulation:
         office_id = catalog["office_id"]
         dataset_id = self.archive.manifest["dataset_id"]
         assets = [{"id": a["id"], "office_id": office_id, "age_years": a["age_years"],
-                   "beta": WEIBULL_BETA, "eta_years": a["life_years"], "life_years": a["life_years"]}
+                   "beta": WEIBULL_BETA, "eta_years": a["life_years"], "life_years": a["life_years"],
+                   "risk_unit": a["risk_unit"], "quantity": a["quantity"]}
                   for a in catalog["assets"]]
         snapshot = {
             "id": f"{dataset_id}:{office_id}:{catalog['as_of']}", "version": ADAPTER_VERSION,
@@ -148,7 +153,7 @@ class OfficeSimulation:
         result["forecast_only"] = chosen is None
         result["assumptions"].extend([
             f"{ADAPTER_VERSION}: synthetic Weibull approximation beta=2, eta=archive lifetime; not calibrated failure rates.",
-            "A row is one logical position regardless of quantity; use archive replacement prices without historical repricing.",
+            "Legacy rows are assemblies; physical-unit groups use quantity; replacement covers the whole position. Archive prices are not repriced.",
             "Age and 365-day horizon use 365.25 days per year; working days assume Monday-Friday, not an office or crew schedule.",
             "Queue inputs are illustrative placeholders: planned=other=0, mu=4, crews=4, costs=0.",
         ])

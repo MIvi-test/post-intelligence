@@ -4,6 +4,7 @@ from datetime import date
 from functools import cached_property
 from math import isfinite
 
+from demo.asset_risk import risk_unit_and_count
 from demo.simulation_office import DAYS_PER_YEAR
 from demo.workflow_bridge import archive_rows
 
@@ -84,7 +85,9 @@ class InfrastructureArchive:
             retired = _date(row["retired_at"], "retired_at") if row["retired_at"] else None
             if (installed is not None and installed > as_of) or (retired is not None and retired <= as_of):
                 continue
-            result.append({"id": row["id"], "type": row["type"], "quantity": int(row["quantity"]),
+            unit, effective = risk_unit_and_count(row)
+            result.append({"id": row["id"], "type": row["type"], "quantity": _number(row.get("quantity")),
+                           "risk_unit": unit, "q_effective": effective,
                            "criticality": row["criticality"],
                            "installed_at": installed.isoformat() if installed else None,
                            "age_years": (as_of - installed).days / DAYS_PER_YEAR if installed else None,

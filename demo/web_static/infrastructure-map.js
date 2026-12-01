@@ -38,6 +38,7 @@
       `С оценкой ${number(item.modeled_count, 0)}`,
       `Покрытие веса ${percentage(item.coverage, 100)}`,
       `Ожидаемые отказы ${number(item.expected_failures, 2)}`,
+      `Средневзвешенный риск ${percentage(item.weighted_risk, 100)} · Максимум критичных ${percentage(item.critical_max_probability, 100)}`,
       `Критичных с новизной ниже 35 ${number(item.critical_under_35, 0)}`,
       `Открытых инцидентов ${number(item.open_incidents, 0)}`,
     ].join(" · ");
@@ -142,7 +143,7 @@
       const value = item.novelty_pct;
       return value == null ? 3 : value >= 65 ? 0 : value >= 35 ? 1 : 2;
     }
-    const value = item.max_asset_probability;
+    const value = item.weighted_risk;
     return value == null ? 3 : value < 0.10 ? 0 : value < 0.25 ? 1 : 2;
   }
 
@@ -263,7 +264,7 @@
       const indicator = {
         overuse: `перерасход ${overuseValues(overuseMetric(item))[0]}`,
         novelty: `новизна ${percentage(item.novelty_pct)}`,
-        risk: `максимальный риск ${percentage(item.max_asset_probability, 100)}`,
+        risk: `средневзвешенный риск ${percentage(item.weighted_risk, 100)}`,
         incidents: `открытых инцидентов ${number(item.open_incidents, 0)}`,
         scenario: `изменение ожидаемых отказов ${number(scenarioMetric(item)?.delta, 3)}`,
       }[state.layer];

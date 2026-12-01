@@ -19,7 +19,7 @@ from .reliability import (
     evaluate_assets_reliability,
 )
 
-MODEL_VERSION = "sim-analytics/1.0.0"
+MODEL_VERSION = "sim-analytics/1.1.0"
 
 _REQUIRED_INPUT_KEYS: tuple[str, ...] = (
     "planned",

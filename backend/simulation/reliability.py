@@ -226,16 +226,24 @@ def evaluate_assets_reliability(
         beta = _validate_positive(asset["beta"], f"assets[{idx}].beta")
         eta = _validate_positive(asset["eta_years"], f"assets[{idx}].eta_years")
 
+        unit = asset.get("risk_unit", "assembly")
+        if unit not in ("assembly", "physical_unit"):
+            raise ValueError(f"assets[{idx}].risk_unit: unknown risk unit")
+        quantity = asset.get("quantity")
+        if unit == "physical_unit" and (type(quantity) is not int or quantity < 1):
+            raise ValueError(f"assets[{idx}].quantity: physical unit count unavailable")
+        effective = quantity if unit == "physical_unit" else 1
         prob = conditional_failure_probability(age, horizon, beta, eta)
         risks.append(
             {
                 "id": asset_id,
                 "office_id": office_id,
                 "probability": prob,
+                "q_effective": effective,
             }
         )
 
-    expected_failures = math.fsum(item["probability"] for item in risks)
+    expected_failures = math.fsum(item["probability"] * item["q_effective"] for item in risks)
 
     return {
         "risks": risks,
@@ -267,7 +275,7 @@ def aggregate_office_risks(risks: Sequence[dict[str, Any]]) -> dict[str, dict[st
         summary[office_id] = {
             "office_id": office_id,
             "asset_count": len(office_items),
-            "expected_failures": math.fsum(probs),
+            "expected_failures": math.fsum(float(item["probability"]) * item.get("q_effective", 1) for item in office_items),
             "max_asset_probability": max(probs) if probs else 0.0,
             "asset_ids": [item["id"] for item in office_items],
         }

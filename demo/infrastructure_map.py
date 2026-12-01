@@ -25,14 +25,20 @@ class MapTotals:
     expected_failures: float
     max_asset_probability: float | None
     critical_under_35: int
+    risk_sum: float
+    critical_max_probability: float | None
+    incomplete_count: int
 
     def indicators(self):
         known = self.modeled_weight > 0
         return {
             "asset_count": self.asset_count, "modeled_count": self.modeled_count,
             "novelty_pct": self.novelty_sum / self.modeled_weight if known else None,
-            "coverage": self.modeled_weight / self.weight if self.weight else None,
-            "expected_failures": self.expected_failures if known else None,
+            "coverage": self.modeled_weight / self.weight if self.weight and not self.incomplete_count else None,
+            "expected_failures": self.expected_failures if known and not self.incomplete_count else None,
+            "weighted_risk": self.risk_sum / self.modeled_weight if known else None,
+            "critical_max_probability": self.critical_max_probability,
+            "incomplete_count": self.incomplete_count,
             "max_asset_probability": self.max_asset_probability,
             "critical_under_35": self.critical_under_35 if known else None,
         }
@@ -49,14 +55,17 @@ def _forecast(asset):
 
 
 def _totals(assets):
-    weighted = [(asset, WEIGHTS.get(asset["criticality"], 1)) for asset in assets]
-    modeled = [(asset, weight) for asset, weight in weighted if asset["novelty_pct"] is not None]
+    weighted = [(asset, WEIGHTS.get(asset["criticality"], 1) * (asset["q_effective"] or 0)) for asset in assets]
+    modeled = [(asset, weight) for asset, weight in weighted if asset["novelty_pct"] is not None and asset["q_effective"] is not None]
     probabilities = [asset["failure_probability"] for asset, _ in modeled]
     return MapTotals(
         asset_count=len(assets), modeled_count=len(modeled), weight=sum(weight for _, weight in weighted),
         modeled_weight=sum(weight for _, weight in modeled),
         novelty_sum=fsum(asset["novelty_pct"] * weight for asset, weight in modeled),
-        expected_failures=fsum(probabilities), max_asset_probability=max(probabilities, default=None),
+        expected_failures=fsum(asset["failure_probability"] * asset["q_effective"] for asset, _ in modeled), max_asset_probability=max(probabilities, default=None),
+        risk_sum=fsum(asset["failure_probability"] * weight for asset, weight in modeled),
+        critical_max_probability=max((asset["failure_probability"] for asset, _ in modeled if asset["criticality"] == "high"), default=None),
+        incomplete_count=len(assets) - len(modeled),
         critical_under_35=sum(asset["criticality"] == "high" and asset["novelty_pct"] < LOW_NOVELTY
                               for asset, _ in modeled),
     )
@@ -73,6 +82,9 @@ def _combine(totals):
         max_asset_probability=max((total.max_asset_probability for total in totals
                                    if total.max_asset_probability is not None), default=None),
         critical_under_35=sum(total.critical_under_35 for total in totals),
+        risk_sum=fsum(total.risk_sum for total in totals),
+        critical_max_probability=max((total.critical_max_probability for total in totals if total.critical_max_probability is not None), default=None),
+        incomplete_count=sum(total.incomplete_count for total in totals),
     )
 
 
