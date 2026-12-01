@@ -31,7 +31,10 @@ class PostgresArchiveSource:
         # The staging transaction verifies the original bytes before publication.
         return self.manifest["files"][f"{table}.csv"]["sha256"]
 
-    def rows(self, table, *, filters=None):
+    def local_rows(self, table, first, last, filters):
+        return self.rows(table, filters=filters, local_window=(first, last))
+
+    def rows(self, table, *, filters=None, local_window=None):
         if not self.has_table(table):
             raise KeyError(table)
         conditions = [sql.SQL("dataset_id = %s"), sql.SQL("table_name = %s")]
@@ -44,6 +47,10 @@ class PostgresArchiveSource:
             name = sql.Literal(field)
             conditions.append(sql.SQL("payload ? {} AND payload->>{} = ANY(%s)").format(name, name))
             params.append(values)
+        if local_window is not None:
+            conditions.append(sql.SQL("payload ? 'local_date' AND "
+                                      "payload->>'local_date' >= %s AND payload->>'local_date' < %s"))
+            params.extend(local_window)
         query = sql.SQL("SELECT payload FROM staged_fact WHERE {} ORDER BY row_number").format(
             sql.SQL(" AND ").join(conditions),
         )

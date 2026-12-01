@@ -101,6 +101,7 @@ class AnomalyTests(TestCase):
         archive.applicable.return_value = {"A"}
         archive.daily.return_value = history + current
         app = Mock(archive=archive)
+        app.registry.get.return_value = {"id": "A", "status": "active", "dataset_id": "synthetic"}
         app._work_range.return_value = (start, start + DAY)
         result = WebDemo.daily_diagnosis(app, {"office_id": "A", "resource": "electricity"})
         self.assertEqual(result["analysis"]["warm_open_day_diagnostic"]["count"], 1)

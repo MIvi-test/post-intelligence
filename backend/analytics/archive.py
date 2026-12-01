@@ -124,6 +124,14 @@ class DemoArchive:
     def _rows(self, table: str, *, filters=None):
         return self.rows(table, filters=filters)
 
+    def _local_rows(self, table, first, last, filters):
+        reader = getattr(self.source, "local_rows", None)
+        if reader is not None:
+            yield from reader(table, first, last, filters)
+        else:
+            yield from (row for row in self._rows(table, filters=filters)
+                        if first <= row["local_date"] < last)
+
     def has_table(self, table: str) -> bool:
         return self.source.has_table(table)
 
@@ -162,7 +170,7 @@ class DemoArchive:
 
     def _calendar(self, ids: set[str], first: str, last: str):
         result = {}
-        for row in self._rows("office_day", filters={"office_id": ids}):
+        for row in self._local_rows("office_day", first, last, {"office_id": ids}):
             office_id, local_day = row["office_id"], row["local_date"]
             if office_id in ids and first <= local_day < last:
                 visitors = int(row["visitor_count"]) if row["visitor_count"] != "" else None
@@ -174,7 +182,7 @@ class DemoArchive:
     def _weather(self, ids: set[str], first: str, last: str):
         climate = {self.offices[office_id].climate_point_id for office_id in ids}
         result = {}
-        for row in self._rows("weather", filters={"climate_point_id": climate}):
+        for row in self._local_rows("weather", first, last, {"climate_point_id": climate}):
             point, local_day = row["climate_point_id"], row["local_date"]
             if point in climate and first <= local_day < last:
                 temperature = row.get("temperature_c")
@@ -206,7 +214,7 @@ class DemoArchive:
         calendar = self._calendar(office_ids, first, last)
         weather = self._weather(office_ids, first, last)
         seen = set()
-        for row in self._rows("consumption_intervals", filters={"office_id": office_ids, "resource": {resource}}):
+        for row in self._local_rows("consumption_intervals", first, last, {"office_id": office_ids, "resource": {resource}}):
             office, local_day = row["office_id"], row["local_date"]
             if row["resource"] != resource or office not in office_ids or not first <= local_day < last:
                 continue
@@ -234,7 +242,7 @@ class DemoArchive:
         schedule = re.search(r"\b[0-2][0-9]:[0-5][0-9]\b", self.schedules[office.id])
         opening = time.fromisoformat(schedule.group()) if schedule else None
         zone = ZoneInfo(office.timezone)
-        for row in self._rows("electricity_hourly", filters={"office_id": {office.id}}):
+        for row in self._local_rows("electricity_hourly", first, last, {"office_id": {office.id}}):
             local_day = row["local_date"]
             if row["office_id"] != office.id or not first <= local_day < last:
                 continue

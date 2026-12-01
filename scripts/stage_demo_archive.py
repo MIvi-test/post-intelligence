@@ -40,6 +40,9 @@ def stage(database, path):
         """)
         connection.execute("ALTER TABLE staged_release ADD COLUMN IF NOT EXISTS manifest jsonb")
         connection.execute("ALTER TABLE staged_fact ADD COLUMN IF NOT EXISTS row_number bigint")
+        connection.execute("""CREATE INDEX IF NOT EXISTS staged_fact_resource_day
+            ON staged_fact (dataset_id, table_name, (payload->>'resource'), (payload->>'local_date'))
+            WHERE payload ? 'resource' AND payload ? 'local_date'""")
         prior = connection.execute(
             "SELECT checksum, manifest FROM staged_release WHERE dataset_id = %s", (dataset_id,)
         ).fetchone()
