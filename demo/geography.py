@@ -19,8 +19,8 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from demo.office_registry import OfficeConflict, _normalize
 
 _COLUMNS = ("code", "name", "region_id", "address_label", "lat", "lon", "timezone", "type")
-MAX_CSV = 256 * 1024
-MAX_ROWS = 1000
+MAX_CSV = 512 * 1024
+MAX_ROWS = 1200
 PILOT_PATH = Path(__file__).resolve().parents[1] / "dataset" / "geography" / "veliky-novgorod.csv"
 PILOT_SOURCE = {"label": "OpenStreetMap · Великий Новгород", "url": "https://www.openstreetmap.org/copyright",
                 "as_of": "2026-11-30"}
@@ -118,7 +118,7 @@ def _source(value):
 
 def _rows(text):
     if not isinstance(text, str) or not text or len(text.encode("utf-8")) > MAX_CSV:
-        raise ValueError("Нужен непустой CSV размером не более 256 КиБ.")
+        raise ValueError("Нужен непустой CSV размером не более 512 КиБ.")
     reader = csv.reader(StringIO(text.removeprefix("\ufeff"), newline=""), strict=True)
     if tuple(next(reader, ())) != _COLUMNS:
         raise ValueError("Заголовок CSV должен содержать: " + ",".join(_COLUMNS))
@@ -127,7 +127,7 @@ def _rows(text):
         if not values:
             continue
         if len(rows) == MAX_ROWS:
-            raise ValueError("В одной партии допускается до 1000 строк.")
+            raise ValueError("В одной партии допускается до 1200 строк.")
         rows.append((reader.line_num, values))
     if not rows:
         raise ValueError("В CSV нет строк с отделениями.")
