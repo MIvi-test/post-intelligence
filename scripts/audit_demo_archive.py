@@ -24,14 +24,22 @@ REFERENCES = {
 
 def rows(archive, name):
     with TextIOWrapper(archive.open(name), encoding="utf-8-sig", newline="") as handle:
-        yield from csv.DictReader(handle)
+        reader = csv.DictReader(handle, strict=True)
+        headers = reader.fieldnames or []
+        if not headers or any(not field for field in headers) or len(headers) != len(set(headers)):
+            raise ValueError(f"{name}: missing or duplicate header")
+        for record in reader:
+            if None in record or None in record.values():
+                raise ValueError(f"{name}: invalid column count at line {reader.line_num}")
+            yield record
 
 
 def audit(path):
     with ZipFile(path) as archive:
         manifest = json.loads(archive.read("manifest.json"))
         files = manifest["files"]
-        if set(archive.namelist()) != {"manifest.json", *files}:
+        names = archive.namelist()
+        if len(names) != len(set(names)) or set(names) != {"manifest.json", *files}:
             raise ValueError("Archive file set differs from the manifest")
         targets = {target for joins in REFERENCES.values() for target in joins.values()}
         keys = {target: {row["id"] for row in rows(archive, target)} for target in targets}
@@ -62,7 +70,7 @@ def audit(path):
                 raise ValueError(f"{name}: expected {metadata['rows']} rows, found {count}")
             tables[name] = {"rows": count, "columns": columns, "empty_cells": dict(missing),
                             "unresolved_references": dict(broken)}
-        return {"dataset_id": manifest["dataset_id"], "period": [manifest["start_date"], manifest["end_date_exclusive"]],
+        return {"dataset_id": manifest["dataset_id"], "schema_version": manifest["dataset_schema_version"], "period": [manifest["start_date"], manifest["end_date_exclusive"]],
                 "seed": manifest["seed"], "tables": tables}
 
 
