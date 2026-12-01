@@ -8,6 +8,7 @@ import "leaflet/dist/leaflet.css";
 import "./style.css";
 import { SearchableSelect } from "./entity-search";
 import { InfrastructureGeography, type MapScope } from "./infrastructure-geography";
+import { LoadableGeographicMap } from "./map-preview";
 
 type Item = {
   id: string;
@@ -473,6 +474,9 @@ function App() {
     [routing, setRouting] = useState(false);
   const officeRequest = useRef(0);
   const viewport = useAnalyticViewport();
+  const [useAnalyticFallback, setUseAnalyticFallback] = useState(false);
+  const [analyticMapError, setAnalyticMapError] = useState("");
+  const [analyticMapAttempt, setAnalyticMapAttempt] = useState(0);
   const { zoom, changeZoom } = viewport;
   const overuse = layer === "overuse" && overuseData?.resource === resource ? overuseData : null;
   const initialSelection = useRef(true);
@@ -572,7 +576,7 @@ function App() {
             !d.offices.length
               ? "Реальные координаты отделений не загружены."
               : !d.routing_enabled
-                ? "Дорожные маршруты сейчас недоступны. Можно выбрать отделения в списке или на карте."
+                ? "Дорожные маршруты недоступны. Локальный сервис OSRM не настроен."
                 : "",
           );
         }
@@ -717,6 +721,19 @@ function App() {
             : `${n(m.estimated_cost_rub, 2)} ₽`,
         ]
       : ["Нет данных", "Нет данных", "Нет данных", "Нет данных"];
+  const maxExcess = Math.max(0, ...visibleOffices.map((point) => Number(overuse?.offices[point.id]?.excess ?? 0)));
+  const mapPalette = getComputedStyle(document.documentElement);
+  const analyticPoints = items.flatMap((item) => {
+    if (item.lat == null || item.lon == null) return [];
+    const indicator = marker(item);
+    return [{
+      ...item, lat: item.lat, lon: item.lon,
+      color: mapPalette.getPropertyValue(mapColorTokens[indicator.tone]).trim(),
+      detail: indicator.label.slice(item.name.length + 3),
+      value: maxExcess ? Number(overuse?.offices[item.id]?.excess ?? 0) / maxExcess : undefined,
+      href: item.region_id ? `/registry?${new URLSearchParams({ id: item.id })}` : undefined,
+    }];
+  });
   const archivePoints = useMemo(() => (data?.offices ?? []).flatMap((point): RoadOffice[] =>
     point.lat == null || point.lon == null || !point.region_id ? [] : [{
       ...point, lat: point.lat, lon: point.lon, region_id: point.region_id,
@@ -1017,9 +1034,10 @@ function App() {
                   </button>
                 )}
               </div>
+              {analyticMapError && <p className="map-note" role="status">{analyticMapError}</p>}
               <MapFrame
-                label="Аналитическая схема"
-                controls={
+                label="Аналитическая карта"
+                controls={useAnalyticFallback ? (
                   <>
                     <button
                       type="button"
@@ -1046,10 +1064,17 @@ function App() {
                     >
                       Сбросить масштаб
                     </button>
+                    <button className="button button-subtle" type="button" onClick={() => {
+                      setUseAnalyticFallback(false);
+                      setAnalyticMapError("");
+                      setAnalyticMapAttempt((value) => value + 1);
+                    }}>Открыть географическую карту</button>
                   </>
-                }
+                ) : <button className="button button-subtle" type="button" onClick={() => {
+                  setAnalyticMapAttempt((value) => value + 1);
+                }}>Сбросить масштаб</button>}
               >
-                <AnalyticViewport viewport={viewport}>
+                {useAnalyticFallback ? <AnalyticViewport viewport={viewport}>
                   <AnalyticMap
                     items={items}
                     marker={marker}
@@ -1062,10 +1087,22 @@ function App() {
                       weight: Number(metric(point)?.excess ?? 0),
                     })) : []}
                   />
-                </AnalyticViewport>
+                </AnalyticViewport> : <LoadableGeographicMap
+                  key={analyticMapAttempt}
+                  offices={analyticPoints}
+                  active={office?.id}
+                  selected={selectedOffices}
+                  showHeat={layer === "overuse"}
+                  onChoose={(id) => {
+                    const item = items.find((entry) => entry.id === id);
+                    if (item) toggleMarker(item);
+                  }}
+                  onUnavailable={(cause) => { setAnalyticMapError(cause); setUseAnalyticFallback(true); }}
+                  fullscreen={false}
+                />}
               </MapFrame>
               <p className="map-note">
-                Масштаб меняется кнопками или Ctrl + колёсико. При увеличении схему можно перетащить.
+                Модельные координаты демоархива. Масштаб меняется кнопками или Ctrl + колёсико.
                 {regionIds.length > 0 && " Нажимайте маркеры, чтобы выбирать несколько отделений."}
               </p>
               {selectedOffices.length > 0 && <div className="map-heading">
@@ -1462,9 +1499,10 @@ function App() {
                 regions={roadRegionsSelected}
                 route={route?.geometry.coordinates}
                 active={roadOffice}
-                selected={selected}
+                selected={route?.office_ids ?? selected}
                 onChoose={setRoadOffice}
                 resetKey={roadReset}
+                asOf={data?.as_of}
                 onAnalytics={() => setMode("analytics")}
                 rasterError={roads?.tile_error}
                 rasterFallback={localRoads.tile_url ? <RoadMap
@@ -1589,7 +1627,7 @@ function App() {
                 <p role="status" className="map-note">
                   {roadStatus ||
                     (!roads?.routing_enabled
-                      ? "Дорожные маршруты сейчас недоступны."
+                      ? "Дорожные маршруты недоступны. Локальный сервис OSRM не настроен."
                       : "")}
                 </p>
                 {route && (

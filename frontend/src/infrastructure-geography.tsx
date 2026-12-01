@@ -31,7 +31,7 @@ const displayCalendarDate = (value: string) => value.split("-").reverse().join("
 const displayValue = (value: number, unit: string | null) => `${formatNumber.format(value)}${unit ? ` ${unit}` : ""}`;
 
 export function InfrastructureGeography({
-  scope, offices, regions, active, selected, route, onChoose, resetKey, rasterFallback, rasterError, onAnalytics,
+  scope, offices, regions, active, selected, route, onChoose, resetKey, rasterFallback, rasterError, onAnalytics, asOf,
 }: {
   scope: MapScope;
   offices: GeographicOffice[];
@@ -44,6 +44,7 @@ export function InfrastructureGeography({
   rasterFallback?: ReactNode;
   rasterError?: string | null;
   onAnalytics: () => void;
+  asOf?: string;
 }) {
   const [layer, setLayer] = useState<Layer>("offices");
   const [resource, setResource] = useState("electricity");
@@ -51,11 +52,13 @@ export function InfrastructureGeography({
   const [showOffices, setShowOffices] = useState(true);
   const [showRoute, setShowRoute] = useState(true);
   const [failure, setFailure] = useState("");
+  const [coverageError, setCoverageError] = useState("");
   const [renderMode, setRenderMode] = useState<"vector" | "raster">("vector");
   const [mapAttempt, setMapAttempt] = useState(0);
   const [queryAttempt, setQueryAttempt] = useState(0);
   const [response, setResponse] = useState<{ key: string; metrics?: Metrics; error?: string }>();
   const query = new URLSearchParams({ mode: scope, layer, resource });
+  if (scope === "archive" && asOf) query.set("as_of", asOf);
   for (const region of regions) query.append("region", region);
   const key = query.toString();
   const metrics = response?.key === key ? response.metrics : undefined;
@@ -127,22 +130,26 @@ export function InfrastructureGeography({
         <LoadableGeographicMap
           key={`${resetKey}:${mapAttempt}`}
           offices={points}
+          viewportOffices={offices}
           active={active}
           selected={selected}
-          route={showRoute ? route : undefined}
+          route={route}
+          showRoute={showRoute}
           showOffices={showOffices}
           showHeat={layer === "losses"}
           overlays={overlays}
           onChoose={onChoose}
           onUnavailable={setFailure}
+          onCoverageError={setCoverageError}
+          fullscreen={false}
         />
     )}
-    {failure && <div role="status" className="notice">
-      <p>{failure}</p>
+    {(failure || coverageError) && <div className="notice">
+      {(failure || renderMode === "raster") && <p role="status">{failure || coverageError}</p>}
       {rasterError && <p>Резервная подложка недоступна. {rasterError}</p>}
       <div className="map-tools">
         <button type="button" className="button button-subtle" onClick={() => {
-          setFailure(""); setRenderMode("vector"); setMapAttempt((value) => value + 1);
+          setFailure(""); setCoverageError(""); setRenderMode("vector"); setMapAttempt((value) => value + 1);
         }}>Повторить загрузку локальной карты</button>
         {rasterFallback && renderMode === "vector" && <button className="button button-subtle" type="button" onClick={() => setRenderMode("raster")}>Открыть растровую карту</button>}
         <button type="button" className="button button-subtle" onClick={onAnalytics}>Открыть аналитику сети</button>
@@ -156,7 +163,8 @@ export function InfrastructureGeography({
             ? `${displayCalendarDate(metrics.start)} — ${displayCalendarDate(metrics.end_exclusive)} (конец не включён) · `
             : metrics.as_of ? `${displayCalendarDate(metrics.as_of)} · ` : ""}
             {layer === "crews" ? `Баз бригад: ${metrics.crews.length}`
-              : `Точек с показателем: ${points.filter(({ id }) => metrics.values[id] != null).length} из ${points.length}`}
+              : layer === "risk" && riskMin ? `Точек с риском от ${riskMin}%: ${points.length} из ${offices.length}`
+                : `Точек с показателем: ${points.filter(({ id }) => metrics.values[id] != null).length} из ${points.length}`}
             {metrics.note && <p>{metrics.note}</p>}
           </>}
     </div>}
@@ -165,6 +173,13 @@ export function InfrastructureGeography({
       <li><span style={{ color: "#ae5900" }}>●</span> Средняя треть</li>
       <li><span style={{ color: "#c03937" }}>●</span> Верхняя треть</li>
       <li><span style={{ color: "#738096" }}>●</span> Нет данных</li>
+    </ul>}
+    {layer === "losses" && <ul className="map-legend" aria-label="Плотность финансовых потерь">
+      <li><span style={{ color: "#fb963c" }}>●</span> Меньшая плотность потерь</li>
+      <li><span style={{ color: "#b72435" }}>●</span> Большая плотность потерь</li>
+    </ul>}
+    {layer === "crews" && <ul className="map-legend" aria-label="Обозначения бригад">
+      <li><span style={{ color: "#7752b6" }}>●</span> База бригады</li>
     </ul>}
   </>;
 }
