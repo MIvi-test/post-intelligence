@@ -191,6 +191,8 @@ type ComparisonResult = {
     status: "available" | "unavailable" | "not_applicable";
     per_square_meter: string | null;
     matched_days: number | null;
+    per_visitor: string | null;
+    visitor_matched_days: number | null;
   }[];
 };
 
@@ -247,7 +249,7 @@ function OfficeComparison({ initialOffice }: { initialOffice?: string }) {
   }
 
   return <section className="card registry-card">
-    <h2>Сравнение расхода на м²</h2>
+    <h2>Сравнение расхода на м² и на посетителя</h2>
     <p>Один ресурс и период для двух ОПС. Для тепла используется отапливаемая площадь, если она указана.</p>
     <form className="registry-edit-grid" onSubmit={compare}>
       <SearchableSelect label="Первое отделение" value={first} options={choices.filter((item) => item.value !== second)}
@@ -266,12 +268,24 @@ function OfficeComparison({ initialOffice }: { initialOffice?: string }) {
     {error && <p role="alert">{error}</p>}
     {report && <div className="table-wrap">
       <table>
-        <thead><tr><th>Отделение</th><th>Расход на м², {comparisonUnits[report.unit] ?? report.unit}/м²</th><th>Покрытие</th><th>Источник</th></tr></thead>
+        <thead><tr>
+          <th>Отделение</th>
+          <th>Расход на м², {comparisonUnits[report.unit] ?? report.unit}/м²</th>
+          <th>Покрытие по площади</th>
+          <th>Расход на посетителя, {comparisonUnits[report.unit] ?? report.unit}/пос.</th>
+          <th>Дни с расходом и посещаемостью</th>
+          <th>Источник</th>
+        </tr></thead>
         <tbody>{report.offices.map((row) => <tr key={row.office_id}>
           <th scope="row">{row.name} <small>{row.office_id}</small></th>
           <td>{row.per_square_meter != null ? comparisonNumber.format(Number(row.per_square_meter))
             : row.status === "not_applicable" ? "Ресурс неприменим" : "Нет полной оценки"}</td>
           <td>{row.matched_days == null ? "—" : `${row.matched_days} из ${report.days} дней`}</td>
+          <td>{row.per_visitor != null ? comparisonNumber.format(Number(row.per_visitor))
+            : row.status === "not_applicable" ? "Ресурс неприменим"
+            : row.visitor_matched_days == null ? "Нет данных о посещаемости"
+            : row.visitor_matched_days === report.days ? "Нет посещений за период" : "Нет полной оценки"}</td>
+          <td>{row.visitor_matched_days == null ? "—" : `${row.visitor_matched_days} из ${report.days} дней`}</td>
           <td>{row.source === "archive" ? "Демоархив" : "Подтверждённый учёт"}</td>
         </tr>)}</tbody>
       </table>
@@ -889,7 +903,7 @@ function App() {
         )}
       </section>
       {!receiptUpload && <p><button className="button button-subtle" type="button" aria-expanded={compareOpen}
-        onClick={() => setCompareOpen((open) => !open)}>Сравнить ОПС на м²</button></p>}
+        onClick={() => setCompareOpen((open) => !open)}>Сравнить ОПС</button></p>}
       {compareOpen && !receiptUpload && <OfficeComparison key={office?.id ?? "registry"} initialOffice={office?.id} />}
       {showingList && permissions.configure && (
         <p>

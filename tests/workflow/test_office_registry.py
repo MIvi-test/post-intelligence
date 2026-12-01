@@ -1,10 +1,20 @@
+from base64 import b64encode
 from contextlib import closing
+from datetime import date
+from decimal import Decimal
+from io import BytesIO
+from types import SimpleNamespace
 from unittest import TestCase
 
+from PIL import Image
+
+from backend.analytics.model import Observation, Office
 from backend.database import Database
 from demo.office_registry import OfficeConflict, OfficeNotFound, OfficeRegistry
-from demo.access import Actor
+from demo.access import Actor, AuthStore
 from demo.energy_web import REQUEST_ACTOR, WebDemo
+from demo.operations import OperationsStore
+from demo.savings_verification import SavingsVerification
 
 
 OFFICE = {
@@ -34,6 +44,7 @@ class OfficeRegistryTest(TestCase):
             registry.create(OFFICE, "operator")
             app = WebDemo.__new__(WebDemo)
             app.registry = registry
+            app.auth = None
             update = lambda changes, version=2: app.update_office({
                 "id": "OPS-001", "expected_version": version, "changes": changes,
             })
@@ -60,6 +71,117 @@ class OfficeRegistryTest(TestCase):
                                  ["active", "archived", "active"])
             finally:
                 REQUEST_ACTOR.reset(token)
+
+    def test_passport_responsible_and_photo_enforce_office_scope(self):
+        with (closing(OfficeRegistry(self.database)) as registry,
+              closing(AuthStore(self.database)) as auth,
+              closing(OperationsStore(self.database)) as operations):
+            registry.create(OFFICE, "operator")
+            registry.create({**OFFICE, "id": "OPS-002", "code": "002"}, "operator")
+            auth.create_user("operator", "test-password-123", "employee", office_id="OPS-001")
+            auth.create_user("outside", "test-password-123", "employee", office_id="OPS-002")
+            app = WebDemo.__new__(WebDemo)
+            app.registry, app.auth, app.operations = registry, auth, operations
+            with Image.new("RGB", (20, 10)) as image, BytesIO() as data:
+                image.save(data, format="PNG")
+                photo = {"office_id": "OPS-001", "photo_base64": b64encode(data.getvalue()).decode(),
+                         "expected_photo_id": None}
+            with self.subTest("manager"):
+                token = REQUEST_ACTOR.set(Actor("manager", "office_manager", office_id="OPS-001"))
+                try:
+                    self.assertEqual(app.office_card("OPS-001")["responsible_candidates"], ["operator"])
+                    update = {"id": "OPS-001", "expected_version": 1,
+                              "changes": {"responsible_login": "outside"}}
+                    with self.assertRaises(ValueError):
+                        app.update_office(update)
+                    update["changes"] = {"responsible_login": "operator", "responsible_name": "Иван Иванов"}
+                    card = app.update_office(update)
+                    self.assertEqual(card["history"][0]["responsible_login"], "operator")
+                    self.assertEqual(app.office_passport("OPS-001")["office"]["responsible_name"], "Иван Иванов")
+                    photo_id = app.upload_office_photo(photo)["photo_id"]
+                    self.assertEqual(app.office_card("OPS-001")["photo_id"], photo_id)
+                    with Image.open(BytesIO(app.office_photo("OPS-001", photo_id))) as saved:
+                        self.assertEqual((saved.format, saved.size), ("JPEG", (20, 10)))
+                    with self.assertRaises(OfficeConflict):
+                        app.upload_office_photo(photo)
+                finally:
+                    REQUEST_ACTOR.reset(token)
+            token = REQUEST_ACTOR.set(Actor("outside", "employee", office_id="OPS-002"))
+            try:
+                with self.assertRaises(PermissionError):
+                    app.office_photo("OPS-001", photo_id)
+                with self.assertRaises(PermissionError):
+                    app.upload_office_photo(photo)
+            finally:
+                REQUEST_ACTOR.reset(token)
+
+    def test_builtin_dictionaries_feed_work_generation_and_validate_resource_codes(self):
+        with closing(OfficeRegistry(self.database)) as registry:
+            registry.create(OFFICE, "operator")
+            app = WebDemo.__new__(WebDemo)
+            app.registry = registry
+            dictionaries = {row["key"]: row for row in registry.configuration()["dictionaries"]}
+            for key, code, label in (("office_types", "hub", "Узел"),
+                                     ("equipment_types", "filter", "Фильтр"),
+                                     ("work_types", "audit", "Аудит")):
+                entry = dictionaries[key]
+                app.save_registry_dictionary({**entry, "expected_version": entry["version"],
+                                              "options": {**entry["options"], code: label},
+                                              "option_order": [*entry["option_order"], code]})
+                self.assertEqual(registry.dictionary_options(key)[code], label)
+            self.assertEqual(registry.update("OPS-001", {"type": "hub"}, 1, "operator")["type"], "hub")
+            entry = dictionaries["resource_names"]
+            request = {**entry, "expected_version": entry["version"],
+                       "options": {**entry["options"], "water": "Холодная вода"}}
+            app.save_registry_dictionary(request)
+            self.assertEqual(registry.dictionary_options("resource_names")["water"], "Холодная вода")
+            with self.assertRaises(ValueError):
+                app.save_registry_dictionary({**request, "expected_version": 2,
+                                              "options": {**request["options"], "oil": "Масло"}})
+            with (closing(OperationsStore(self.database, configured_work_types=lambda:
+                                          registry.dictionary_options("work_types"))) as operations,
+                  closing(SavingsVerification(self.database)) as savings):
+                app.operations = operations
+                app.savings_verification = savings
+                work = {"office_id": "OPS-001", "work_type": "audit", "title": "Аудит",
+                        "planned_at": "2026-08-01T10:00", "due_at": "2026-08-01T11:00"}
+                self.assertEqual(app.create_work(work)["work"]["work_type"], "audit")
+                app.create_template({"office_id": "OPS-001", "work_type": "audit", "title": "Аудит",
+                                     "frequency": "monthly", "starts_on": "2026-08-01",
+                                     "time_of_day": "10:00", "duration_minutes": 60})
+                span = {"office_id": "OPS-001", "start": "2026-09-01", "end": "2026-10-01"}
+                plan = app.preview_generated_work(span)
+                self.assertEqual(plan["count"], 1)
+                result = app.generate_work({**span, "token": plan["token"]})
+                self.assertEqual(result["created"][0]["work_type"], "audit")
+
+    def test_comparison_keeps_area_and_visitor_coverage_independent(self):
+        with closing(OfficeRegistry(self.database)) as registry:
+            ids = ["OPS-001", "OPS-002"]
+            registry.seed([OFFICE, {**OFFICE, "id": ids[1], "code": "002"}], "fixture")
+            offices = {key: Office(key, "R1", "group", "urban", "central", Decimal(100), None, "point", "UTC")
+                       for key in ids}
+            start, second, end = [date(2026, 8, day) for day in (1, 2, 3)]
+
+            def observation(key, day, visitors):
+                return Observation(key, day, "electricity", "kWh", Decimal(50), None,
+                                   "modeled", None, Decimal(8), visitors)
+
+            rows = [observation(ids[0], start, 20), observation(ids[0], second, 5),
+                    observation(ids[1], start, None), observation(ids[1], second, 0)]
+            app = WebDemo.__new__(WebDemo)
+            app.registry = registry
+            app.archive = SimpleNamespace(resources={"electricity": "kWh"}, offices=offices, start=start, end=end,
+                                          applicable=lambda *_: ids, daily=lambda *_: rows)
+            payload = {"office_ids": ids, "resource": "electricity",
+                       "start": start.isoformat(), "end": end.isoformat()}
+            first, second_office = app.compare_office_intensity(payload)["offices"]
+            self.assertEqual((first["per_square_meter"], first["per_visitor"], first["visitor_matched_days"]), (1, 4, 2))
+            self.assertEqual((second_office["per_square_meter"], second_office["per_visitor"],
+                              second_office["visitor_matched_days"]), (1, None, 1))
+            rows[2] = observation(ids[1], start, 0)
+            zero = app.compare_office_intensity(payload)["offices"][1]
+            self.assertEqual((zero["per_visitor"], zero["visitor_matched_days"]), (None, 2))
 
     def test_seed_is_idempotent_and_revisions_survive_restart(self):
         with closing(OfficeRegistry(self.database)) as registry:

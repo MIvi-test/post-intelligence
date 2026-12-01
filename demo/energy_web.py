@@ -781,17 +781,21 @@ class WebDemo:
         for card in cards:
             key = card["id"]
             archive_office = self.archive.offices.get(key)
-            matched_days = None
-            value = None
+            matched_days = visitor_matched_days = None
+            value = per_visitor = None
             status = "unavailable"
             if archive_office is not None:
                 if key not in applicable:
                     status = "not_applicable"
                 else:
                     summary = summarize(observations[key], [archive_office], resource=resource, start=start, end=end)
-                    matched_days = summary["coverage"]["intensity_matched_office_days"]["per_square_meter"]
+                    matched = summary["coverage"]["intensity_matched_office_days"]
+                    matched_days = matched["per_square_meter"]
+                    visitor_matched_days = matched["per_visitor"]
                     if matched_days == days:
                         value = summary["intensity"]["per_square_meter"]
+                    if visitor_matched_days == days:
+                        per_visitor = summary["intensity"]["per_visitor"]
             else:
                 if not any(item.include_in_total and item.meter.resource == resource for item in self.ledger.meters(key)):
                     status = "not_applicable"
@@ -809,6 +813,7 @@ class WebDemo:
                         matched_days = days
             results.append({"office_id": key, "name": card["name"], "status": "available" if value is not None else status,
                             "per_square_meter": value, "matched_days": matched_days,
+                            "per_visitor": per_visitor, "visitor_matched_days": visitor_matched_days,
                             "source": "archive" if archive_office is not None else "ledger"})
         return {"unit": self.archive.resources[resource], "days": days, "offices": results}
 

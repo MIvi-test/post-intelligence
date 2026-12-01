@@ -278,7 +278,7 @@ function Settings() {
               </details>
               <fieldset className="dictionary-options">
                 <legend>Значения справочника</legend>
-                <p><small>{selectedDictionary?.key === "resource_names"
+                <p><small>{selectedDictionary === "resource_names"
                   ? "Изменяйте названия и порядок четырёх ресурсов. Коды и единицы измерения заданы системой."
                   : "При сохранении обновляется порядок строк. Опубликованные коды сохраняются."}</small></p>
                 {dictionary.options.map((option, index) => (
@@ -304,7 +304,7 @@ function Settings() {
                     </div>
                   </div>
                 ))}
-                {selectedDictionary?.key !== "resource_names" && <button type="button" className="button button-subtle" disabled={dictionary.options.length >= 100}
+                {selectedDictionary !== "resource_names" && <button type="button" className="button button-subtle" disabled={dictionary.options.length >= 100}
                   onClick={() => setDictionary({ ...dictionary, options: [...dictionary.options, { key: "", label: "", published: false, keyEdited: false }] })}>Добавить значение</button>}
               </fieldset>
               <div className="registry-dialog-actions"><button className="button" disabled={busy}>Сохранить справочник</button>
