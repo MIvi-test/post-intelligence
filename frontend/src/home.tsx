@@ -25,7 +25,7 @@ type Resource = keyof typeof resources;
 type ResourceFilter = Resource | "all";
 type Amount = { amount_rub: string | null; known_rub: string | null; covered: number; eligible: number };
 type Summary = { office_count: number; archive_office_count: number; overdue_works: number; current: Amount; reference: Amount; working_current?: (Amount & {tax_basis_conflict: boolean}) | null };
-type Finance = { summary: { model_cost_rub: string | null; model_cost_known_rub: string | null; comparable_days: number; eligible_days: number;
+type Finance = { assessment?: { known_subtotal_rub: string | null }; summary: { model_cost_rub: string | null; model_cost_known_rub: string | null; comparable_days: number; eligible_days: number;
   assessed_savings_rub: string | null; assessed_savings_known_rub: string | null; assessed_works: number } };
 type Preset = CalendarPreset | "archive";
 type RequestState<T> = { key: string; data?: T; error?: string };
@@ -262,7 +262,7 @@ function Home() {
   const spendNote = aggregated ? `Модельная переменная часть · ${summary.data?.current.covered ?? 0}/${summary.data?.current.eligible ?? 0} начислений`
     : (estimate ? "Модельное начисление · " : "Переменная часть · ") + scopeName;
   const financialSummary = financial.data?.summary;
-  const episodeCost = financialSummary?.model_cost_rub ?? (Number(financialSummary?.model_cost_known_rub) > 0 ? financialSummary?.model_cost_known_rub : null);
+  const episodeCost = financial.data?.assessment ? financial.data.assessment.known_subtotal_rub : financialSummary?.model_cost_rub ?? (Number(financialSummary?.model_cost_known_rub) > 0 ? financialSummary?.model_cost_known_rub : null);
 
   return <>
     <section className="page-header">

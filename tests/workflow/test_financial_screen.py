@@ -3,7 +3,7 @@ from decimal import Decimal
 from unittest import TestCase
 from unittest.mock import patch
 
-from demo.financial_screen import _office_cost, _savings_total, build_financial_screen
+from demo.financial_screen import _office_cost, _savings_total, assessment_status, build_financial_screen
 
 
 class Archive:
@@ -52,6 +52,23 @@ class FinancialScreenTests(TestCase):
         self.assertEqual(summary["comparable_days"], 1)
         self.assertEqual(summary["model_cost_known_rub"], Decimal("11"))
         self.assertEqual(len(result["offices"]), 1)
+        self.assertEqual(result["assessment"]["status"], "partial")
+        self.assertEqual(result["assessment"]["known_subtotal_rub"], Decimal("11"))
+
+    def test_complete_zero_is_distinct_from_unknown_and_not_applicable(self):
+        day = {"observed": 10, "expected": 10, "relative": Decimal(0), "confidence": "validated_historical"}
+        complete = {"id": "a", **_office_cost({"days": [day], "episodes": []}, 1)}
+        unknown = {"id": "b", **_office_cost({"days": [], "episodes": []}, 1)}
+        skipped = {"id": "c", **_office_cost(None, 1)}
+        self.assertEqual(assessment_status([complete])["total_rub"], Decimal(0))
+        self.assertEqual(assessment_status([unknown])["status"], "unavailable")
+        self.assertIsNone(assessment_status([unknown])["known_subtotal_rub"])
+        self.assertEqual(assessment_status([skipped])["status"], "not_applicable")
+        mixed = assessment_status([complete, unknown, skipped])
+        self.assertEqual(mixed["status"], "partial")
+        self.assertEqual(mixed["known_subtotal_rub"], Decimal(0))
+        self.assertIsNone(mixed["total_rub"])
+        self.assertEqual(mixed["missing_offices"], ["b"])
 
     def test_zero_baseline_cannot_count_as_comparable_for_financial_total(self):
         analysis = {

@@ -1,7 +1,7 @@
 """Aggregate detector costs and verified work assessments for one resource."""
 
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 from backend.analytics.anomalies import AnomalyPolicy, MODEL_VERSION, analyze_anomalies
@@ -120,6 +120,28 @@ def calculate_archive_costs(archive, office_ids, resource, start, end):
     return costs
 
 
+def assessment_status(rows):
+    applicable = [row for row in rows if row["applicable"]]
+    missing = [row["id"] for row in applicable if row["model_cost_rub"] is None]
+    known = [
+        row["model_cost_known_rub"] for row in applicable
+        if row["model_cost_rub"] is not None
+        or any(episode.get("estimated_cost_rub") is not None for episode in row["episodes"])
+        or (not row["episodes"] and row["comparable_days"] > 0)
+    ]
+    subtotal = sum(known, _ZERO) if known else None
+    status = ("not_applicable" if not applicable else
+              "complete" if not missing else "partial" if subtotal is not None else "unavailable")
+    eligible = sum(row["eligible_days"] for row in applicable)
+    comparable = sum(row["comparable_days"] for row in applicable)
+    return {
+        "status": status, "total_rub": subtotal if status == "complete" else None,
+        "known_subtotal_rub": subtotal, "applicable_days": eligible,
+        "comparable_days": comparable, "missing_offices": sorted(missing),
+        "coverage": Decimal(comparable) / eligible if eligible else None,
+    }
+
+
 def build_financial_screen(archive, points, resource, start, end, assessments, *, load_costs=None):
     if resource not in archive.resources or not archive.start <= start < end <= archive.end or (end - start).days > 366:
         raise ValueError("Выберите доступный ресурс и период в пределах архива.")
@@ -141,10 +163,11 @@ def build_financial_screen(archive, points, resource, start, end, assessments, *
             **_savings_total(accepted, archive),
         })
 
+    for row in rows:
+        row["assessment"] = assessment_status([row])
+
     def rank(office):
-        amount = office["model_cost_rub"]
-        if amount is None and office["model_cost_known_rub"] > 0:
-            amount = office["model_cost_known_rub"]
+        amount = office["assessment"]["known_subtotal_rub"]
         return (amount is None, -(amount if amount is not None else _ZERO), office["id"])
 
     rows.sort(key=rank)
@@ -157,6 +180,9 @@ def build_financial_screen(archive, points, resource, start, end, assessments, *
         "period": {"start": start, "end_exclusive": end},
         "source": archive.evidence(),
         "model_version": MODEL_VERSION,
+        "calculated_at": datetime.now(timezone.utc),
+        "scope": {"office_ids": sorted(scoped)},
+        "assessment": assessment_status(rows),
         "offices": rows,
         "summary": {
             "model_cost_rub": known_cost if complete else None,

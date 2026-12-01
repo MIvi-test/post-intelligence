@@ -25,7 +25,9 @@ type Assessment = Period & {
   baseline: Period & { comparability_note?: string };
   source_detail: { import_token: string; readings: string; current_tariff_ids: string[] };
 };
+type AssessmentStatus = {status: "complete" | "partial" | "unavailable" | "not_applicable"; known_subtotal_rub: Value};
 type Office = {
+  assessment?: AssessmentStatus;
   id: string;
   name: string;
   applicable: boolean;
@@ -38,6 +40,7 @@ type Office = {
   assessments: Assessment[];
 };
 type Report = {
+  assessment?: AssessmentStatus;
   unit: string;
   period: { start: string; end_exclusive: string };
   model_version: string;
@@ -80,7 +83,7 @@ query.forEach((value, key) => { if (["region", "group", "office_id"].includes(ke
 
 function ReportSummary({ report, view }: { report: Report; view: View }) {
   const summary = report.summary;
-  const cost = estimated(summary.model_cost_rub, summary.model_cost_known_rub);
+  const cost = report.assessment ? report.assessment.known_subtotal_rub : estimated(summary.model_cost_rub, summary.model_cost_known_rub);
   return (
     <section className="card lab-card" aria-labelledby="financial-summary">
       <h2 id="financial-summary">Итог за период</h2>
@@ -126,7 +129,7 @@ function ReportSummary({ report, view }: { report: Report; view: View }) {
 }
 
 function OfficeFinances({ office, unit, view }: { office: Office; unit: string; view: View }) {
-  const cost = estimated(office.model_cost_rub, office.model_cost_known_rub);
+  const cost = office.assessment ? office.assessment.known_subtotal_rub : estimated(office.model_cost_rub, office.model_cost_known_rub);
   return (
     <details className="card lab-card">
       <summary>
@@ -297,8 +300,9 @@ function App() {
     if (status === "positive") return view === "savings" ? Number(amount) > 0 : Number(estimated(amount, office.model_cost_known_rub)) > 0;
     if (status === "negative") return Number(amount) < 0;
     if (status === "zero") return amount != null && Number(amount) === 0;
-    if (status === "partial") return office.applicable && amount == null && office.comparable_days > 0;
-    if (status === "unknown") return amount == null && (view === "savings" || !office.applicable || office.comparable_days === 0);
+    if (status === "partial") return office.assessment?.status === "partial";
+    if (status === "unknown") return view === "savings" ? amount == null :
+      office.assessment?.status === "unavailable" || office.assessment?.status === "not_applicable";
     return view !== "savings" || office.assessments.length > 0;
   }) ?? [];
   if (view === "savings") offices.sort((a, b) => Number(a.assessed_savings_rub == null) - Number(b.assessed_savings_rub == null)

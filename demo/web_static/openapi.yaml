@@ -1974,7 +1974,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [resource, unit, period, source, model_version, summary, offices]
+                required: [resource, unit, period, source, model_version, calculated_at, scope, assessment, summary, offices]
                 properties:
                   resource: {type: string}
                   unit: {type: string}
@@ -1985,6 +1985,12 @@ paths:
                       end_exclusive: {type: string, format: date}
                   source: {type: object}
                   model_version: {type: string}
+                  calculated_at: {type: string, format: date-time}
+                  scope:
+                    type: object
+                    properties:
+                      office_ids: {type: array, items: {type: string}}
+                  assessment: {$ref: '#/components/schemas/FinancialAssessment'}
                   summary:
                     type: object
                     properties:
@@ -2437,6 +2443,17 @@ components:
       name: pei_demo_session
       description: Сессию выдаёт POST /api/auth/login. В Compose вход включён.
   schemas:
+    FinancialAssessment:
+      type: object
+      required: [status, total_rub, known_subtotal_rub, applicable_days, comparable_days, missing_offices, coverage]
+      properties:
+        status: {type: string, enum: [complete, partial, unavailable, not_applicable]}
+        total_rub: {type: [string, 'null']}
+        known_subtotal_rub: {type: [string, 'null']}
+        applicable_days: {type: integer, minimum: 0}
+        comparable_days: {type: integer, minimum: 0}
+        missing_offices: {type: array, items: {type: string}}
+        coverage: {type: [string, 'null']}
     PortfolioImportInput:
       type: object
       required: [file]
