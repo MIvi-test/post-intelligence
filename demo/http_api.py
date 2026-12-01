@@ -349,6 +349,24 @@ def create_app(web, public_origin=None, *, metrics=None):
 
     add("/api/copilot/answer", "POST", copilot_turn,
         max_body=8192, after=finish_copilot)
+    model_probe_guard = anyio.Lock()
+    model_probe_result = None
+
+    def model_status(_):
+        web._require("energy.read")
+        return configured_model()
+
+    async def probe_model(_, __, model):
+        nonlocal model_probe_result
+        key = (model.provider, model.endpoint, model.model)
+        async with model_probe_guard:
+            if model_probe_result is None or model_probe_result[0] != key or monotonic() - model_probe_result[1] > 30:
+                reason = "not_configured" if not model.url else await anyio.to_thread.run_sync(model.check)
+                model_probe_result = (key, monotonic(), reason)
+            reason = model_probe_result[2]
+        return _json({"model": model.model if not reason else None, "status": "available" if not reason else reason})
+
+    add("/api/copilot/model-status", "GET", model_status, after=probe_model)
     add("/api/copilot/model-settings", "GET", model_settings, after=list_model_settings)
     add("/api/copilot/model-settings", "POST", save_model_settings, max_body=2048)
     add("/api/copilot/model-settings/check", "POST", model_from_payload,

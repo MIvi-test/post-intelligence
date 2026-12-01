@@ -85,6 +85,20 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/copilot/model-status:
+    get:
+      summary: Получить доступность модели без раскрытия адреса и ключа
+      responses:
+        '200':
+          description: Краткий статус выбранной модели
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [model, status]
+                properties:
+                  model: {type: [string, 'null']}
+                  status: {type: string}
   /api/copilot/model-settings:
     get:
       tags: [ИИ-помощник]

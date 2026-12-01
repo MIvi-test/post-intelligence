@@ -10,8 +10,8 @@ const examples: { question: string; topic: Topic }[] = [
     question: "Какие пять отделений требуют внимания и почему?",
     topic: "attention",
   },
-  { question: "Почему возник перерасход воды в ОПС 0015?", topic: "anomaly" },
-  { question: "Что выбрать при бюджете 60 000 ₽?", topic: "portfolio" },
+  { question: "Почему выросли расходы?", topic: "anomaly" },
+  { question: "Где выгоднее сэкономить при бюджете 60 000 ₽?", topic: "portfolio" },
   {
     question: "Сколько нужно бригад при потоке 14 заявок в день?",
     topic: "staffing",
@@ -122,6 +122,7 @@ function initialTopic(): Topic {
 
 function App() {
   const [question, setQuestion] = useState("");
+  const [modelStatus, setModelStatus] = useState<{model: string | null; status: string}>();
   const [mode, setMode] = useState<CopilotMode>("ai");
   const [topic, setTopic] = useState<Topic>(initialTopic);
   const [officeId, setOfficeId] = useState(query.get("office_id") || "");
@@ -180,6 +181,12 @@ function App() {
 
     }).catch((error) => { if (!controller.signal.aborted) setStatus(error.message); })
       .finally(() => { if (!controller.signal.aborted) setHistoryLoading(false); });
+    return () => controller.abort();
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    request<{model: string | null; status: string}>("/api/copilot/model-status", controller.signal)
+      .then(setModelStatus).catch(() => undefined);
     return () => controller.abort();
   }, []);
   useEffect(() => () => pending.current?.abort(), []);
@@ -285,7 +292,7 @@ function App() {
 
   return <>
     <header className="copilot-toolbar">
-      <div><strong>ИИ-ассистент</strong> <span className="copilot-muted">{answerMode(active?.answer)}</span></div>
+      <div><strong>ИИ-ассистент</strong> <span className="copilot-muted">{active ? answerMode(active.answer) : mode === "ai" ? modelStatus?.model ? `ИИ · ${modelStatus.model}` : "С ИИ" : "По данным системы"}</span></div>
       <div className="copilot-inline-actions">
         <CopilotModelSettings />
         <button className="button button-subtle" type="button" onClick={() => history.current?.showModal()}>История</button>
@@ -486,8 +493,7 @@ function App() {
       {!active && <section className="copilot-prompts" aria-label="Популярные вопросы">
         <h2 className="copilot-small-heading">Популярные вопросы</h2>
         <div>{examples.map((example, index) => <button key={example.topic} type="button" disabled={busy} onClick={() => {
-          resetDraft(); setLastContext(null); setStatus(""); setTopic(example.topic); setQuestion(example.question);
-          if (example.topic === "anomaly") { setStart("2026-08-03"); setEnd("2026-08-16"); }
+          resetDraft(); setLastContext(null); setStatus("Вопрос подставлен. Можно уточнить контекст и отправить."); setTopic(example.topic); setQuestion(example.question);
           input.current?.focus();
         }}><strong>{titles[index]}</strong><span>{descriptions[index]}</span></button>)}</div>
       </section>}
