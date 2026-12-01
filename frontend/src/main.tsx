@@ -24,6 +24,7 @@ type Item = {
   coverage: number | null;
   critical_under_35: number;
   open_incidents: number;
+  office_count?: number;
   asset_count: number;
   modeled_count: number;
   expected_failures: number | null;
@@ -722,6 +723,10 @@ function App() {
         ]
       : ["Нет данных", "Нет данных", "Нет данных", "Нет данных"];
   const maxExcess = Math.max(0, ...visibleOffices.map((point) => Number(overuse?.offices[point.id]?.excess ?? 0)));
+  const heatPoints = maxExcess ? visibleOffices.flatMap(({ id, name, lat, lon }) => {
+    const value = Number(overuse?.offices[id]?.excess ?? 0) / maxExcess;
+    return lat == null || lon == null || value <= 0 ? [] : [{ id, name, lat, lon, value }];
+  }) : [];
   const mapPalette = getComputedStyle(document.documentElement);
   const analyticPoints = items.flatMap((item) => {
     if (item.lat == null || item.lon == null) return [];
@@ -730,7 +735,6 @@ function App() {
       ...item, lat: item.lat, lon: item.lon,
       color: mapPalette.getPropertyValue(mapColorTokens[indicator.tone]).trim(),
       detail: indicator.label.slice(item.name.length + 3),
-      value: maxExcess ? Number(overuse?.offices[item.id]?.excess ?? 0) / maxExcess : undefined,
       href: item.region_id ? `/registry?${new URLSearchParams({ id: item.id })}` : undefined,
     }];
   });
@@ -1024,7 +1028,7 @@ function App() {
           {data && (
             <section className="card map-card">
               <div className="map-heading">
-                <h2>{region?.name ?? (regionIds.length ? "Отделения выбранных регионов" : "Регионы")}</h2>
+                <h2>{region?.name ?? (regionIds.length ? "Отделения выбранных регионов" : "Регионы сети")}</h2>
                 {!!regionIds.length && (
                   <button
                     className="button button-subtle"
@@ -1035,6 +1039,21 @@ function App() {
                 )}
               </div>
               {analyticMapError && <p className="map-note" role="status">{analyticMapError}</p>}
+              <div className="map-legend-panel">
+                <h3>
+                  {layerTitles[layer]}
+                  {layer === "overuse" && overuse
+                    ? ` · объём за период, ${units[overuse.unit] || overuse.unit}`
+                    : ""}
+                </h3>
+                <MapLegend labels={markerLabels[layer]} />
+              </div>
+              <p className="map-note">
+                Модельные координаты демоархива. {regionIds.length
+                  ? "Выбирайте отделения на карте или в списке."
+                  : useAnalyticFallback ? "Выберите регион, чтобы открыть его отделения."
+                    : "Число на маркере показывает количество ОПС. Нажмите на группу для приближения или на регион для перехода к отделениям."}
+              </p>
               <MapFrame
                 label="Аналитическая карта"
                 controls={useAnalyticFallback ? (
@@ -1089,10 +1108,13 @@ function App() {
                   />
                 </AnalyticViewport> : <LoadableGeographicMap
                   key={analyticMapAttempt}
-                  offices={analyticPoints}
+                  offices={regionIds.length ? analyticPoints : []}
+                  regions={regionIds.length ? undefined : analyticPoints.map((point) => ({ ...point, count: point.office_count ?? 0 }))}
+                  heatPoints={heatPoints}
                   active={office?.id}
                   selected={selectedOffices}
                   showHeat={layer === "overuse"}
+                  modelCoordinates
                   onChoose={(id) => {
                     const item = items.find((entry) => entry.id === id);
                     if (item) toggleMarker(item);
@@ -1101,10 +1123,6 @@ function App() {
                   fullscreen={false}
                 />}
               </MapFrame>
-              <p className="map-note">
-                Модельные координаты демоархива. Масштаб меняется кнопками или Ctrl + колёсико.
-                {regionIds.length > 0 && " Нажимайте маркеры, чтобы выбирать несколько отделений."}
-              </p>
               {selectedOffices.length > 0 && <div className="map-heading">
                 <p role="status">Выбрано отделений: {selectedOffices.length}</p>
                 <button className="button button-subtle" type="button" onClick={() => {
@@ -1112,15 +1130,6 @@ function App() {
                   clearOffice();
                 }}>Снять выбор</button>
               </div>}
-              <div className="map-legend-panel">
-                <h3>
-                  {layerTitles[layer]}
-                  {layer === "overuse" && overuse
-                    ? ` · объём за период, ${units[overuse.unit] || overuse.unit}`
-                    : ""}
-                </h3>
-                <MapLegend labels={markerLabels[layer]} />
-              </div>
               {layer === "overuse" && (
                 <p className="map-note">
                   Яркость показывает плотность перерасхода. Максимум рассчитан
