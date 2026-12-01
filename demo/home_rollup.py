@@ -20,7 +20,8 @@ def charge_rollup(archive, office_ids, resources, start, end):
     expected = {(office_id, resource) for office_id, resource in archive.applicability
                 if office_id in office_ids and resource in resources}
     amounts = {}
-    for row in archive_rows(archive, "charges"):
+    filters = {"period_start": set(months), "office_id": office_ids, "resource": resources}
+    for row in archive_rows(archive, "charges", filters=filters):
         key = (row["office_id"], row["resource"])
         month = row["period_start"]
         if key in expected and month in months and months[month] == row["period_end"] and row["amount_gross"]:

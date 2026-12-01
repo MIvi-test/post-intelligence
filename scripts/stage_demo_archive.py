@@ -44,6 +44,9 @@ def stage(database, path):
         connection.execute("""CREATE INDEX IF NOT EXISTS staged_fact_resource_day
             ON staged_fact (dataset_id, table_name, (payload->>'resource'), (payload->>'local_date'))
             WHERE payload ? 'resource' AND payload ? 'local_date'""")
+        connection.execute("""CREATE INDEX IF NOT EXISTS staged_fact_charge_month
+            ON staged_fact (dataset_id, table_name, (payload->>'period_start'))
+            WHERE payload ? 'period_start'""")
         prior = connection.execute(
             "SELECT checksum, manifest FROM staged_release WHERE dataset_id = %s", (dataset_id,)
         ).fetchone()
