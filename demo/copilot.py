@@ -343,6 +343,9 @@ class Copilot:
                 "contradictions": [], "limitations": ["Причину нужно проверить на месте."],
             })
             reply.recommendation(card["action"]["summary"], key, *card["action"]["checks"])
+            reply.data["recommendations"][-1]["incident_signal"] = {
+                **bounds, "source_mode": "daily", "recommendation_id": card["id"],
+            }
 
     def _passport(self, reply, payload, question, office):
         office_id = office["id"]

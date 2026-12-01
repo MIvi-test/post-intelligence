@@ -51,6 +51,20 @@ export type Evidence = {
     period: Record<string, string | number>;
   };
 };
+export type IncidentSignal = {
+  office_id: string;
+  resource: keyof typeof resources;
+  start: string;
+  end: string;
+  source_mode: "daily";
+  recommendation_id: string;
+};
+export type Recommendation = {
+  action: string;
+  calculation_id: string;
+  constraints: string[];
+  incident_signal?: IncidentSignal;
+};
 export type Answer = {
   topic: Exclude<Topic, "auto"> | null;
   context?: DialogueContext | null;
@@ -63,11 +77,7 @@ export type Answer = {
     contradictions: string[];
     limitations: string[];
   }[];
-  recommendations: {
-    action: string;
-    calculation_id: string;
-    constraints: string[];
-  }[];
+  recommendations: Recommendation[];
   missing_data: string[];
   model_version: string;
   mode: "template" | ModelProvider;

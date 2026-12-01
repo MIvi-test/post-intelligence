@@ -1,5 +1,5 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { answerMode, fallbackMessage, resources, showPeriod, showValue, topics, type Evidence, type Exchange, type Office } from "./copilot-data";
+import { answerMode, fallbackMessage, resources, showPeriod, showValue, topics, type Evidence, type Exchange, type Office, type Recommendation } from "./copilot-data";
 
 const views = { answer: "Ответ", sources: "Источники", calculations: "Расчёты" };
 type View = keyof typeof views;
@@ -71,7 +71,7 @@ function Sources({ rows, brief }: { rows: Reference[]; brief?: boolean }) {
 
 export function CopilotAnswer({ entry, offices, onFollowUp, renderAction }: {
   entry: Exchange; offices: Office[]; onFollowUp: (question: string) => void;
-  renderAction: (action: string, office: string, index: number) => ReactNode;
+  renderAction: (recommendation: Recommendation, office: string, index: number) => ReactNode;
 }) {
   const [view, setView] = useState<View>("answer");
   const [copied, setCopied] = useState("");
@@ -177,7 +177,7 @@ export function CopilotAnswer({ entry, offices, onFollowUp, renderAction }: {
           <ul>{answer.recommendations.map((item, index) => <li key={index}>
             <p>{item.action} {citations(item.calculation_id)}</p>
             {item.constraints.length > 0 && <small>{item.constraints.join(" ")}</small>}
-            {renderAction(item.action, byFact.get(item.calculation_id)?.facts.find((fact) => fact.evidence_id === item.calculation_id)?.office_id ?? String(officeId ?? ""), index)}
+            {renderAction(item, byFact.get(item.calculation_id)?.facts.find((fact) => fact.evidence_id === item.calculation_id)?.office_id ?? String(officeId ?? ""), index)}
           </li>)}</ul>
         </section>}
         {answer.missing_data.length > 0 && <aside className="copilot-limitations">

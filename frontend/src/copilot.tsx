@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { CopilotAnswer } from "./copilot-answer";
 import { CopilotModelSettings } from "./copilot-model-settings";
-import { answerMode, request, topics, type Answer, type CopilotMode, type DialogueContext, type Exchange, type Office, type Topic } from "./copilot-data";
+import { answerMode, request, resources, showPeriod, topics, type Answer, type CopilotMode, type DialogueContext, type Exchange, type IncidentSignal, type Office, type Topic } from "./copilot-data";
 import "./copilot.css";
 
 const examples: { question: string; topic: Topic }[] = [
@@ -18,6 +18,52 @@ const examples: { question: string; topic: Topic }[] = [
   },
 ];
 const query = new URLSearchParams(location.search);
+function IncidentDraft({ signal, action }: { signal: IncidentSignal; action: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [incidentId, setIncidentId] = useState("");
+  const sending = useRef(false);
+
+  async function register(event: FormEvent) {
+    event.preventDefault();
+    if (sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await request<{ incident: { id: string } }>(
+        "/api/incidents/register", new AbortController().signal, signal,
+      );
+      setIncidentId(result.incident.id);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Не удалось зарегистрировать инцидент.");
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+
+  if (incidentId) {
+    const params = new URLSearchParams({ id: incidentId, office_id: signal.office_id });
+    return <p role="status">Сигнал связан с инцидентом <a href={`/incidents?${params}`}>Открыть инцидент</a></p>;
+  }
+  const diagnostic = new URLSearchParams({
+    office_id: signal.office_id, resource: signal.resource, start: signal.start, end: signal.end,
+  });
+  return <details className="copilot-notes">
+    <summary>Подготовить инцидент</summary>
+    <form onSubmit={register}>
+      <p>{signal.office_id} · {resources[signal.resource]} · {showPeriod({ start: signal.start, end_exclusive: signal.end })}</p>
+      <p>{action}</p>
+      <p><a href={`/anomalies?${diagnostic}`}>Проверить сигнал в диагностике</a></p>
+      <button className="button button-primary" type="submit" disabled={busy}>
+        {busy ? "Регистрация…" : "Подтвердить регистрацию"}
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </form>
+  </details>;
+}
+
 function WorkDraft({ action, office, offices, listId }: {
   action: string;
   office: string;
@@ -304,8 +350,11 @@ function App() {
     <div className={`copilot-column ${active ? "copilot-conversation" : "copilot-start"}`}>
       {active ? <CopilotAnswer key={active.id} entry={active} offices={offices}
         onFollowUp={(next) => { setQuestion(next); input.current?.focus(); }}
-        renderAction={(action, office, index) => window.peiCan("operations.create")
-          ? <WorkDraft action={action} office={office} offices={offices} listId={`work-offices-${active.id}-${index}`} />
+        renderAction={(recommendation, office, index) => window.peiCan("operations.create")
+          ? <>
+            <WorkDraft action={recommendation.action} office={office} offices={offices} listId={`work-offices-${active.id}-${index}`} />
+            {recommendation.incident_signal && <IncidentDraft signal={recommendation.incident_signal} action={recommendation.action} />}
+          </>
           : index === 0 && <small>Создать работу может руководитель отделения или служба эксплуатации.</small>} />
       : <header className="copilot-hero">
         <h1>Что нужно выяснить сегодня?</h1>
