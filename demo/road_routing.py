@@ -8,7 +8,8 @@ The dataset label is operator-supplied provenance, not proof of map freshness.
 import json
 import math
 import os
-from urllib.error import HTTPError, URLError
+from http.client import HTTPException
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
@@ -28,7 +29,12 @@ class RoadRouting:
         self._url = os.environ.get("PEI_OSRM_URL", "").strip().rstrip("/")
         self.dataset = os.environ.get("PEI_OSRM_DATASET", "OSRM").strip() or "OSRM"
         self.tile_url = os.environ.get("PEI_OSM_TILE_URL", "").strip() or None
-        self.tile_origin = self._validate_tiles(self.tile_url)
+        self.tile_error = None
+        try:
+            self.tile_origin = self._validate_tiles(self.tile_url)
+        except ValueError as error:
+            self.tile_url = self.tile_origin = None
+            self.tile_error = str(error)
         self.routing_enabled = bool(self._url)
         if self._url:
             parsed = urlsplit(self._url)
@@ -51,22 +57,28 @@ class RoadRouting:
         return f"https://{parsed.netloc}"
 
     def _request(self, path):
+        error_message = "Сервис дорожной маршрутизации недоступен."
+        input_codes = ("NoSegment", "NoRoute", "NoTable")
         try:
             req = Request(self._url + path, headers={"Accept": "application/json"})
             with urlopen(req, timeout=10) as response:
                 payload = json.load(response)
-        except (HTTPError, URLError, TimeoutError, OSError, ValueError) as exc:
+        except HTTPError as exc:
             # OSRM may return its structured NoSegment/NoRoute errors as HTTP 400.
-            if isinstance(exc, HTTPError):
+            with exc:
+                if exc.code != 400:
+                    raise RoadRoutingUnavailable(error_message) from exc
                 try:
                     payload = json.load(exc)
-                except (ValueError, OSError):
-                    raise RoadRoutingUnavailable("Сервис дорожной маршрутизации недоступен.") from exc
-            else:
-                raise RoadRoutingUnavailable("Сервис дорожной маршрутизации недоступен.") from exc
+                except (HTTPException, OSError, ValueError):
+                    raise RoadRoutingUnavailable(error_message) from exc
+            if not isinstance(payload, dict) or payload.get("code") not in input_codes:
+                raise RoadRoutingUnavailable(error_message) from exc
+        except (HTTPException, OSError, ValueError) as exc:
+            raise RoadRoutingUnavailable(error_message) from exc
         if not isinstance(payload, dict):
             raise RoadRoutingUnavailable("OSRM вернул некорректный ответ.")
-        if payload.get("code") in ("NoSegment", "NoRoute", "NoTable"):
+        if payload.get("code") in input_codes:
             raise RoadRoutingInputError("Для выбранных точек дорожный маршрут недоступен.")
         if payload.get("code") != "Ok":
             raise RoadRoutingUnavailable("OSRM вернул ошибку.")

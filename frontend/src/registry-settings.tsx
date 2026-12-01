@@ -12,7 +12,7 @@ type Field = Definition & {
   default: string | number | boolean | null;
 };
 type Configuration = { dictionaries: Dictionary[]; fields: Field[] };
-type OptionDraft = { key: string; label: string; published: boolean };
+type OptionDraft = { key: string; label: string; published: boolean; keyEdited: boolean };
 type DictionaryDraft = { key: string; label: string; options: OptionDraft[] };
 type FieldDraft = {
   key: string;
@@ -42,7 +42,7 @@ function dictionaryDraft(row?: Dictionary): DictionaryDraft {
   return {
     key: row?.key ?? "",
     label: row?.label ?? "",
-    options: row ? (row.option_order ?? Object.keys(row.options)).map((key) => ({ key, label: row.options[key], published: true })) : [{ key: "", label: "", published: false }],
+    options: row ? (row.option_order ?? Object.keys(row.options)).map((key) => ({ key, label: row.options[key], published: true, keyEdited: true })) : [{ key: "", label: "", published: false, keyEdited: false }],
   };
 }
 
@@ -285,12 +285,12 @@ function Settings() {
                       Код
                       <input value={option.key} readOnly={option.published} required
                         pattern="[a-z][a-z0-9_]{0,39}" placeholder="urban"
-                        onChange={(event) => setDictionary({ ...dictionary, options: dictionary.options.map((row, i) => i === index ? { ...row, key: event.target.value } : row) })} />
+                        onChange={(event) => setDictionary({ ...dictionary, options: dictionary.options.map((row, i) => i === index ? { ...row, key: event.target.value, keyEdited: true } : row) })} />
                     </label>
                     <label className="field">
                       Название
                       <input value={option.label} required maxLength={120} placeholder="Городские отделения"
-                        onChange={(event) => setDictionary({ ...dictionary, options: dictionary.options.map((row, i) => i === index ? { ...row, label: event.target.value } : row) })} />
+                        onChange={(event) => setDictionary({ ...dictionary, options: dictionary.options.map((row, i) => i === index ? { ...row, label: event.target.value, key: row.keyEdited ? row.key : suggestKey(event.target.value) } : row) })} />
                     </label>
                     <div className="dictionary-option-actions">
                       <button type="button" className="button button-subtle" disabled={index === 0} aria-label={`Переместить значение ${index + 1} вверх`}
@@ -303,7 +303,7 @@ function Settings() {
                   </div>
                 ))}
                 <button type="button" className="button button-subtle" disabled={dictionary.options.length >= 100}
-                  onClick={() => setDictionary({ ...dictionary, options: [...dictionary.options, { key: "", label: "", published: false }] })}>Добавить значение</button>
+                  onClick={() => setDictionary({ ...dictionary, options: [...dictionary.options, { key: "", label: "", published: false, keyEdited: false }] })}>Добавить значение</button>
               </fieldset>
               <div className="registry-dialog-actions"><button className="button" disabled={busy}>Сохранить справочник</button>
               <button type="button" className="button button-subtle" onClick={closeEditor} disabled={busy}>Отмена</button></div>

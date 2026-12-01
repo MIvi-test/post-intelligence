@@ -8,12 +8,41 @@ from zoneinfo import ZoneInfo
 
 from backend.analytics.archive import DemoArchive
 from backend.database import Database
-from demo.energy_web import WebDemo
+from demo.energy_web import REQUEST_ACTOR, WebDemo
+from demo.access import Actor
 from demo.incidents import IncidentService
 from demo.operations import WorkConflict
 
 
 class IncidentTests(unittest.TestCase):
+    def test_archive_list_respects_scope_and_reads_fixture_without_work_actions(self):
+        path = Path(__file__).resolve().parents[2] / "dataset" / "pei-demo-2026q3-v1.zip"
+        with DemoArchive(path) as archive:
+            app = WebDemo.__new__(WebDemo)
+            app.archive = archive
+            class Registry:
+                def list_offices(self, *, scope_id=None, scope_region=None, include_archived=False, limit, offset):
+                    assert include_archived
+                    rows = [{"id": "DEMO-OPS-0001", "name": "Один", "region_id": "R01"},
+                            {"id": "DEMO-OPS-0002", "name": "Два", "region_id": "R02"}]
+                    return [row for row in rows if (scope_id is None or row["id"] == scope_id)
+                            and (scope_region is None or row["region_id"] == scope_region)][offset:offset + limit]
+            app.registry = Registry()
+            service = IncidentService.__new__(IncidentService)
+            service.app = app
+            token = REQUEST_ACTOR.set(Actor("employee", "employee", office_id="DEMO-OPS-0001"))
+            try:
+                result = service.archive_list()
+                self.assertEqual(result["dataset_id"], "pei-demo-2026q3-v1")
+                self.assertEqual({row["office_id"] for row in result["incidents"]}, {"DEMO-OPS-0001"})
+                self.assertNotIn("dispatchable", result["incidents"][0])
+                self.assertNotIn("work_id", result["incidents"][0])
+                REQUEST_ACTOR.set(Actor("unknown", "unknown"))
+                with self.assertRaises(PermissionError):
+                    service.archive_list()
+            finally:
+                REQUEST_ACTOR.reset(token)
+
     def test_signal_deduplication_calendar_and_dispatch(self):
         path = Path(__file__).resolve().parents[2] / "dataset" / "pei-demo-2026q3-v1.zip"
         with DemoArchive(path) as archive:

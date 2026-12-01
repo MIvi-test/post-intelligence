@@ -41,7 +41,7 @@ from demo.operations import SCHEDULED, TRANSITIONS, OperationsStore
 from demo.receipt_comparison import ReceiptComparisons
 from demo.road_routing import RoadRouting
 from demo.savings_portfolio_data import archive_portfolio_candidates, portfolio_evidence
-from demo.portfolio_import import import_measures, install_portfolio_columns
+from demo.portfolio_import import amount as portfolio_amount, import_measures, install_portfolio_columns
 from demo.savings_verification import SavingsVerification
 from demo.simulation_history import SimulationHistory
 from demo.simulation_office import OfficeSimulation, replay_office_run
@@ -62,6 +62,7 @@ STATIC_FILES = {
     "/financial": ("financial.html", "text/html; charset=utf-8"),
     "/openapi.yaml": ("openapi.yaml", "application/yaml; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/russian-post.svg": ("russian-post.svg", "image/svg+xml"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/registry": ("registry.html", "text/html; charset=utf-8"),
     "/registry/settings": ("registry.html", "text/html; charset=utf-8"),
@@ -112,7 +113,7 @@ STATIC_FILES = {
 ACTOR = "demo-operator"
 REQUEST_ACTOR = ContextVar("request_actor", default=None)
 SESSION_COOKIE = "pei_demo_session"
-PUBLIC_PATHS = {"/openapi.yaml", "/login", "/login.js", "/app.css", "/theme.js"}
+PUBLIC_PATHS = {"/openapi.yaml", "/login", "/login.js", "/app.css", "/theme.js", "/russian-post.svg"}
 COLUMNS = ("meter_id", "measured_at", "value", "unit", "interval_start")
 MONTHLY_RESOURCES = {"electricity", "heat", "water", "gas"}
 MAX_MANUAL_READINGS = 48
@@ -263,6 +264,7 @@ class WebDemo:
             self.registry.seed(archive_rows(archive, "offices"), dataset_id)
             self.geography_import = GeographyImport(self.registry)
             if demo_users:
+                self.geography_import.seed_demo()
                 default_office = archive.offices.get("DEMO-OPS-0012") if archive.manifest["dataset_schema_version"] == 1 else None
                 default_office = default_office or next(iter(archive.offices.values()))
                 self.auth.seed_demo(office_id=default_office.id, region_id=default_office.region_id)
@@ -633,7 +635,7 @@ class WebDemo:
                 VALUES (%s,%s,%s,%s,%s,%s) RETURNING 'user-' || id AS id,
                 office_id,title,resource,capex_rub,annual_net_savings_rub""",
                 (self._simulation_owner(), office, title.strip(), resource,
-                 validate_amount(payload.get("capex_rub")), validate_amount(payload.get("annual_net_savings_rub")))).fetchone()
+                 validate_amount(payload.get("capex_rub")), portfolio_amount(str(payload.get("annual_net_savings_rub")), signed=True))).fetchone()
 
     def preview_portfolio_import(self, payload):
         self._require("registry.update")
@@ -945,6 +947,7 @@ class WebDemo:
         routing = self.road_routing
         return {"offices": points, "routing_enabled": routing.routing_enabled,
                 "tile_url": routing.tile_url, "dataset": routing.dataset if routing.routing_enabled else None,
+                "tile_error": routing.tile_error,
                 "can_import": REQUEST_ACTOR.get() is None or "registry.configure" in REQUEST_ACTOR.get().permissions}
 
     def road_route(self, payload):
@@ -1152,10 +1155,16 @@ class WebDemo:
         )
         return {"template": template}
 
+    def preview_generated_work(self, payload):
+        office = self._work_office(payload["office_id"], writing=True, action="operations.template")
+        start, end = self._work_range(payload)
+        return self.operations.preview_generation(start, end, office_id=office["id"])
+
     def generate_work(self, payload):
         office = self._work_office(payload["office_id"], writing=True, action="operations.template")
         start, end = self._work_range(payload)
-        created = self.operations.generate(start, end, self._actor_name(), office_id=office["id"])
+        created = self.operations.generate(start, end, self._actor_name(), office_id=office["id"],
+                                           token=payload.get("token"))
         return {"created": created, "count": len(created)}
 
     def _selection(self, payload, action="energy.read"):

@@ -111,6 +111,26 @@ class IncidentService:
         )
         return {"incidents": [self._card(row) for row in rows.fetchall()], "offices": start_offices}
 
+    def archive_list(self):
+        from demo.workflow_bridge import archive_rows
+
+        scope = self.app._scope_filters("operations.read")
+        offices = []
+        while True:
+            page = self.app.registry.list_offices(limit=500, offset=len(offices), include_archived=True, **scope)
+            offices.extend(page)
+            if len(page) < 500:
+                break
+        office_ids = {row["id"] for row in offices}
+        fields = ("id", "office_id", "type", "opened_at", "detected_at", "status", "severity",
+                  "restored_at", "impact", "estimated_loss_rate_rub_hour", "response_minutes", "restoration_minutes")
+        rows = archive_rows(self.app.archive, "incidents", filters={"office_id": office_ids}) if (
+            office_ids and self.app.archive.has_table("incidents")
+        ) else ()
+        return {"dataset_id": self.app.archive.manifest["dataset_id"],
+                "incidents": [{key: row.get(key) for key in fields} for row in rows if row.get("office_id") in office_ids],
+                "offices": [{key: row.get(key) for key in ("id", "name", "region_id")} for row in offices]}
+
     def open_counts(self, office_ids):
         rows = self.db.execute(
             """SELECT i.office_id, count(*) AS total

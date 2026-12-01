@@ -90,12 +90,19 @@ class OperationsTest(unittest.TestCase):
                 "frequency": "monthly", "starts_on": "2026-10-31", "time_of_day": "09:00",
                 "timezone": "Europe/Moscow", "duration_minutes": 120,
             }, "operator")
-            task, = store.generate("2026-11-01", "2026-12-01", "operator")
+            plan = store.preview_generation("2026-11-01", "2026-12-01", office_id="A")
+            self.assertEqual(plan["count"], 1)
+            self.assertFalse(store.list_work(office_id="A"))
+            task, = store.generate("2026-11-01", "2026-12-01", "operator", office_id="A", token=plan["token"])
+            self.assertEqual(store.generate("2026-11-01", "2026-12-01", "operator", office_id="A", token=plan["token"]), [])
             self.assertEqual(task["planned_day"], "2026-11-30")
+            future_plan = store.preview_generation("2026-12-01", "2027-01-01", office_id="A")
             changed = store.update_template(
                 template["id"], {"time_of_day": "10:00", "effective_on": "2026-11-29"}, 1, "operator",
             )
             self.assertEqual(changed["version"], 2)
+            with self.assertRaises(WorkConflict):
+                store.generate("2026-12-01", "2027-01-01", "operator", office_id="A", token=future_plan["token"])
 
         with self.open_store() as store:
             self.assertEqual(store.generate("2026-11-01", "2026-12-01", "operator"), [])

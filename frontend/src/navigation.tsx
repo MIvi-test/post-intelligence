@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import L from "leaflet";
-import "leaflet/dist/leaflet.css";
+import { LoadableGeographicMap } from "./map-preview";
 import { DispatchLayout } from "./dispatch-layout";
 
 type RouteCase = "reference" | "archive" | "incidents";
@@ -144,39 +143,20 @@ function ConfirmAssignment({ planId, crew }: { planId: string; crew: Crew }) {
 }
 
 function RouteMap({ data, plans }: { data: NonNullable<Result["map"]>; plans: { shortest: Plan; economic: Plan } }) {
-  const ref = useRef<HTMLDivElement>(null);
   const [choice, setChoice] = useState<"shortest" | "economic">("shortest");
-  const [tileError, setTileError] = useState(false);
-  useEffect(() => {
-    if (!ref.current || !data.points.length) return;
-    const map = L.map(ref.current);
-    const resize = new ResizeObserver(() => map.invalidateSize());
-    resize.observe(ref.current);
-    setTileError(false);
-    if (data.tile_url) L.tileLayer(data.tile_url, { attribution: "© OpenStreetMap contributors" }).on("tileerror", () => setTileError(true)).addTo(map);
-    const bounds = L.latLngBounds(data.points.map((p) => [p.lat, p.lon] as [number, number]));
-    data.points.forEach((p) => {
-      const orders = plans[choice].steps.flatMap((step, index) => step.node === p.id ? [index + 1] : []);
-      const label = document.createElement("span");
-      label.textContent = orders.length ? `Остановка ${orders.join(", ")} · ${p.id}` : `База · ${p.id}`;
-      L.circleMarker([p.lat, p.lon], { radius: 8 }).bindTooltip(label, { permanent: true }).addTo(map);
-    });
-    const geometry = data.plans[choice]?.geometry;
-    if (geometry) {
-      const line = L.polyline(geometry.coordinates.map(([lon, lat]) => [lat, lon]), { color: "#1768ac", weight: 4 }).addTo(map);
-      bounds.extend(line.getBounds());
-    }
-    if (bounds.isValid()) map.fitBounds(bounds, { padding: [25, 25], maxZoom: 13 });
-    return () => { resize.disconnect(); map.remove(); };
-  }, [data, plans, choice]);
   const selected = data.plans[choice];
+  const stops = [...new Set(plans[choice].steps.map((step) => step.node))];
+  const points = data.points.map((point) => ({
+    ...point, name: point.id,
+    detail: stops.includes(point.id) ? `Остановка ${stops.indexOf(point.id) + 1}` : "База бригады",
+    href: `/registry?${new URLSearchParams({ id: point.id })}`,
+  }));
   return <section aria-label="Карта планируемого маршрута">
     <h3 className="lab-subheading">Карта планируемого маршрута</h3>
-    <p>Это план выезда, а не фактическое движение или GPS бригады. Порядок и время рассчитаны по оценочным расстояниям; дорожная линия построена отдельно.</p>
+    <p>Порядок и время выезда рассчитаны по оценочным расстояниям. Дорожная линия строится отдельно через OSRM.</p>
     <label className="field">План на карте<select value={choice} onChange={(event) => setChoice(event.target.value as "shortest" | "economic")}><option value="shortest">Кратчайший</option><option value="economic">Минимум затрат</option></select></label>
-    {(!data.tile_url || tileError) && <p>Подложка карты недоступна; показаны координаты отделений и доступная дорожная линия.</p>}
     <p role="status">{selected?.unavailable ? `Дорожная линия недоступна: ${selected.unavailable}` : `Дорожная линия: ${selected?.source?.label ?? "нет данных"}.`}</p>
-    <div ref={ref} style={{ height: "clamp(480px, 64vh, 600px)", background: "#e8edf0" }} aria-label="Карта с отделениями и планируемым дорожным маршрутом" />
+    <LoadableGeographicMap offices={points} selected={stops} route={selected?.geometry?.coordinates} />
   </section>;
 }
 

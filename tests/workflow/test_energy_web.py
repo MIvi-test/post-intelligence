@@ -130,6 +130,25 @@ class WebImportTest(unittest.TestCase):
             self.assertEqual({point["region_id"] for point in points}, {"RU-NGR"})
             self.assertEqual({point["geography_source"]["as_of"] for point in points}, {"2026-11-30"})
             self.assertEqual(app.import_geography(pilot)["counts"]["unchanged"], 5)
+            additional = {"pilot": "veliky-novgorod-additional"}
+            preview = app.import_geography(additional)
+            self.assertEqual(preview["counts"]["create"], 14)
+            self.assertEqual(preview["source"]["as_of"], "2026-12-01")
+            app.import_geography({**additional, "token": preview["token"]}, confirm=True)
+            self.assertEqual(len(app.road_offices()["offices"]), 19)
+
+    def test_demo_geography_seed_preserves_existing_card(self):
+        with DemoArchive(ARCHIVE) as archive, patch.dict("os.environ", {"PEI_OSM_TILE_URL": ""}):
+            app = WebDemo(archive, demo_users=True)
+            self.addCleanup(app.close)
+            roads = app.road_offices()
+            self.assertEqual(len(roads["offices"]), 19)
+            self.assertIsNone(roads["tile_url"])
+            office = app.registry.find_by_code("173002")
+            edited = app.registry.update(office["id"], {"name": "Проверенное отделение"}, office["version"], "test")
+            app.geography_import.seed_demo()
+            self.assertEqual(app.registry.get(office["id"]), edited)
+            self.assertEqual(len(app.road_offices()["offices"]), 19)
 
     def test_forecast_options_use_current_registry_scope(self):
         app = WebDemo.__new__(WebDemo)

@@ -114,22 +114,39 @@ function Scenario<Result extends Snapshot>(config: ScenarioConfig<Result>) {
   const { name, title, heading, description, inputHeading, details, fields, resultHeading, related } = config;
   const [run, setRun] = useState<Run<Result>>({ status: "idle" });
   const [offices, setOffices] = useState<{id: string; region_id: string; group_id?: string; name?: string; code?: string}[]>([]);
-  const [officeOptionsError, setOfficeOptionsError] = useState(false);
+  const [officeOptionsStatus, setOfficeOptionsStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [scopeMode, setScopeMode] = useState<"example" | "scope" | "">("");
   const [region, setRegion] = useState("");
   const [group, setGroup] = useState("");
-  const scope = region || group ? { ...(region ? { region_id: region } : {}), ...(group ? { group_id: group } : {}) } : undefined;
+  const scope = scopeMode === "scope" && (region || group) ? { ...(region ? { region_id: region } : {}), ...(group ? { group_id: group } : {}) } : undefined;
   const scopedClosure = name === "closure" && Boolean(scope);
   const scopedOffices = offices.filter((office) => (!region || office.region_id === region) && (!group || office.group_id === group));
   useEffect(() => {
     fetch("/api/demo/simulation/office/options").then(response => {
       if (!response.ok) throw new Error("options");
       return response.json();
-    }).then(data => setOffices(data.offices)).catch(() => setOfficeOptionsError(true));
+    }).then(data => {
+      if (!Array.isArray(data.offices)) throw new Error("options");
+      setOffices(data.offices);
+      setOfficeOptionsStatus("ready");
+    }).catch(() => setOfficeOptionsStatus("error"));
   }, [name]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (run.status === "pending") return;
+    if (!scopeMode) {
+      setRun({ status: "error", message: "Выберите учебный пример или расчёт по области или группе." });
+      return;
+    }
+    if (scopeMode === "scope" && officeOptionsStatus !== "ready") {
+      setRun({ status: "error", message: officeOptionsStatus === "loading" ? "Дождитесь загрузки областей и групп." : "Не удалось загрузить области и группы. Обновите страницу для повторной попытки." });
+      return;
+    }
+    if (scopeMode === "scope" && !scope) {
+      setRun({ status: "error", message: "Выберите область или группу для расчёта." });
+      return;
+    }
     const form = event.currentTarget;
     setRun({ status: "pending" });
     try {
@@ -165,7 +182,7 @@ function Scenario<Result extends Snapshot>(config: ScenarioConfig<Result>) {
       <aside className="rail">
         <div className="identity">
           <div className="identity-mark" aria-hidden="true"><span /><span /><span /></div>
-          <div><strong>Энергообзор</strong><span>Почтовая сеть</span></div>
+          <div><strong>Post Energy Intelligence</strong><span>Управление эффективностью почтовой сети</span></div>
         </div>
         <nav className="rail-nav" aria-label="Разделы">
           <a href="/">Обзор</a>
@@ -191,23 +208,32 @@ function Scenario<Result extends Snapshot>(config: ScenarioConfig<Result>) {
           {related}
           <section className="card lab-card" aria-labelledby="input-title">
             <h2 id="input-title">{name === "modernization" && scope ? "Замена оборудования" : inputHeading}</h2>
-            {officeOptionsError && <p role="status">Не удалось загрузить области и группы. Обновите страницу для повторной попытки.</p>}
             <p className="lab-details">{scopedClosure ? "Модель использует посещения и часы работы выбранных ОПС за период. Укажите пропускную способность и долю переноса потока." : name === "modernization" && scope ? "Рассчитываются активные архивные позиции выбранных отделений. Вероятность отказа приблизительная; возраст и срок службы взяты из архива." : name === "crisis" && scope ? "Вход модели — архивные аварии выбранных отделений с оценкой потерь и длительностью восстановления." : name === "monte-carlo" && scope ? "Используются архивные аварии выбранных отделений; вариант добавляет задержку к восстановлению." : details}</p>
             <form id={`${name}-form`} className="lab-form" onSubmit={submit}>
-              <>
-                <label className="field">Область<select disabled={run.status === "pending"} value={region} onChange={event => { setRegion(event.target.value); setGroup(""); setRun({status: "idle"}); }}>
-                  <option value="">Все доступные области</option>
-                  {[...new Set(offices.map(office => office.region_id))].sort().map(value => <option key={value} value={value}>{value}</option>)}
-                </select></label>
-                {!scope && <p>Без выбора области или группы используется демонстрационный пример.</p>}
-                <label className="field">Группа из реестра<select disabled={run.status === "pending"} value={group} onChange={event => { setGroup(event.target.value); setRun({status: "idle"}); }}>
-                  <option value="">Все группы</option>
-                  {[...new Set(offices.filter(office => !region || office.region_id === region).map(office => office.group_id).filter((value): value is string => !!value))].sort().map(value => <option key={value} value={value}>{value}</option>)}
-                </select></label>
+              <fieldset>
+                <legend>Данные для расчёта</legend>
+                <label><input type="radio" name="scope-mode" value="example" required checked={scopeMode === "example"} disabled={run.status === "pending"} onChange={() => { setScopeMode("example"); setRun({status: "idle"}); }} /> Учебный пример</label>{" "}
+                <label><input type="radio" name="scope-mode" value="scope" checked={scopeMode === "scope"} disabled={run.status === "pending"} onChange={() => { setScopeMode("scope"); setRun({status: "idle"}); }} /> По области или группе</label>
+              </fieldset>
+              {scopeMode === "example" && <p>Используются условные данные учебного примера.</p>}
+              {scopeMode === "scope" && <>
+                {officeOptionsStatus === "loading" && <p role="status">Загрузка областей и групп…</p>}
+                {officeOptionsStatus === "error" && <p role="status">Не удалось загрузить области и группы. Обновите страницу для повторной попытки.</p>}
+                {officeOptionsStatus === "ready" && <>
+                  <p>Выберите хотя бы область или группу.</p>
+                  <label className="field">Область<select disabled={run.status === "pending"} value={region} onChange={event => { setRegion(event.target.value); setGroup(""); setRun({status: "idle"}); }}>
+                    <option value="">Не выбрана</option>
+                    {[...new Set(offices.map(office => office.region_id))].sort().map(value => <option key={value} value={value}>{value}</option>)}
+                  </select></label>
+                  <label className="field">Группа из реестра<select disabled={run.status === "pending"} value={group} onChange={event => { setGroup(event.target.value); setRun({status: "idle"}); }}>
+                    <option value="">Не выбрана</option>
+                    {[...new Set(offices.filter(office => !region || office.region_id === region).map(office => office.group_id).filter((value): value is string => !!value))].sort().map(value => <option key={value} value={value}>{value}</option>)}
+                  </select></label>
+                </>}
                 {name === "modernization" && (region || group) && <p>Замене подлежит самая старая активная позиция выбранных ОПС на 1 января 2026 года; указанная стоимость относится к одной позиции.</p>}
                 {name === "monte-carlo" && (region || group) && <p>Каждая пара случайно выбирает архивную аварию выбранных ОПС; её длительность и оценка потерь используются совместно.</p>}
                 {name === "crisis" && (region || group) && <p>Аварии 20 января 2026 года берутся из архива, считаются одновременно поступившими; бригады, запасы и доставка условные, время пути не учитывается.</p>}
-              </>
+              </>}
               {scopedClosure ? <ClosureFields key={`${region}/${group}`} offices={scopedOffices} /> : fields.filter(field => !(name === "monte-carlo" && scope && ["repair_low", "repair_high", "loss_rate"].includes(field.name))).map((field) => (
                 <label className="field" key={field.name}>
                   {field.label}
@@ -231,6 +257,7 @@ function Scenario<Result extends Snapshot>(config: ScenarioConfig<Result>) {
             <h2 id="result-title">{resultHeading ?? "Результаты сравнения"}</h2>
             {run.status === "done" && <>
               <p id={`${name}-versions`} className="lab-details">{run.description}</p>
+              {scopeMode === "example" && <p>Учебный пример · условные данные.</p>}
               {run.result.scope && <p>Область {run.result.scope.region_id || "все доступные"} · группа {run.result.scope.group_id || "все группы"} · ОПС {run.result.scope.office_ids.length}. {run.result.selected_asset ? `Срез ${run.result.scope.as_of}; замена ${run.result.selected_asset.id}, ОПС ${run.result.selected_asset.office_id}.` : run.result.scope.incident_count != null && `Аварий${run.result.scope.event_date ? ` на ${run.result.scope.event_date}` : " в архивной выборке"} · ${run.result.scope.incident_count}.`}</p>}
               {run.content}
               <div className="lab-actions">
@@ -498,7 +525,7 @@ const slug = location.pathname.split("/").filter(Boolean).at(-1) ?? "";
 const root = createRoot(document.getElementById("root")!);
 if (Object.hasOwn(pages, slug)) {
   const page = pages[slug as ScenarioName];
-  document.title = `${page.props.title} · Энергообзор`;
+  document.title = `${page.props.title} · Post Energy Intelligence`;
   flushSync(() => root.render(page));
 } else {
   root.render(<main><p>Сценарий не найден.</p><a href="/simulation">К лаборатории сценариев</a></main>);

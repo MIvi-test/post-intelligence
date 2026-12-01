@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { PortfolioImport } from "./portfolio-import";
@@ -30,7 +30,7 @@ type Evidence = {
 };
 type Options = {
   dataset_id: string;
-  offices: {id: string; name: string; code: string; resources: string[]}[];
+  offices: {id: string; name: string; code: string; region_id: string; group_id?: string | null; resources: string[]}[];
   candidates: Candidate[];
   evidence: Evidence[];
 };
@@ -67,6 +67,40 @@ function display(value: Value | undefined) {
     (fraction ? `,${fraction}` : "")
   );
 }
+function displayPayback(value: Value | undefined) {
+  if (value == null || !Number.isFinite(Number(value))) return "Нет оценки";
+  return new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(Number(value));
+}
+function CashFlow({ result }: { result: Result }) {
+  if (result.status === "infeasible" || result.capex_rub == null || result.annual_net_savings_rub == null) return null;
+  const capex = Number(result.capex_rub);
+  const annual = Number(result.annual_net_savings_rub);
+  const months = result.horizon_months;
+  if (!Number.isFinite(capex) || !Number.isFinite(annual) || !Number.isInteger(months) || months < 1 || months > 60) return null;
+  const values = Array.from({ length: months + 1 }, (_, month) => annual * month / 12 - capex);
+  const low = Math.min(0, ...values), high = Math.max(0, ...values);
+  const span = high - low || 1;
+  const x = (month: number) => 70 + month * 650 / months;
+  const y = (value: number) => 175 - (value - low) / span * 135;
+  const money = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
+  return <section aria-labelledby="portfolio-cashflow-title">
+    <h3 id="portfolio-cashflow-title">Расчётный денежный поток</h3>
+    <p className="lab-details">Вложения учтены в начале, годовая чистая экономия распределена равномерно по месяцам. Это оценка без сезонности и дисконтирования.</p>
+    <svg className="portfolio-cashflow" viewBox="0 0 760 220" role="img" aria-labelledby="cashflow-svg-title cashflow-svg-description">
+      <title id="cashflow-svg-title">Накопленный эффект за {months} мес.</title>
+      <desc id="cashflow-svg-description">Начало: {money.format(values[0])} рублей, конец: {money.format(values[months])} рублей. Значения по месяцам доступны в таблице ниже.</desc>
+      <line x1="70" x2="720" y1={y(0)} y2={y(0)} stroke="var(--muted)" strokeDasharray="4 4" />
+      <polyline fill="none" stroke="var(--purple)" strokeWidth="3" points={values.map((value, month) => `${x(month)},${y(value)}`).join(" ")} />
+      <text x="64" y={y(0) - 5} textAnchor="end">0 ₽</text>
+      <text x="70" y="205">Начало</text>
+      <text x="720" y="205" textAnchor="end">{months} мес.</text>
+    </svg>
+    <details><summary>Значения по месяцам</summary><div className="table-wrap"><table>
+      <thead><tr><th scope="col">Месяц</th><th scope="col">Накопленный эффект, ₽</th></tr></thead>
+      <tbody>{values.map((value, month) => <tr key={month}><th scope="row">{month}</th><td>{money.format(value)}</td></tr>)}</tbody>
+    </table></div></details>
+  </section>;
+}
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
   const data = await response.json();
@@ -75,6 +109,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 const scenario = new URLSearchParams(location.search);
+const MAX_SELECTED = 200;
 
 function App() {
   const [options, setOptions] = useState<Options>();
@@ -87,10 +122,53 @@ function App() {
   const [mode, setMode] = useState("optimize");
   const [included, setIncluded] = useState<string[]>([]);
   const [required, setRequired] = useState<string[]>([]);
+  const [catalogSearch, setCatalogSearch] = useState("");
+  const [catalogResource, setCatalogResource] = useState("");
+  const [catalogSort, setCatalogSort] = useState("name");
+  const [catalogPage, setCatalogPage] = useState(0);
+  const [createDirty, setCreateDirty] = useState(false);
+  const [createError, setCreateError] = useState("");
+  const createDialog = useRef<HTMLDialogElement>(null);
   const [result, setResult] = useState<Result>();
   const [status, setStatus] = useState("Загружается каталог мероприятий…");
   const [busy, setBusy] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [refreshingCatalog, setRefreshingCatalog] = useState(false);
+  const catalogVersion = useRef(0);
+  const officeNames = new Map(options?.offices.map((office) => [office.id, `${office.name} ${office.code}`]) ?? []);
+  const search = catalogSearch.trim().toLocaleLowerCase("ru-RU");
+  const visibleCandidates = options?.candidates.filter((item) =>
+    (!catalogResource || item.resource === catalogResource) &&
+    (!search || `${item.title} ${item.office_id} ${officeNames.get(item.office_id) ?? ""}`.toLocaleLowerCase("ru-RU").includes(search)),
+  ).sort((a, b) => {
+    function sortValue(item: Candidate): number | null {
+      const capex = item.capex_rub == null ? NaN : Number(item.capex_rub);
+      const annual = item.annual_net_savings_rub == null ? NaN : Number(item.annual_net_savings_rub);
+      const value = catalogSort === "capex" ? capex : catalogSort === "savings" ? annual : annual > 0 ? capex * 12 / annual : NaN;
+      return Number.isFinite(value) ? value : null;
+    }
+    if (catalogSort !== "name") {
+      const left = sortValue(a), right = sortValue(b);
+      if (left === null || right === null) {
+        if (left !== right) return left === null ? 1 : -1;
+      } else if (left !== right) return catalogSort === "savings" ? right - left : left - right;
+    }
+    return a.title.localeCompare(b.title, "ru") || a.id.localeCompare(b.id);
+  }) ?? [];
+  const pageSize = 25;
+  const pageCount = Math.max(1, Math.ceil(visibleCandidates.length / pageSize));
+  const page = Math.min(catalogPage, pageCount - 1);
+  const pageCandidates = visibleCandidates.slice(page * pageSize, (page + 1) * pageSize);
+  useEffect(() => { setCatalogPage(0); }, [catalogSearch, catalogResource, catalogSort]);
+
+  function closeCreate() {
+    if (busy) return;
+    if (createDirty && !window.confirm("Отменить несохранённые изменения?")) return;
+    createDialog.current?.querySelector("form")?.reset();
+    createDialog.current?.close();
+    setCreateDirty(false);
+    setCreateError("");
+  }
   useEffect(() => {
     const controller = new AbortController();
     request<Options>("/api/demo/savings-portfolio/options", {
@@ -99,12 +177,19 @@ function App() {
       .then((data) => {
         setOptions(data);
         const linkedOffice = scenario.get("office_id");
+        const regions = scenario.getAll("region");
+        const group = scenario.get("group");
+        const resource = scenario.get("resource");
+        const scope = new Set(data.offices.filter((office) =>
+          (!linkedOffice || office.id === linkedOffice) &&
+          (!regions.length || regions.includes(office.region_id)) &&
+          (!group || office.group_id === group),
+        ).map((office) => office.id));
+        const scopedCandidates = data.candidates.filter((item) => scope.has(item.office_id) && (!resource || item.resource === resource));
         setIncluded(
-          data.candidates
-            .filter((item) => !linkedOffice || item.office_id === linkedOffice)
-            .slice(0, 200).map((item) => item.id),
+          scopedCandidates.slice(0, MAX_SELECTED).map((item) => item.id),
         );
-        setStatus(`Каталог загружен · Набор данных ${data.dataset_id}`);
+        setStatus(`Каталог загружен · Набор данных ${data.dataset_id}${scopedCandidates.length > 200 ? ` · Для расчёта выбраны первые 200 из ${scopedCandidates.length} мероприятий; уточните выбор.` : ""}`);
       })
       .catch((error) => {
         if (!controller.signal.aborted) {
@@ -133,6 +218,7 @@ function App() {
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
+    const version = catalogVersion.current;
     setBusy(true);
     setResult(undefined);
     setStatus("Идёт расчёт…");
@@ -148,10 +234,12 @@ function App() {
           required_ids: required,
         }),
       });
-      setResult(data);
-      setStatus("Расчёт завершён.");
+      if (version === catalogVersion.current) {
+        setResult(data);
+        setStatus("Расчёт завершён.");
+      }
     } catch (error) {
-      setStatus(
+      if (version === catalogVersion.current) setStatus(
         error instanceof Error
           ? error.message
           : "Не удалось получить результат.",
@@ -198,8 +286,8 @@ function App() {
             <span></span>
           </div>
           <div>
-            <strong>Энергообзор</strong>
-            <span>Почтовая сеть</span>
+            <strong>Post Energy Intelligence</strong>
+            <span>Управление эффективностью почтовой сети</span>
           </div>
         </div>
         <nav className="rail-nav" aria-label="Разделы">
@@ -242,15 +330,29 @@ function App() {
             <span className="source-pill">Демонстрационные данные</span>
           </section>
           <section className="card lab-card">
-            {options && <PortfolioImport datasetId={options.dataset_id} offices={options.offices} onComplete={() => { void request<Options>("/api/demo/savings-portfolio/options").then(data => {setOptions(data); setResult(undefined); setStatus("Каталог обновлён после импорта.");}); }} />}
+            {options && <PortfolioImport datasetId={options.dataset_id} offices={options.offices} onComplete={() => {
+              catalogVersion.current += 1;
+              setRefreshingCatalog(true);
+              setResult(undefined);
+              setStatus("Обновляем каталог после импорта…");
+              void request<Options>("/api/demo/savings-portfolio/options").then(data => {
+                setOptions(data);
+                setStatus("Каталог обновлён. Новые мероприятия добавлены в каталог; отметьте нужные для расчёта.");
+              }).catch(() => setStatus("Импорт сохранён, но обновить каталог не удалось. Обновите страницу.")).finally(() => setRefreshingCatalog(false));
+            }} />}
             <h2>Параметры портфеля</h2>
             <p className="lab-details">
               Оптимизация выбирает набор с максимальной экономией за горизонт за
               вычетом вложений. Ручной режим проверяет весь отмеченный набор.
               Меры по одному ОПС и ресурсу требуют совместной оценки эффекта.
             </p>
-            {options && <details><summary>Добавить мероприятие в мой каталог</summary>
-              <form className="lab-form" onSubmit={async (event) => {
+            {options && <><div className="lab-actions"><button type="button" className="button button-primary" onClick={() => {
+              setCreateDirty(false); setCreateError(""); createDialog.current?.showModal();
+            }}>Добавить мероприятие</button></div>
+              <dialog ref={createDialog} className="portfolio-dialog" aria-labelledby="portfolio-create-title" onCancel={(event) => { event.preventDefault(); closeCreate(); }}>
+              <h2 id="portfolio-create-title">Добавить мероприятие</h2>
+              <p>Ручная оценка для выбранного отделения; экономия является прогнозом.</p>
+              <form className="lab-form" onChange={() => setCreateDirty(true)} onSubmit={async (event) => {
                 event.preventDefault();
                 const form = event.currentTarget;
                 const data = new FormData(event.currentTarget);
@@ -258,25 +360,29 @@ function App() {
                 const item = {title: field("title"), office_id: field("office_id"),
                   resource: field("resource"), capex_rub: field("capex_rub"), annual_net_savings_rub: field("annual_net_savings_rub")};
                 setBusy(true);
+                setCreateError("");
                 try {
                   const saved = await request<Candidate>("/api/demo/savings-portfolio/measures", {
                     method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(item),
                   });
                   setResult(undefined);
                   setOptions({...options, candidates: [...options.candidates, saved]});
-                  setIncluded(current => current.length < 200 ? [...current, saved.id] : current);
-                  setStatus("Мероприятие сохранено в вашем каталоге."); form.reset();
+                  setIncluded(current => current.length < MAX_SELECTED ? [...current, saved.id] : current);
+                  setStatus(included.length < MAX_SELECTED ? "Мероприятие сохранено и выбрано для расчёта." : "Мероприятие сохранено. Чтобы добавить его в расчёт, сначала снимите выбор с другой позиции: предел — 200."); form.reset();
+                  setCreateDirty(false); createDialog.current?.close();
                 } catch (error) {
-                  setStatus(error instanceof Error ? error.message : "Не удалось сохранить мероприятие.");
+                  setCreateError(error instanceof Error ? error.message : "Не удалось сохранить мероприятие.");
                 } finally { setBusy(false); }
               }}>
                 <label className="field">Название<input name="title" required maxLength={160} /></label>
                 <label className="field">ОПС<select name="office_id" required>{options.offices.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
                 <label className="field">Ресурс<select name="resource">{Object.entries(resources).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select></label>
                 <label className="field">Вложения, ₽<input name="capex_rub" type="number" min="0" max="1000000000" step="0.01" required /></label>
-                <label className="field">Чистая экономия, ₽/год<input name="annual_net_savings_rub" type="number" min="0" max="1000000000" step="0.01" required /></label>
-                <button className="button button-subtle" disabled={busy}>Сохранить мероприятие</button>
-              </form></details>}
+                <label className="field">Чистая экономия, ₽/год<input name="annual_net_savings_rub" type="number" min="-1000000000" max="1000000000" step="0.01" required /><small>Отрицательное значение означает дополнительные расходы.</small></label>
+                {createError && <p role="alert">{createError}</p>}
+                <div className="portfolio-dialog-actions"><button className="button button-primary" disabled={busy}>Сохранить мероприятие</button>
+                  <button type="button" className="button button-subtle" disabled={busy} onClick={closeCreate}>Отмена</button></div>
+              </form></dialog></>}
             <form onSubmit={submit}>
               <fieldset
                 disabled={busy}
@@ -330,6 +436,29 @@ function App() {
                 <h3 className="lab-subheading" id="catalog-title">
                   Каталог мероприятий
                 </h3>
+                {(scenario.has("office_id") || scenario.has("region") || scenario.has("group") || scenario.has("resource")) && <p>При переходе для расчёта предварительно выбраны мероприятия в переданной области и по выбранному ресурсу. Можно изменить выбор вручную.</p>}
+                <div className="lab-form">
+                  <label className="field">Поиск мероприятия или отделения
+                    <input type="search" value={catalogSearch} onChange={(event) => setCatalogSearch(event.target.value)} placeholder="Название, код или ОПС" />
+                  </label>
+                  <label className="field">Ресурс
+                    <select value={catalogResource} onChange={(event) => setCatalogResource(event.target.value)}>
+                      <option value="">Все ресурсы</option>
+                      {Array.from(new Set(options?.candidates.map((item) => item.resource) ?? [])).sort().map((resource) =>
+                        <option key={resource} value={resource}>{resources[resource] ?? resource}</option>)}
+                    </select>
+                  </label>
+                  <label className="field">Сортировка
+                    <select value={catalogSort} onChange={(event) => setCatalogSort(event.target.value)}>
+                      <option value="name">По названию</option>
+                      <option value="capex">Вложения: сначала меньше</option>
+                      <option value="savings">Экономия: сначала больше</option>
+                      <option value="payback">Окупаемость: сначала быстрее</option>
+                    </select>
+                  </label>
+                  <button type="button" className="button button-subtle" onClick={() => { setCatalogSearch(""); setCatalogResource(""); }}>Сбросить фильтры</button>
+                </div>
+                {options && <p role="status">Показано {visibleCandidates.length} из {options.candidates.length}. Выбрано для расчёта: {included.length} из {MAX_SELECTED} возможных, включая скрытые фильтром.</p>}
                 <div
                   className="table-wrap lab-table"
                   tabIndex={0}
@@ -343,24 +472,28 @@ function App() {
                         <th scope="col">Ресурс</th>
                         <th scope="col">Вложения, ₽</th>
                         <th scope="col">Чистая экономия, ₽/год</th>
+                        <th scope="col">Окупаемость, мес.</th>
                         <th scope="col">Учитывать</th>
                         <th scope="col">Обязательное</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {options?.candidates.length ? (
-                        options.candidates.map((item) => (
+                      {visibleCandidates.length ? (
+                        pageCandidates.map((item) => (
                           <tr key={item.id}>
                             <th scope="row">{item.title}</th>
                             <td>{item.office_id}</td>
                             <td>{resources[item.resource] ?? item.resource}</td>
                             <td>{display(item.capex_rub)}</td>
                             <td>{display(item.annual_net_savings_rub)}</td>
+                            <td>{item.capex_rub != null && item.annual_net_savings_rub != null && Number(item.annual_net_savings_rub) > 0 ? displayPayback(Number(item.capex_rub) * 12 / Number(item.annual_net_savings_rub)) : "Нет оценки"}</td>
                             <td>
                               <input
                                 type="checkbox"
                                 aria-label={`Учитывать — ${item.title}, ${item.office_id}`}
                                 checked={included.includes(item.id)}
+                                disabled={!included.includes(item.id) && included.length >= MAX_SELECTED}
+                                title={!included.includes(item.id) && included.length >= MAX_SELECTED ? "Снимите выбор с другой позиции: предел — 200" : undefined}
                                 onChange={(e) =>
                                   include(item.id, e.target.checked)
                                 }
@@ -386,9 +519,9 @@ function App() {
                         ))
                       ) : (
                         <tr>
-                          <td colSpan={7}>
+                          <td colSpan={8}>
                             {options
-                              ? "Нет доступных мероприятий."
+                              ? options.candidates.length ? "Нет мероприятий по выбранным фильтрам." : "Нет доступных мероприятий."
                               : "Загрузка…"}
                           </td>
                         </tr>
@@ -396,11 +529,16 @@ function App() {
                     </tbody>
                   </table>
                 </div>
+                {visibleCandidates.length > pageSize && <nav className="lab-actions" aria-label="Страницы каталога">
+                  <button type="button" className="button button-subtle" disabled={page === 0} onClick={() => setCatalogPage(page - 1)}>Назад</button>
+                  <span>Страница {page + 1} из {pageCount}</span>
+                  <button type="button" className="button button-subtle" disabled={page + 1 >= pageCount} onClick={() => setCatalogPage(page + 1)}>Вперёд</button>
+                </nav>}
                 <div className="lab-actions">
                   <button
                     className="button button-primary"
                     type="submit"
-                    disabled={!options?.candidates.length}
+                    disabled={!options?.candidates.length || refreshingCatalog}
                   >
                     Рассчитать портфель
                   </button>
@@ -426,10 +564,10 @@ function App() {
                     ? "Ручной набор допустим."
                     : result.status === "feasible" ? "Найден допустимый портфель." : "Оптимальный портфель рассчитан."}
               </p>
-              <p className="lab-details">
+              <details className="lab-details"><summary>Как рассчитано</summary><p>
                 Модель {result.model_version} · {result.optimization ? "Результат оптимизации" : "Проверено наборов"}{" "}
                 {result.optimization ? (result.optimization.optimal ? "Оптимум доказан" : `Допустимый план, верхняя оценка ${display(result.optimization.upper_bound_rub)} ₽`) : display(result.checked_combinations)}
-              </p>
+              </p></details>
               <div
                 className="table-wrap lab-table"
                 tabIndex={0}
@@ -446,12 +584,13 @@ function App() {
                     {metrics.map(([label, value]) => (
                       <tr key={label}>
                         <th scope="row">{label}</th>
-                        <td>{display(value)}</td>
+                        <td>{label === "Простая окупаемость, мес." ? displayPayback(value) : display(value)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
+              <CashFlow result={result} />
               <h3 className="lab-subheading" id="selected-title">
                 Выбранные мероприятия
               </h3>
@@ -468,6 +607,7 @@ function App() {
                       <th scope="col">Вложения, ₽</th>
                       <th scope="col">Чистая экономия, ₽/год</th>
                       <th scope="col">Статус</th>
+                      <th scope="col">Действие</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -479,11 +619,15 @@ function App() {
                           <td>{display(item.capex_rub)}</td>
                           <td>{display(item.annual_net_savings_rub)}</td>
                           <td>{item.required ? "Обязательное" : "Выбрано"}</td>
+                          <td><a href={`/operations?${new URLSearchParams({ office_id: item.office_id,
+                            portfolio_title: item.title,
+                            portfolio_context: `Мера портфеля ${item.id}; ресурс: ${resources[item.resource] ?? item.resource}; вложения: ${display(item.capex_rub)} ₽; ожидаемая чистая экономия: ${display(item.annual_net_savings_rub)} ₽/год (оценка).`,
+                          })}`}>Подготовить работу</a></td>
                         </tr>
                       ))
                     ) : (
                       <tr>
-                        <td colSpan={5}>Нет выбранных мероприятий.</td>
+                        <td colSpan={6}>Нет выбранных мероприятий.</td>
                       </tr>
                     )}
                   </tbody>

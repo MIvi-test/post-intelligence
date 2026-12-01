@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { SearchableSelect } from "./entity-search";
+import { addDays } from "./operations-api";
 
 const resources = {
   electricity: "Электричество",
@@ -83,6 +84,13 @@ function isDate(value: string | null): value is string {
   );
 }
 
+function showPeriod(start: string, endExclusive: string) {
+  if (!isDate(start) || !isDate(endExclusive) || start >= endExclusive) return `${start} — ${endExclusive}`;
+  const last = addDays(endExclusive, -1);
+  const date = (value: string) => new Intl.DateTimeFormat("ru-RU", { timeZone: "UTC" }).format(new Date(`${value}T12:00:00Z`));
+  return start === last ? date(start) : `${date(start)} — ${date(last)}`;
+}
+
 function initialSelection(options: Options): Selection {
   const params = new URLSearchParams(location.search);
   const office = options.offices.find(
@@ -158,8 +166,7 @@ function RecommendationCard({
       {episode && reading && (
         <>
           <p>
-            {episode.period.start} — {episode.period.end_exclusive} (конец не
-            включается)
+            {showPeriod(episode.period.start, episode.period.end_exclusive)}
           </p>
           <p>
             Расход {value(reading.quantity)} · база {value(reading.baseline)} ·
@@ -225,7 +232,7 @@ function Anomalies() {
   useEffect(() => {
     if (!selection.office_id) return;
     if (!isDate(selection.start) || !isDate(selection.end) || selection.start >= selection.end) {
-      setStatus("Выберите начало и конец периода. Конец должен быть позже начала.");
+      setStatus("Выберите корректный период: конечная дата не может быть раньше начальной.");
       setBusy(false);
       return;
     }
@@ -340,14 +347,14 @@ function Anomalies() {
             />
           </label>
           <label className="field">
-            Конец периода (не включается)
+            По дату включительно
             <input
               type="date"
               name="end"
               required
-              value={selection.end}
+              value={isDate(selection.end) ? addDays(selection.end, -1) : ""}
               onChange={(event) =>
-                updateSelection("end", event.target.value)
+                updateSelection("end", isDate(event.target.value) ? addDays(event.target.value, 1) : "")
               }
             />
           </label>

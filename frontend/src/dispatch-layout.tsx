@@ -9,7 +9,7 @@ export function DispatchLayout({ title, description, lab, children }: {
     <aside className="rail">
       <div className="identity">
         <div className="identity-mark" aria-hidden="true"><span /><span /><span /></div>
-        <div><strong>Энергообзор</strong><span>Почтовая сеть</span></div>
+        <div><strong>Post Energy Intelligence</strong><span>Управление эффективностью почтовой сети</span></div>
       </div>
       <nav className="rail-nav" aria-label="Разделы">
         <a href="/">Обзор</a>

@@ -24,6 +24,12 @@ MAX_ROWS = 1200
 PILOT_PATH = Path(__file__).resolve().parents[1] / "dataset" / "geography" / "veliky-novgorod.csv"
 PILOT_SOURCE = {"label": "OpenStreetMap · Великий Новгород", "url": "https://www.openstreetmap.org/copyright",
                 "as_of": "2026-11-30"}
+ADDITIONAL_PATH = PILOT_PATH.with_name("veliky-novgorod-additional.csv")
+ADDITIONAL_SOURCE = {**PILOT_SOURCE, "as_of": "2026-12-01"}
+NOVGOROD_SNAPSHOTS = {
+    "veliky-novgorod": (PILOT_PATH, PILOT_SOURCE),
+    "veliky-novgorod-additional": (ADDITIONAL_PATH, ADDITIONAL_SOURCE),
+}
 
 
 def _address_key(address):
@@ -31,18 +37,21 @@ def _address_key(address):
 
 
 def known_coordinates(address, region_id):
-    """Resolve an exact address using the attributed local pilot snapshot."""
+    """Resolve an exact address using the attributed local snapshots."""
     if not isinstance(address, str) or not address.strip() or len(address) > 360:
         return None
     address_key = _address_key(address)
-    if not PILOT_PATH.is_file():
-        return None
-    with PILOT_PATH.open(encoding="utf-8-sig", newline="") as source:
-        matches = [row for row in csv.DictReader(source)
-                   if row["region_id"] == region_id and _address_key(row["address_label"]) == address_key]
+    matches = []
+    for path, provenance in NOVGOROD_SNAPSHOTS.values():
+        if not path.is_file():
+            continue
+        with path.open(encoding="utf-8-sig", newline="") as source:
+            matches.extend({"lat": row["lat"], "lon": row["lon"], "source": provenance.copy()}
+                           for row in csv.DictReader(source)
+                           if row["region_id"] == region_id and _address_key(row["address_label"]) == address_key)
     if len(matches) != 1:
         return None
-    return {"lat": matches[0]["lat"], "lon": matches[0]["lon"], "source": PILOT_SOURCE.copy()}
+    return matches[0]
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -183,6 +192,15 @@ class GeographyImport:
         self.registry = registry
         self._key = token_bytes(32)
 
+    def seed_demo(self):
+        """Load the bundled real locations without overwriting existing cards."""
+        with self.registry.transaction():
+            for path, source in NOVGOROD_SNAPSHOTS.values():
+                rows = _rows(path.read_text(encoding="utf-8-sig"))
+                for public, _, data in _propose(self.registry, rows, source):
+                    if public["action"] == "create":
+                        self.registry.create(data, "seed:novgorod-geography", geography_source=source)
+
     def address_token(self, address, region_id, candidate, actor):
         data = json.dumps([_address_key(address), region_id, actor, candidate], ensure_ascii=False).encode()
         return base64.urlsafe_b64encode(data).decode() + "." + hmac.new(self._key, data, sha256).hexdigest()
@@ -220,10 +238,12 @@ class GeographyImport:
 
     def run(self, payload, actor, *, confirm=False):
         if "pilot" in payload:
-            if payload["pilot"] != "veliky-novgorod" or {"csv", "source"} & payload.keys():
-                raise ValueError("Выберите пилот Великого Новгорода или загрузите свой CSV с источником.")
-            rows = _rows(PILOT_PATH.read_text(encoding="utf-8-sig"))
-            source = PILOT_SOURCE.copy()
+            pilot = payload["pilot"]
+            if not isinstance(pilot, str) or pilot not in NOVGOROD_SNAPSHOTS or {"csv", "source"} & payload.keys():
+                raise ValueError("Выберите набор ОПС Великого Новгорода или загрузите свой CSV с источником.")
+            path, source = NOVGOROD_SNAPSHOTS[pilot]
+            rows = _rows(path.read_text(encoding="utf-8-sig"))
+            source = source.copy()
         else:
             rows = _rows(payload.get("csv"))
             source = _source(payload.get("source"))

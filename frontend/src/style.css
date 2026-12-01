@@ -61,6 +61,18 @@ ul.map-legend {
   gap: 0.65rem;
   min-width: 0;
 }
+.map-layer-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.6rem 1rem;
+}
+.map-layer-controls .check-label {
+  min-height: 2.5rem;
+}
+.map-layer-note {
+  color: var(--muted);
+}
 .map-frame:fullscreen {
   display: flex;
   flex-direction: column;

@@ -32,6 +32,8 @@ from demo.copilot_model import CopilotModel
 from demo.energy_web import MAX_BODY, PUBLIC_PATHS, REQUEST_ACTOR, SESSION_COOKIE, STATIC_FILES, STATIC_ROOT, WebDemo
 from demo.energy_workflow import _encode
 from demo.financial_screen import build_financial_screen, calculate_archive_costs
+from demo.geography import ADDITIONAL_PATH, PILOT_PATH
+from demo.map_layers import ArchiveResourceLayer, infrastructure_layers
 from demo.metrics import Metrics
 from demo.office_registry import OfficeConflict
 from demo.operations import WorkConflict
@@ -116,6 +118,7 @@ def create_app(web, public_origin=None, *, metrics=None):
     # The domain uses one connection per store and mutable preview state.
     # Serialize domain calls on this instance, including each multi-store operation.
     guard = anyio.Lock()
+    map_layer_limiter = anyio.CapacityLimiter(1)
     financial_limiter = anyio.CapacityLimiter(1)
     financial_costs = lru_cache(maxsize=8)(partial(calculate_archive_costs, web.archive))
     financial_report = partial(build_financial_screen, web.archive, load_costs=financial_costs)
@@ -191,14 +194,17 @@ def create_app(web, public_origin=None, *, metrics=None):
 
     log = logging.getLogger("uvicorn.error")
     policies = dict(_POLICIES)
-    image_sources = "'self' blob:"
+    image_sources = "'self' blob: data:"
     if web.road_routing.tile_origin:
         image_sources += f" {web.road_routing.tile_origin}"
-    policies["Content-Security-Policy"] += f"; img-src {image_sources}"
+    policies["Content-Security-Policy"] += f"; img-src {image_sources}; worker-src 'self'"
     frontend = STATIC_ROOT.parents[1] / "frontend" / "dist"
     assets = frontend / "assets"
     if assets.is_dir():
         api.mount("/frontend-assets/assets", StaticFiles(directory=assets), name="frontend-assets")
+    map_data = STATIC_ROOT / "map-data"
+    if map_data.is_dir():
+        api.mount("/map-data", StaticFiles(directory=map_data), name="map-data")
 
     @api.middleware("http")
     async def apply_policies(request, call_next):
@@ -212,6 +218,10 @@ def create_app(web, public_origin=None, *, metrics=None):
                 response = _reject(403, "Используйте настроенный адрес сервера.")
             for key, value in policies.items():
                 response.headers[key] = value
+            if request.url.path.startswith("/map-data/") and response.status_code in (200, 206, 304):
+                response.headers["Cache-Control"] = "public, max-age=3600"
+                if request.url.path.endswith((".pmtiles", ".pbf")):
+                    response.headers["Content-Type"] = "application/octet-stream"
             status = response.status_code
             return response
         finally:
@@ -461,10 +471,10 @@ def create_app(web, public_origin=None, *, metrics=None):
             page, media_type=content_type,
         ), public=path in PUBLIC_PATHS)
 
-    pilot = STATIC_ROOT.parents[1] / "dataset" / "geography" / "veliky-novgorod.csv"
-    add("/geography/pilot.csv", "GET", lambda _: FileResponse(
-        pilot, media_type="text/csv", filename=pilot.name,
-    ))
+    for route, snapshot in (("/geography/pilot.csv", PILOT_PATH), ("/geography/novgorod-additional.csv", ADDITIONAL_PATH)):
+        add(route, "GET", lambda _, snapshot=snapshot: FileResponse(
+            snapshot, media_type="text/csv", filename=snapshot.name,
+        ))
     examples = STATIC_ROOT.parents[1] / "examples" / "import"
     for data_type in ("readings", "measures"):
         for extension, media_type in (("csv", "text/csv"), ("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")):
@@ -502,6 +512,26 @@ def create_app(web, public_origin=None, *, metrics=None):
         return _binary(web.sample(request.path_params["token"]).encode(),
                        "text/csv; charset=utf-8", "example-readings.csv")
 
+    async def finish_map_layer(request, _, layer):
+        if not isinstance(layer, ArchiveResourceLayer):
+            return _json(layer)
+        try:
+            result = await anyio.to_thread.run_sync(layer.calculate, web, limiter=map_layer_limiter)
+        except (TypeError, ValueError, OSError, csv.Error, DecimalException, OverflowError) as error:
+            return _reject(400, str(error))
+        except DatabaseError:
+            return _json(_NOT_READY, 503)
+
+        def recheck(r):
+            current = infrastructure_layers(web, _query(r))
+            if current.result["values"].keys() != result["values"].keys():
+                raise PermissionError("Область доступа изменилась. Обновите карту.")
+            return result
+
+        async with guard:
+            return await anyio.to_thread.run_sync(dispatch, request, recheck, None, False)
+
+    add("/api/map/layers", "GET", lambda r: infrastructure_layers(web, _query(r)), after=finish_map_layer)
     add("/api/session", "GET", lambda _: web.session(), public=True)
     for path, handler in {
         "/api/office-passport": lambda r: web.office_passport(_param(r, "office_id")),
@@ -520,6 +550,7 @@ def create_app(web, public_origin=None, *, metrics=None):
         "/api/demo/savings-portfolio/options": lambda _: web.savings_portfolio_options(),
         "/api/operations/offices": lambda _: web.operations_offices(),
         "/api/incidents": lambda r: web.incidents.list(_query(r)),
+        "/api/incidents/archive": lambda _: web.incidents.archive_list(),
         "/api/automation": lambda r: web.automation.list(_query(r)),
         "/api/automation/{rule_id}": lambda r: web.automation.details(r.path_params["rule_id"]),
         "/api/operations": lambda r: web.work_list(_query(r)),
@@ -572,7 +603,8 @@ def create_app(web, public_origin=None, *, metrics=None):
         "/api/automation/save": web.automation.save, "/api/automation/status": web.automation.set_status,
         "/api/automation/preview": web.automation.preview, "/api/automation/execute": web.automation.execute,
         "/api/operations/template": web.create_template, "/api/operations/template/update": web.update_template,
-        "/api/operations/generate": web.generate_work, "/api/access/users": web.create_user,
+        "/api/operations/generate": web.generate_work,
+        "/api/operations/generate/preview": web.preview_generated_work, "/api/access/users": web.create_user,
         "/api/demo/navigation": web.navigation_compare, "/api/demo/savings-portfolio": web.savings_portfolio,
         "/api/demo/savings-portfolio/measures": web.save_portfolio_measure,
         "/api/demo/savings-portfolio/import/preview": web.preview_portfolio_import,

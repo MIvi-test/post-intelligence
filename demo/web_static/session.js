@@ -104,8 +104,6 @@ function navigationControls(rail, nav) {
   const backdrop = document.createElement("div");
   const tooltip = document.createElement("span");
   const identity = rail.querySelector(".identity");
-  const mark = identity?.querySelector(".identity-mark");
-  if (mark) mark.textContent = "PEI";
   const brand = identity?.querySelector("strong");
   if (brand) brand.textContent = "Post Energy Intelligence";
   const subtitle = identity?.querySelector("div:not(.identity-mark) > span");

@@ -1580,6 +1580,7 @@ paths:
                 office_id: {type: string}
                 start: {type: string, format: date}
                 end: {type: string, format: date}
+                token: {type: string, description: Токен проверенного списка работ}
               required:
                 - office_id
                 - start
@@ -1594,8 +1595,40 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/operations/generate/preview:
+    post:
+      tags: [Эксплуатация]
+      operationId: previewGeneratedWork
+      summary: Получить список новых работ по шаблонам
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                office_id: {type: string}
+                start: {type: string, format: date}
+                end: {type: string, format: date}
+              required: [office_id, start, end]
+      responses:
+        '200':
+          description: Список новых работ без изменений календаря
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [works, count, token]
+                properties:
+                  works: {type: array, items: {type: object}}
+                  count: {type: integer, minimum: 0}
+                  token: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /api/operations/notifications:
     get:
       tags:
@@ -1795,7 +1828,68 @@ paths:
                   routing_enabled: {type: boolean}
                   can_import: {type: boolean}
                   tile_url: {type: [string, 'null']}
+                  tile_error: {type: [string, 'null']}
                   dataset: {type: [string, 'null']}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/map/layers:
+    get:
+      tags: [Карта]
+      operationId: getInfrastructureMapLayer
+      summary: Получить показатели слоя для доступных отделений
+      parameters:
+        - in: query
+          name: mode
+          schema: {type: string, enum: [registry, archive], default: registry}
+        - in: query
+          name: layer
+          schema: {type: string, enum: [energy, overuse, risk, incidents, overdue, weather, crews, losses], default: energy}
+        - in: query
+          name: resource
+          schema: {type: string, enum: [electricity, heat, water, gas], default: electricity}
+        - in: query
+          name: region
+          schema: {type: array, items: {type: string}}
+          style: form
+          explode: true
+        - in: query
+          name: as_of
+          description: Дата среза для демоархива. Рабочий режим использует текущую дату.
+          schema: {type: string, format: date}
+      responses:
+        '200':
+          description: Значения по идентификаторам доступных отделений и базы бригад. Null означает отсутствие показателя.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [layer, resource, source, unit, as_of, start, end_exclusive, values, crews, note]
+                properties:
+                  layer: {type: string}
+                  resource: {type: string}
+                  source: {type: string, enum: [registry, archive]}
+                  unit: {type: [string, 'null']}
+                  as_of: {type: string, format: date}
+                  start: {type: [string, 'null'], format: date}
+                  end_exclusive: {type: [string, 'null'], format: date}
+                  values:
+                    type: object
+                    additionalProperties: {type: [number, 'null']}
+                  crews:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, office_id, region_id, lat, lon]
+                      properties:
+                        id: {type: string}
+                        name: {type: string}
+                        office_id: {type: [string, 'null']}
+                        region_id: {type: string}
+                        lat: {type: number}
+                        lon: {type: number}
+                  note: {type: [string, 'null']}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '503': {$ref: '#/components/responses/Unavailable'}
@@ -2651,7 +2745,7 @@ components:
     GeographyImportInput:
       type: object
       properties:
-        pilot: {type: string, const: veliky-novgorod}
+        pilot: {type: string, enum: [veliky-novgorod, veliky-novgorod-additional]}
         csv: {type: string, description: CSV в UTF-8 до 512 КиБ и 1200 строк.}
         source: {$ref: '#/components/schemas/GeographySource'}
         token: {type: string, pattern: '^[a-f0-9]{64}$'}

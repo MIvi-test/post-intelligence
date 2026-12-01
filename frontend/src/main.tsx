@@ -7,6 +7,8 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import "./style.css";
 import { SearchableSelect } from "./entity-search";
+import { InfrastructureGeography, type MapScope } from "./infrastructure-geography";
+import { LoadableGeographicMap } from "./map-preview";
 
 type Item = {
   id: string;
@@ -98,8 +100,11 @@ type Roads = {
   routing_enabled: boolean;
   can_import: boolean;
   tile_url: string | null;
+  tile_error?: string | null;
   dataset: string | null;
 };
+const emptyRoadPoints: RoadOffice[] = [];
+const roadPageSize = 50;
 type Route = {
   office_ids: string[];
   minutes: number;
@@ -309,6 +314,22 @@ function RoadMap({
   }, []);
   useEffect(() => {
     const map = mapRef.current;
+    if (!map) return;
+    const bounds = L.latLngBounds(
+      roads.offices.map((o) => [o.lat, o.lon] as L.LatLngTuple),
+    );
+    if (route)
+      route.geometry.coordinates.forEach(([lon, lat]) =>
+        bounds.extend([lat, lon]),
+      );
+    if (bounds.isValid()) {
+      map.fitBounds(bounds, { padding: [25, 25], maxZoom: 13 });
+    } else {
+      map.setView([61, 90], 3);
+    }
+  }, [roads, route]);
+  useEffect(() => {
+    const map = mapRef.current;
     if (!map || !roads.tile_url) return;
     setTileError(false);
     const tiles = L.tileLayer(roads.tile_url, {
@@ -322,19 +343,6 @@ function RoadMap({
       tiles.remove();
     };
   }, [roads.tile_url]);
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    const bounds = L.latLngBounds(
-      roads.offices.map((o) => [o.lat, o.lon] as L.LatLngTuple),
-    );
-    if (route)
-      route.geometry.coordinates.forEach(([lon, lat]) =>
-        bounds.extend([lat, lon]),
-      );
-    if (bounds.isValid())
-      map.fitBounds(bounds, { padding: [25, 25], maxZoom: 13 });
-  }, [roads, route]);
   useEffect(() => {
     const map = mapRef.current;
     const group = points.current;
@@ -448,6 +456,7 @@ function App() {
     ),
     [overviewRetry, setOverviewRetry] = useState(0),
     [roadRetry, setRoadRetry] = useState(0),
+    [roadScope, setRoadScope] = useState<MapScope>(params.get("scope") === "archive" ? "archive" : "registry"),
     [detailStatus, setDetailStatus] = useState(""),
     [showComparison, setShowComparison] = useState(false),
     [roads, setRoads] = useState<Roads | null>(null),
@@ -465,6 +474,9 @@ function App() {
     [routing, setRouting] = useState(false);
   const officeRequest = useRef(0);
   const viewport = useAnalyticViewport();
+  const [useAnalyticFallback, setUseAnalyticFallback] = useState(false);
+  const [analyticMapError, setAnalyticMapError] = useState("");
+  const [analyticMapAttempt, setAnalyticMapAttempt] = useState(0);
   const { zoom, changeZoom } = viewport;
   const overuse = layer === "overuse" && overuseData?.resource === resource ? overuseData : null;
   const initialSelection = useRef(true);
@@ -495,6 +507,7 @@ function App() {
           const initialRegion = d.regions.find(
             (entry) => entry.id === initialOffice?.region_id,
           );
+          if (initialOffice && officeId && defaultMapMode && !params.has("scope")) setRoadScope("archive");
           if (initialRegion && initialOffice) {
             setRegionIds([initialRegion.id]);
             setSelectedOffices([initialOffice.id]);
@@ -556,27 +569,21 @@ function App() {
           if (initialRoadRegion.current) {
             initialRoadRegion.current = false;
             const officeRegion = d.offices.find((office) => office.id === officeId)?.region_id;
-            const availableRegions = new Set(d.offices.map((office) => office.region_id));
-            const initialRegion = requestedRoadRegion
-              ? requestedRoadRegion
-              : officeRegion || (availableRegions.has("RU-NGR") ? "RU-NGR" : "");
+            const initialRegion = requestedRoadRegion || officeRegion;
             if (initialRegion) setRoadRegionsSelected([initialRegion]);
-            if (defaultMapMode && (!d.offices.length || (officeId && !officeRegion))) setMode("analytics");
           }
           setRoadStatus(
             !d.offices.length
               ? "Реальные координаты отделений не загружены."
               : !d.routing_enabled
-                ? "Дорожные маршруты сейчас недоступны. Можно выбрать отделения в списке или на карте."
+                ? "Дорожные маршруты недоступны. Локальный сервис OSRM не настроен."
                 : "",
           );
         }
       })
-      .catch(() => {
+      .catch((cause) => {
         if (!request.signal.aborted)
-          setRoadStatus(
-            "Не удалось загрузить дорожную карту. Попробуйте ещё раз.",
-          );
+          setRoadStatus(`Не удалось загрузить рабочие координаты. ${(cause as Error).message}`);
       });
     setRegistryFailed(false);
     registryOffices(request.signal)
@@ -714,18 +721,37 @@ function App() {
             : `${n(m.estimated_cost_rub, 2)} ₽`,
         ]
       : ["Нет данных", "Нет данных", "Нет данных", "Нет данных"];
+  const maxExcess = Math.max(0, ...visibleOffices.map((point) => Number(overuse?.offices[point.id]?.excess ?? 0)));
+  const mapPalette = getComputedStyle(document.documentElement);
+  const analyticPoints = items.flatMap((item) => {
+    if (item.lat == null || item.lon == null) return [];
+    const indicator = marker(item);
+    return [{
+      ...item, lat: item.lat, lon: item.lon,
+      color: mapPalette.getPropertyValue(mapColorTokens[indicator.tone]).trim(),
+      detail: indicator.label.slice(item.name.length + 3),
+      value: maxExcess ? Number(overuse?.offices[item.id]?.excess ?? 0) / maxExcess : undefined,
+      href: item.region_id ? `/registry?${new URLSearchParams({ id: item.id })}` : undefined,
+    }];
+  });
+  const archivePoints = useMemo(() => (data?.offices ?? []).flatMap((point): RoadOffice[] =>
+    point.lat == null || point.lon == null || !point.region_id ? [] : [{
+      ...point, lat: point.lat, lon: point.lon, region_id: point.region_id,
+      code: point.id, address_label: "", geography_source: null,
+    }]), [data]);
+  const roadPoints = roadScope === "archive" ? archivePoints : roads?.offices ?? emptyRoadPoints;
   const roadEntries = useMemo(() => {
     const entries = new Map<string, RegistryOffice>(
       (registry ?? [])
-        .filter((o) => !o.dataset_id && o.status !== "archived")
+        .filter((o) => Boolean(o.dataset_id) === (roadScope === "archive") && o.status !== "archived")
         .map((o) => [o.id, o]),
     );
-    for (const o of roads?.offices ?? []) {
+    for (const o of roadPoints) {
       if (!entries.has(o.id))
         entries.set(o.id, { ...o, status: "", dataset_id: null });
     }
     return Array.from(entries.values());
-  }, [registry, roads]);
+  }, [registry, roadPoints, roadScope]);
   const roadRegions = Array.from(
     new Set(roadEntries.map((o) => o.region_id)),
   ).sort();
@@ -737,8 +763,8 @@ function App() {
     ),
   ).sort();
   const roadCoordinates = useMemo(
-    () => new Set(roads?.offices.map((o) => o.id)),
-    [roads],
+    () => new Set(roadPoints.map((o) => o.id)),
+    [roadPoints],
   );
   const filteredRoads = useMemo(
     () =>
@@ -760,13 +786,26 @@ function App() {
     ],
   );
   const localRoads = useMemo(() => {
-    if (!roads) return null;
     const ids = new Set(filteredRoads.map((o) => o.id));
-    return { ...roads, offices: roads.offices.filter((o) => ids.has(o.id)) };
-  }, [roads, filteredRoads]);
+    return {
+      tile_url: roads?.tile_url ?? null, dataset: roads?.dataset ?? null,
+      can_import: roads?.can_import ?? false, routing_enabled: Boolean(roads?.routing_enabled) && roadScope === "registry",
+      offices: roadPoints.filter((o) => ids.has(o.id)),
+    };
+  }, [roads, roadPoints, roadScope, filteredRoads]);
+  const visibleRoadPoints = useMemo(() => new Map(localRoads.offices.map((o) => [o.id, o])), [localRoads]);
+  const geographicPoints = useMemo(() => localRoads.offices.map((o) => ({
+    ...o, href: `/registry?${new URLSearchParams({ id: o.id })}`,
+  })), [localRoads]);
   const activeRoad = filteredRoads.find((o) => o.id === roadOffice);
-  const activeRoadPoint = localRoads?.offices.find((o) => o.id === roadOffice);
+  const activeRoadPoint = visibleRoadPoints.get(roadOffice);
   const [roadReset, setRoadReset] = useState(0);
+  const [roadPage, setRoadPage] = useState(0);
+  useEffect(() => { setRoadPage(0); }, [filteredRoads]);
+  const lastRoadPage = Math.max(0, Math.ceil(filteredRoads.length / roadPageSize) - 1);
+  const currentRoadPage = Math.min(roadPage, lastRoadPage);
+  const firstRoadRow = currentRoadPage * roadPageSize;
+  const roadPageRows = filteredRoads.slice(firstRoadRow, firstRoadRow + roadPageSize);
   const clearRoute = () => {
     setSelected([]);
     setRoute(null);
@@ -828,11 +867,9 @@ function App() {
       });
       setRoute(r);
       setRoadStatus("Маршрут построен.");
-    } catch {
+    } catch (cause) {
       setRoute(null);
-      setRoadStatus(
-        "Не удалось построить дорожный маршрут. Попробуйте ещё раз или выгрузите список отделений.",
-      );
+      setRoadStatus(`Дорожный маршрут не построен. ${(cause as Error).message}`);
     } finally {
       setRouting(false);
     }
@@ -997,9 +1034,10 @@ function App() {
                   </button>
                 )}
               </div>
+              {analyticMapError && <p className="map-note" role="status">{analyticMapError}</p>}
               <MapFrame
-                label="Аналитическая схема"
-                controls={
+                label="Аналитическая карта"
+                controls={useAnalyticFallback ? (
                   <>
                     <button
                       type="button"
@@ -1026,10 +1064,17 @@ function App() {
                     >
                       Сбросить масштаб
                     </button>
+                    <button className="button button-subtle" type="button" onClick={() => {
+                      setUseAnalyticFallback(false);
+                      setAnalyticMapError("");
+                      setAnalyticMapAttempt((value) => value + 1);
+                    }}>Открыть географическую карту</button>
                   </>
-                }
+                ) : <button className="button button-subtle" type="button" onClick={() => {
+                  setAnalyticMapAttempt((value) => value + 1);
+                }}>Сбросить масштаб</button>}
               >
-                <AnalyticViewport viewport={viewport}>
+                {useAnalyticFallback ? <AnalyticViewport viewport={viewport}>
                   <AnalyticMap
                     items={items}
                     marker={marker}
@@ -1042,10 +1087,22 @@ function App() {
                       weight: Number(metric(point)?.excess ?? 0),
                     })) : []}
                   />
-                </AnalyticViewport>
+                </AnalyticViewport> : <LoadableGeographicMap
+                  key={analyticMapAttempt}
+                  offices={analyticPoints}
+                  active={office?.id}
+                  selected={selectedOffices}
+                  showHeat={layer === "overuse"}
+                  onChoose={(id) => {
+                    const item = items.find((entry) => entry.id === id);
+                    if (item) toggleMarker(item);
+                  }}
+                  onUnavailable={(cause) => { setAnalyticMapError(cause); setUseAnalyticFallback(true); }}
+                  fullscreen={false}
+                />}
               </MapFrame>
               <p className="map-note">
-                Масштаб меняется кнопками или Ctrl + колёсико. При увеличении схему можно перетащить.
+                Модельные координаты демоархива. Масштаб меняется кнопками или Ctrl + колёсико.
                 {regionIds.length > 0 && " Нажимайте маркеры, чтобы выбирать несколько отделений."}
               </p>
               {selectedOffices.length > 0 && <div className="map-heading">
@@ -1319,6 +1376,17 @@ function App() {
             className="card map-controls"
             aria-label="Настройки дорожной карты"
           >
+            <label className="field">
+              Набор отделений
+              <select value={roadScope} disabled={routing} onChange={(event) => {
+                setRoadScope(event.target.value as MapScope);
+                setRoadOfficeStatus("");
+                resetRoadRegions([]);
+              }}>
+                <option value="registry">Рабочий реестр</option>
+                <option value="archive">Демоархив · модельные координаты</option>
+              </select>
+            </label>
             <SearchableSelect
               label="Регионы"
               multiple
@@ -1395,18 +1463,21 @@ function App() {
           <section className="card map-card">
             <div className="map-heading">
               <h2>Расположение отделений</h2>
-              {roads?.can_import && (
+              {roadScope === "registry" && roads?.can_import && (
                 <a className="button button-subtle" href="/geography/import">
                   Импорт координат ОПС
                 </a>
               )}
             </div>
-            {!roads && roadStatus && (
+            {roadScope === "archive" && <p className="map-note">
+              Точки демоархива используют модельные координаты. Дорожные маршруты строятся по рабочему реестру.
+            </p>}
+            {roadScope === "registry" && !roads && roadStatus && (
               <p role="status" className="map-note">
                 {roadStatus}
               </p>
             )}
-            {!roads && roadStatus.startsWith("Не удалось") && (
+            {roadScope === "registry" && !roads && roadStatus.startsWith("Не удалось") && (
               <button
                 type="button"
                 className="button button-subtle map-retry"
@@ -1415,50 +1486,44 @@ function App() {
                 Повторить загрузку
               </button>
             )}
-            {(localRoads?.offices.length ?? 0) > 0 && localRoads ? (
-              <>
-                <MapFrame
-                  label="Дорожная карта"
-                  controls={
-                    <button
-                      type="button"
-                      className="button button-subtle"
-                      onClick={() => {
-                        setRoadOffice("");
-                        setRoadReset((value) => value + 1);
-                      }}
-                    >
-                      Сбросить масштаб
-                    </button>
-                  }
-                >
-                  <RoadMap
-                    key={roadReset}
-                    roads={localRoads}
-                    route={route}
-                    active={roadOffice}
-                    selected={selected}
-                    onChoose={setRoadOffice}
-                  />
-                </MapFrame>
-                <ul
-                  className="map-legend"
-                  aria-label="Обозначения дорожной карты"
-                >
-                  <li>● Отделение</li>
-                  <li>◎ Выбранное отделение</li>
-                  <li>① Порядок остановок</li>
-                  {route && <li>━ Дорожный маршрут</li>}
-                </ul>
-              </>
-            ) : (
-              roads && (
-                <div className="map-empty" role="status">
-                  {roads.offices.length
-                    ? "У отделений по выбранным фильтрам нет точек на карте."
-                    : "Реальные координаты отделений не загружены."}
-                </div>
-              )
+            <MapFrame
+              label="Дорожная карта"
+              controls={<button type="button" className="button button-subtle" onClick={() => {
+                setRoadOffice("");
+                setRoadReset((value) => value + 1);
+              }}>Сбросить масштаб</button>}
+            >
+              <InfrastructureGeography
+                scope={roadScope}
+                offices={geographicPoints}
+                regions={roadRegionsSelected}
+                route={route?.geometry.coordinates}
+                active={roadOffice}
+                selected={route?.office_ids ?? selected}
+                onChoose={setRoadOffice}
+                resetKey={roadReset}
+                asOf={data?.as_of}
+                onAnalytics={() => setMode("analytics")}
+                rasterError={roads?.tile_error}
+                rasterFallback={localRoads.tile_url ? <RoadMap
+                  key={roadReset} roads={localRoads} route={route} active={roadOffice}
+                  selected={selected} onChoose={setRoadOffice}
+                /> : undefined}
+              />
+            </MapFrame>
+            <ul className="map-legend" aria-label="Обозначения дорожной карты">
+              <li>● Отделение</li>
+              <li>◎ Выбранное отделение</li>
+              <li>① Порядок остановок</li>
+              {route && <li>━ Дорожный маршрут</li>}
+            </ul>
+            {(roads || data) && !localRoads.offices.length && (
+              <div className="map-note" role="status">
+                {roadPoints.length
+                  ? "У отделений по выбранным фильтрам нет точек на карте."
+                  : roadScope === "archive" ? "В доступной части демоархива нет координат."
+                    : "В доступной части реестра нет рабочих координат."}
+              </div>
             )}
             {registryFailed && (
               <p role="status" className="map-note">
@@ -1494,7 +1559,7 @@ function App() {
                         · {activeRoadPoint.geography_source.as_of}
                       </>
                     ) : (
-                      "Координаты из карточки отделения"
+                      roadScope === "archive" ? "Модельные координаты" : "Координаты из карточки отделения"
                     )
                   ) : (
                     "Координаты отсутствуют"
@@ -1505,14 +1570,14 @@ function App() {
                 >
                   Открыть в реестре
                 </a>
-                {activeRoadPoint && <button className="button button-subtle" type="button"
+                {activeRoadPoint && roadScope === "registry" && <button className="button button-subtle" type="button"
                   disabled={routing || (!selected.includes(activeRoad.id) && selected.length >= 8)}
                   onClick={() => toggleRoadStop(activeRoad.id)}>
                   {selected.includes(activeRoad.id) ? "Удалить остановку" : "Добавить в маршрут"}
                 </button>}
               </div>
             )}
-            {localRoads && localRoads.offices.length > 0 && (
+            {roadScope === "registry" && localRoads.offices.length > 0 && (
               <section className="road-selection">
                 <h3>Дорожный маршрут</h3>
                 <p className="map-note">
@@ -1562,7 +1627,7 @@ function App() {
                 <p role="status" className="map-note">
                   {roadStatus ||
                     (!roads?.routing_enabled
-                      ? "Дорожные маршруты сейчас недоступны."
+                      ? "Дорожные маршруты недоступны. Локальный сервис OSRM не настроен."
                       : "")}
                 </p>
                 {route && (
@@ -1604,10 +1669,8 @@ function App() {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredRoads.map((o) => {
-                      const point = localRoads?.offices.find(
-                        (entry) => entry.id === o.id,
-                      );
+                    {roadPageRows.map((o) => {
+                      const point = visibleRoadPoints.get(o.id);
                       return (
                         <tr
                           key={o.id}
@@ -1638,7 +1701,7 @@ function App() {
                                 · {point.geography_source.as_of}
                               </>
                             ) : point ? (
-                              "Карточка отделения"
+                              roadScope === "archive" ? "Модельные координаты" : "Карточка отделения"
                             ) : (
                               "—"
                             )}
@@ -1663,6 +1726,13 @@ function App() {
                 <p className="map-note">По выбранным фильтрам отделений нет.</p>
               )
             )}
+            {lastRoadPage > 0 && <div className="map-tools" aria-label="Страницы списка отделений">
+              <button type="button" className="button button-subtle" disabled={currentRoadPage === 0}
+                onClick={() => setRoadPage(currentRoadPage - 1)}>Назад</button>
+              <span role="status">{n(firstRoadRow + 1, 0)}–{n(firstRoadRow + roadPageRows.length, 0)} из {n(filteredRoads.length, 0)}</span>
+              <button type="button" className="button button-subtle" disabled={currentRoadPage === lastRoadPage}
+                onClick={() => setRoadPage(currentRoadPage + 1)}>Дальше</button>
+            </div>}
           </section>
         </>
       )}

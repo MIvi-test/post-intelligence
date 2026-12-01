@@ -14,11 +14,13 @@ const linkedOffice = query.get("office_id");
 const linkedWork = query.get("work_id");
 const linkedDay = query.get("planned_day") ?? "";
 const recommendation = query.get("recommendation");
+const portfolioTitle = query.get("portfolio_title")?.trim();
+const portfolioContext = query.get("portfolio_context")?.trim();
 const dateHeading = new Intl.DateTimeFormat("ru-RU", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
 
-type Calendar = { works: Work[]; templates: Template[]; zone: string; status: string };
+type Calendar = { works: Work[]; templates: Template[]; zone: string; status: string; start: string; end: string };
 type FocusTarget = { id: string; open?: boolean };
-type Editor = { start: string; recommendation?: string };
+type Editor = { start: string; recommendation?: string; portfolioTitle?: string; portfolioContext?: string };
 
 function WorkType({ initial = "cleaning" }: { initial?: string }) {
   return <label className="field">Вид работы<select name="work_type" defaultValue={initial} required>
@@ -28,16 +30,22 @@ function WorkType({ initial = "cleaning" }: { initial?: string }) {
 
 function WorkEditor({ editor, office, mutate, close }: { editor: Editor; office: string; mutate: Mutation; close: () => void }) {
   const title = useRef<HTMLHeadingElement>(null);
+  const requestId = useRef<string>();
+  const submitting = useRef(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => { title.current?.focus(); }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const payload = { ...formFields(event.currentTarget), office_id: office };
+    if (submitting.current) return;
+    submitting.current = true;
+    requestId.current ??= crypto.randomUUID();
+    const payload = { ...formFields(event.currentTarget), office_id: office, request_id: requestId.current };
     setBusy(true);
     try {
       await mutate("/api/operations/create", payload, () => "Работа создана.", close);
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
@@ -45,33 +53,45 @@ function WorkEditor({ editor, office, mutate, close }: { editor: Editor; office:
   return <section className="card operations-section" aria-labelledby="editor-title" id="work-editor">
     <h2 ref={title} id="editor-title" tabIndex={-1}>Новая работа</h2>
     <form id="work-form" onSubmit={(event) => void submit(event)}>
+      <fieldset disabled={busy} className="operations-editor-fields">
       <div className="operations-form-grid">
-        <WorkType initial={editor.recommendation ? "diagnosis" : "cleaning"} />
-        <label className="field">Название<input name="title" maxLength={160} required defaultValue={editor.recommendation ? "Проверить ночную нагрузку" : ""} /></label>
+        <WorkType initial={editor.portfolioTitle ? "modernization" : editor.recommendation ? "diagnosis" : "cleaning"} />
+        <label className="field">Название<input name="title" maxLength={160} required defaultValue={editor.portfolioTitle ?? (editor.recommendation ? "Проверить ночную нагрузку" : "")} /></label>
         <label className="field">Начало<input name="planned_at" type="datetime-local" required defaultValue={editor.start + "T09:00"} /></label>
         <label className="field">Срок выполнения<input name="due_at" type="datetime-local" required defaultValue={editor.start + "T10:00"} /></label>
         <label className="field">Исполнитель<input name="assignee" maxLength={120} /></label>
-        <label className="field">Описание<input name="description" maxLength={400} defaultValue={editor.recommendation ? `Рекомендация: ${editor.recommendation}` : ""} /></label>
+        <label className="field">Описание<input name="description" maxLength={400} defaultValue={editor.portfolioContext ?? (editor.recommendation ? `Рекомендация: ${editor.recommendation}` : "")} /></label>
       </div>
       <div className="operations-actions">
         <button className="button button-subtle" id="cancel-work" type="button" onClick={close}>Отмена</button>
         <button className="button button-primary" disabled={busy}>Сохранить работу</button>
       </div>
+      </fieldset>
     </form>
   </section>;
 }
 
-function Templates({ templates, placeholder, office, start, mutate, generate }: {
+type GenerationPreview = {
+  token: string;
+  count: number;
+  works: { title: string; planned_day: string; planned_at: string; due_at: string; template_id: string }[];
+};
+
+function Templates({ templates, placeholder, office, start, end, zone, mutate, generate }: {
   templates: Template[];
   placeholder: string;
   office: string;
   start: string;
   mutate: Mutation;
-  generate: () => Promise<void>;
+  end: string;
+  zone: string;
+  generate: (token: string) => Promise<void>;
 }) {
   const details = useRef<HTMLDetailsElement>(null);
   const [saving, setSaving] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [plan, setPlan] = useState<GenerationPreview>();
+  const [previewError, setPreviewError] = useState("");
   const canTemplate = !!office && window.peiCan("operations.template");
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -90,9 +110,23 @@ function Templates({ templates, placeholder, office, start, mutate, generate }: 
     }
   }
 
-  async function generateWorks() {
+  async function review() {
     setGenerating(true);
-    try { await generate(); } finally { setGenerating(false); }
+    setPreviewError("");
+    setPlan(undefined);
+    try {
+      setPlan(await request<GenerationPreview>("/api/operations/generate/preview", { office_id: office, start, end }));
+    } catch (error) {
+      setPreviewError(messageOf(error));
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  async function generateWorks() {
+    if (!plan?.count) return;
+    setGenerating(true);
+    try { await generate(plan.token); } finally { setGenerating(false); setPlan(undefined); }
   }
 
   return <section className="card operations-section operations-templates" aria-labelledby="templates-title">
@@ -108,9 +142,20 @@ function Templates({ templates, placeholder, office, start, mutate, generate }: 
       ].join(" · ")}</p>
     </li>)}</ul>
     <button id="generate-works" className="button button-subtle operations-generate" type="button"
-      disabled={!canTemplate || generating || !templates.some((item) => item.active !== false)} onClick={() => void generateWorks()}>
-      Создать работы за выбранный период
+      disabled={!canTemplate || generating || !templates.some((item) => item.active !== false)} onClick={() => void review()}>
+      Проверить работы за выбранный период
     </button>
+    {previewError && <p role="alert">{previewError}</p>}
+    {plan && <section aria-label="Предпросмотр повторяющихся работ">
+      <p role="status">{plan.count ? `Будет создано работ: ${plan.count}.` : "За выбранный период новых работ нет."}</p>
+      {plan.count > 0 && <>
+        <ul>{plan.works.map(work => <li key={work.template_id + "/" + work.planned_day}>
+          {work.title} · {localTime(work.planned_at, zone, true)} — {localTime(work.due_at, zone, true)}
+        </li>)}</ul>
+        <button type="button" className="button button-primary" disabled={generating} onClick={() => void generateWorks()}>Подтвердить создание</button>{" "}
+      </>}
+      <button type="button" className="button button-subtle" disabled={generating} onClick={() => setPlan(undefined)}>Закрыть список</button>
+    </section>}
     {canTemplate && <details ref={details} className="operations-add-template">
       <summary>Добавить шаблон</summary>
       <form id="template-form" onSubmit={(event) => void submit(event)}>
@@ -193,6 +238,10 @@ function WorkListing({ calendar, busy, placeholder, mutate, onComplete, view, of
     items.push(work);
     grouped.set(day, items);
   }
+  const days = calendar ? Math.round((Date.parse(calendar.end) - Date.parse(calendar.start)) / 86400000) : 0;
+  const gridDays = days > 0 && days <= 42 && calendar
+    ? Array.from({ length: days }, (_, index) => addDays(calendar.start, index)) : [];
+  const offset = gridDays.length ? (new Date(gridDays[0] + "T12:00:00Z").getUTCDay() + 6) % 7 : 0;
 
   return <section className="card operations-section operations-listing" aria-labelledby="work-title">
     <header className="operations-heading">
@@ -200,6 +249,16 @@ function WorkListing({ calendar, busy, placeholder, mutate, onComplete, view, of
       <span id="work-count" className="operations-hint">{calendar && `Всего: ${displayed.length}`}</span>
     </header>
     {view === "effect" && <p className="operations-hint">Показаны принятые работы. Откройте подтверждение экономии в карточке; наличие работы само по себе не подтверждает эффект.</p>}
+    {view === "calendar" && calendar && (gridDays.length ? <div className="operations-calendar-wrap">
+      <div className="operations-calendar" aria-label="Работы по дням">
+        {["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"].map(day => <strong key={day}>{day}</strong>)}
+        {Array.from({ length: offset }, (_, index) => <span key={`empty-${index}`} aria-hidden="true" />)}
+        {gridDays.map(day => <div className="operations-calendar-day" key={day}>
+          <span>{dateHeading.format(new Date(day + "T12:00:00Z"))}</span>
+          {grouped.has(day) ? <a href={`#work-day-${day}`}>Работ: {grouped.get(day)!.length}</a> : <small>Нет работ</small>}
+        </div>)}
+      </div>
+    </div> : <p className="operations-hint">Для календарной сетки выберите период не более 42 дней. Ниже показан список работ.</p>)}
     {!!(overdue || soon) && <div id="work-deadlines" className="operations-deadlines">
       {!!overdue && <Badge tone="late">Просрочено: {overdue}</Badge>}
       {!!soon && <Badge tone="soon">Срок в течение суток: {soon}</Badge>}
@@ -207,8 +266,8 @@ function WorkListing({ calendar, busy, placeholder, mutate, onComplete, view, of
     {!displayed.length && <p id="work-empty" className="operations-hint">{calendar
       ? status ? "Нет работ, соответствующих фильтру." : "Нет запланированных работ за этот период."
       : placeholder}</p>}
-    <div id="work-days" aria-busy={busy}>{Array.from(grouped, ([day, items]) =>
-      <section className="operations-day" key={day}>
+    <div id="work-days" aria-busy={busy}>{Array.from(grouped).sort(([a], [b]) => a.localeCompare(b)).map(([day, items]) =>
+      <section className="operations-day" id={`work-day-${day}`} key={day}>
         <h3>{dateHeading.format(new Date(day + "T12:00:00Z"))}</h3>
         {items.map((work) => <div key={`${work.id}:${work.version}`}><p className="operations-hint">{offices.find((office) => office.id === work.office_id)?.name ?? work.office_id}</p><WorkCard work={work} zone={offices.find((office) => office.id === work.office_id)?.timezone ?? calendar?.zone ?? moscow} mutate={mutate} onComplete={onComplete} /></div>)}
       </section>)}</div>
@@ -250,7 +309,7 @@ function Operations() {
       return false;
     }
     if (range.start >= range.end) {
-      report("Конечная дата должна быть позже начальной.", true);
+      report("Конечная дата не может быть раньше начальной.", true);
       return false;
     }
     return true;
@@ -281,7 +340,7 @@ function Operations() {
         office_id ? request<{ templates: Template[] }>(`/api/operations/templates?${new URLSearchParams({ office_id })}`) : Promise.resolve({ templates: [] }),
       ]);
       if (version !== nextCalendar.current) return;
-      setCalendar({ works: work.works, templates: recurring.templates, zone: work.timezone || officeZone || moscow, status });
+      setCalendar({ works: work.works, templates: recurring.templates, zone: work.timezone || officeZone || moscow, status, start, end });
       setFocus(target);
       await loadInbox(office_id);
     } catch (error) {
@@ -318,8 +377,9 @@ function Operations() {
       const selection = { office_id: selected?.id ?? "", status: "", ...dates };
       change(selection);
       await refresh(selection, selected?.timezone, linked && linkedWork ? { id: linkedWork, open: true } : undefined);
-      if (linkedOffice === filterValue.current.office_id && recommendation && window.peiCan("operations.create")) {
-        setEditor({ start: filterValue.current.start, recommendation: recommendation.slice(0, 350) });
+      if (linkedOffice === filterValue.current.office_id && (portfolioTitle || recommendation) && window.peiCan("operations.create")) {
+        setEditor({ start: filterValue.current.start, recommendation: recommendation?.slice(0, 350),
+          portfolioTitle: portfolioTitle?.slice(0, 160), portfolioContext: portfolioContext?.slice(0, 400) });
       }
     }
 
@@ -393,7 +453,9 @@ function Operations() {
     } catch (error) {
       if (!sameOffice()) return;
       const conflict = error instanceof RequestError && error.status === 409;
-      report(conflict ? "Данные изменились. Календарь обновлён." : messageOf(error), true);
+      report(error instanceof TypeError && path === "/api/operations/create"
+        ? "Не удалось получить ответ сервера. Повторите сохранение с теми же данными: повторный запрос не создаст дубль."
+        : conflict ? (path === "/api/operations/create" ? messageOf(error) : "Данные изменились. Календарь обновлён.") : messageOf(error), true);
       if (conflict) await refresh(filterValue.current, office?.timezone).catch((failure: unknown) => {
         if (sameOffice()) report(messageOf(failure), true);
       });
@@ -406,11 +468,11 @@ function Operations() {
     await refresh(filterValue.current, office?.timezone, { id });
   }
 
-  async function generate() {
+  async function generate(token: string) {
     const range = { office_id, start, end };
     if (!office_id || !valid(range)) return;
     await mutate<{ count?: number; created_count?: number; created?: unknown[]; works?: unknown[] }>(
-      "/api/operations/generate", range, (data) => {
+      "/api/operations/generate", { ...range, token }, (data) => {
         const count = data.count ?? data.created_count ?? data.created?.length ?? data.works?.length ?? 0;
         return count ? `Создано работ: ${count}.` : "Новых работ за выбранный период нет.";
       },
@@ -441,8 +503,8 @@ function Operations() {
           onChange={changeOffice} options={[{ value: "", label: "Все доступные отделения" }, ...(offices ?? []).map((item) => ({ value: item.id, label: item.name || item.id }))]} />
         <label className="field">С даты<input name="start" id="operations-start" type="date" required value={start}
           onChange={(event) => change({ ...filters, start: event.target.value })} /></label>
-        <label className="field">До даты<input name="end" id="operations-end" type="date" required value={end}
-          onChange={(event) => change({ ...filters, end: event.target.value })} /></label>
+        <label className="field">По дату включительно<input name="end" id="operations-end" type="date" required value={end ? addDays(end, -1) : ""}
+          onChange={(event) => change({ ...filters, end: event.target.value ? addDays(event.target.value, 1) : "" })} /></label>
         <label className="field">Статус<select name="status" id="operations-status" value={status} onChange={(event) => {
           const selection = { ...filters, status: event.target.value };
           change(selection);
@@ -454,7 +516,7 @@ function Operations() {
         <button className="button button-subtle" disabled={!offices?.length}>Показать</button>
       </form>
       <div className="operations-filter-foot">
-        <p className="operations-hint">Конечная дата не включается. <span id="operations-zone">{calendar && `Часовой пояс: ${zone}.`}</span></p>
+        <p className="operations-hint">Обе даты включены в период. <span id="operations-zone">{calendar && `Часовой пояс: ${zone}.`}</span></p>
         <div className="operations-periods" aria-label="Быстрый выбор периода">
           {([[1, "День"], [7, "Неделя"], ["month", "Месяц"]] as const).map(([period, label]) =>
             <button className="button button-subtle" type="button" key={period} data-period={period} onClick={() => {
@@ -469,7 +531,7 @@ function Operations() {
     <p className="operations-message" id="operations-message" role="status" hidden={!message} data-error={message?.error}>{message?.text}</p>
     {editor && <WorkEditor editor={editor} office={office_id} mutate={mutate} close={closeEditor} />}
     <nav className="operations-periods" aria-label="Разделы работ">{([["calendar", "Календарь"], ["list", "Список"], ["templates", "Повторяющиеся"], ["acceptance", "Ожидают приёмки"], ["effect", "Проверка эффекта"]] as [WorkView, string][]).map(([key, label]) => <button key={key} type="button" className="button button-subtle" aria-pressed={view === key} onClick={() => setView(key)}>{label}</button>)}</nav>
-    {view === "templates" ? office_id ? <Templates key={office_id} templates={calendar?.templates ?? []} placeholder={templatePlaceholder} office={office_id} start={start} mutate={mutate} generate={generate} /> : <p>Выберите отделение, чтобы открыть его шаблоны.</p> :
+    {view === "templates" ? office_id ? <Templates key={JSON.stringify([office_id, start, end])} templates={calendar?.templates ?? []} placeholder={templatePlaceholder} office={office_id} start={start} end={end} zone={office?.timezone ?? moscow} mutate={mutate} generate={generate} /> : <p>Выберите отделение, чтобы открыть его шаблоны.</p> :
       <WorkListing calendar={calendar} busy={loading} placeholder={workPlaceholder} mutate={mutate} onComplete={complete} view={view} offices={offices ?? []} />}
   </div>;
 }
