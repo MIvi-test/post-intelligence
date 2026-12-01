@@ -17,6 +17,8 @@ TOPICS = {
     "forecast": "Прогноз отказов",
     "staffing": "Численность бригад",
     "works": "История работ",
+    "passport": "Паспорт отделения",
+    "charges": "Начисления за ресурсы",
 }
 RESOURCES = {
     "electricity": ("электр", "квт"),
@@ -33,6 +35,8 @@ _CONTEXT_FIELDS = {
     "forecast": {"office_id", "as_of"},
     "staffing": {"arrival_rate", "crews"},
     "works": {"office_id", "start", "end"},
+    "passport": {"office_id"},
+    "charges": {"office_id", "resource", "start", "end"},
 }
 _MONEY_QUESTION = re.compile(r"в рублях|стоимост|сколько (?:это )?(?:в деньгах|стоит|стоила|стоил)|денежн")
 _FOLLOW_UP = re.compile(r"^(?:а|и|тогда|теперь|а если)\b|\b(?:это|этот|эта|этому|что насчёт)\b")
@@ -94,7 +98,7 @@ def _requested_days(question):
 
 def _text_parameters(topic, question, default_prefix):
     values = {"office_id": _mentioned_office(question, default_prefix)}
-    if topic == "anomaly":
+    if topic in {"anomaly", "charges"}:
         values["resource"] = _resource(question)
     if topic == "portfolio":
         values["budget_rub"] = _budget(question)
@@ -108,6 +112,8 @@ def _text_parameters(topic, question, default_prefix):
 
 def _topic(question):
     patterns = (
+        ("passport", r"паспорт|график работы|адрес отделения|часовой пояс"),
+        ("charges", r"начислени|квитанци|сч[её]т за"),
         ("portfolio", r"бюджет|портфел|окупаем|мероприят|инвестиц|экономи"),
         ("staffing", r"бригад|поток заяв|очеред[ьи]"),
         ("works", r"повтор\w+.*ремонт|работ\w+.*(выполн|провед)|ремонт|истори\w+ работ"),
@@ -233,7 +239,7 @@ class Copilot:
         office = self.web.office_card(office_id)["office"] if office_id else None
         if office:
             self.web._require("energy.read", office)
-        if topic in {"anomaly", "forecast", "works"} and not office:
+        if topic in {"anomaly", "forecast", "works", "passport", "charges"} and not office:
             available = self.web.registry.list_offices(limit=2, **self.web._scope_filters("energy.read"))
             if len(available) == 1:
                 office = available[0]
@@ -241,7 +247,7 @@ class Copilot:
                 reply.data["summary"] = "Укажите отделение, чтобы получить расчёт по его данным."
                 reply.missing("Отделение для анализа.")
                 return reply
-        if topic in {"attention", "anomaly", "forecast"} and office and office["id"] not in self.web.archive.offices:
+        if topic in {"attention", "forecast"} and office and office["id"] not in self.web.archive.offices:
             reply.data["summary"] = "Для выбранного отделения пока нет архивного ряда для этого сценария."
             reply.missing("История показаний или снимок оборудования за сопоставимый период.")
             reply.remember(office_id=office["id"])
@@ -251,6 +257,7 @@ class Copilot:
         handlers = {
             "attention": self._attention, "anomaly": self._anomaly, "portfolio": self._portfolio,
             "forecast": self._forecast, "staffing": self._staffing, "works": self._works,
+            "passport": self._passport, "charges": self._charges,
         }
         handlers[topic](reply, effective, normalized, office)
         if _MONEY_QUESTION.search(normalized):
@@ -286,12 +293,19 @@ class Copilot:
         resource = payload.get("resource", "electricity")
         if not isinstance(resource, str) or resource not in RESOURCES:
             raise ValueError("Выберите электричество, тепло, воду или газ.")
-        end = _date(payload["end"]) if "end" in payload else self.web.archive.end
-        start = _date(payload["start"]) if "start" in payload else max(self.web.archive.start, end - timedelta(days=_requested_days(question) or 30))
+        archived = office["id"] in self.web.archive.offices
+        default_end = self.web.archive.end if archived else datetime.now(ZoneInfo(office["timezone"])).date()
+        end = _date(payload["end"]) if "end" in payload else default_end
+        default_start = date.fromordinal(max(1, end.toordinal() - (_requested_days(question) or 30)))
+        if archived:
+            default_start = max(self.web.archive.start, default_start)
+        start = _date(payload["start"]) if "start" in payload else default_start
         bounds = {"office_id": office["id"], "resource": resource, "start": start.isoformat(), "end": end.isoformat()}
-        # The archive is immutable, but roles and registry status can change between requests.
-        self.web._require_simulation_office(office["id"])
-        result = self._archive_diagnosis(**bounds)
+        if archived:
+            self.web._require_simulation_office(office["id"])
+            result = self._archive_diagnosis(**bounds)
+        else:
+            result = self.web.daily_diagnosis(bounds)
         reply.remember(**bounds)
         analysis = result["analysis"]
         status = analysis["status"]
@@ -299,13 +313,13 @@ class Copilot:
             "available": "Диагностика рассчитана по сопоставимой истории за выбранный период.",
             "low_confidence": "Истории недостаточно для уверенной суточной диагностики.",
             "unavailable": "Для надёжной суточной диагностики не хватает наблюдений.",
-            "not_applicable": "В архиве этого отделения выбранный ресурс отсутствует.",
+            "not_applicable": "В данных отделения выбранный ресурс отсутствует.",
         }
         reply.data["summary"] = explanation[status]
         if status != "available":
             reply.missing("Проверенные суточные показания и сопоставимые факторы расхода.")
         link = _url("/anomalies", **bounds)
-        source = _source("Суточная диагностика", link, self.dataset, analysis.get("model_version"),
+        source = _source("Суточная диагностика", link, self.dataset if archived else None, analysis.get("model_version"),
                          start=bounds["start"], end_exclusive=bounds["end"])
         if status == "available":
             reply.fact("episode-count", "Эпизоды превышения порога модели", len(analysis["episodes"]),
@@ -329,6 +343,57 @@ class Copilot:
                 "contradictions": [], "limitations": ["Причину нужно проверить на месте."],
             })
             reply.recommendation(card["action"]["summary"], key, *card["action"]["checks"])
+
+    def _passport(self, reply, payload, question, office):
+        office_id = office["id"]
+        passport = self.web.office_passport(office_id)
+        source = _source("Паспорт ОПС", _url("/registry", id=office_id), office["dataset_id"])
+        reply.remember(office_id=office_id)
+        reply.data["summary"] = "Сведения из действующей карточки отделения."
+        for field, label in (("name", "Отделение"), ("address_label", "Адрес"), ("timezone", "Часовой пояс")):
+            value = passport["office"][field]
+            if value:
+                reply.fact(field, label, value, None, source, office_id=office_id)
+            else:
+                reply.missing(label + ".")
+        reply.fact("open-work-count", "Запланированные работы", passport["open_work_count"],
+                   "работ", source, office_id=office_id)
+
+    def _charges(self, reply, payload, question, office):
+        resource = payload.get("resource", "electricity")
+        if not isinstance(resource, str) or resource not in RESOURCES:
+            raise ValueError("Выберите электричество, тепло, воду или газ.")
+        office_id = office["id"]
+        archived = office["dataset_id"] is not None
+        default_end = self.web.archive.end if archived else datetime.now(ZoneInfo(office["timezone"])).date()
+        end = _date(payload["end"]) if "end" in payload else default_end.replace(day=1)
+        if end.year == 1 and end.month == 1:
+            raise ValueError("Укажите более позднюю дату окончания.")
+        previous_month = (end.replace(day=1) - timedelta(days=1)).replace(day=1)
+        start = _date(payload["start"]) if "start" in payload else previous_month
+        if start.day != 1 or end.day != 1 or not 1 <= (end - start).days <= 366:
+            raise ValueError("Для начислений выберите полные месяцы. Дата окончания — первое число после периода.")
+        bounds = {"office_id": office_id, "resource": resource, "start": start.isoformat(), "end": end.isoformat()}
+        query = {key: [value] for key, value in bounds.items()}
+        query.update(reference_start=[bounds["start"]], reference_end=[bounds["end"]])
+        totals = self.web.home_summary(query)
+        rollup = totals["current" if archived else "working_current"]
+        row = rollup["by_resource"][resource] if rollup else None
+        reply.remember(**bounds)
+        reply.data["summary"] = ("Начисления из демонстрационного набора." if archived
+                                 else "Переменная часть по подтверждённым показаниям и тарифам.")
+        source = _source("Месячный учёт ресурсов", _url("/resources", mode="monthly", **bounds),
+                         office["dataset_id"], start=bounds["start"], end_exclusive=bounds["end"])
+        if row and row["known_rub"] is not None:
+            exact = row["amount_rub"] is not None
+            label = "Начислено за период" if exact else "Известная часть начислений"
+            reply.fact("charges-rub", label, row["known_rub"], "₽", source, office_id=office_id)
+        if not row or row["amount_rub"] is None:
+            reply.missing("Начисления за весь период с сопоставимым учётом НДС.")
+        if row and row["eligible"]:
+            unit = "месяцев" if archived else "позиций"
+            reply.fact("charges-coverage", "Покрытие начислениями", f'{row["covered"]} / {row["eligible"]}',
+                       unit, source, office_id=office_id)
 
     def _portfolio(self, reply, payload, question, office):
         budget = payload.get("budget_rub")

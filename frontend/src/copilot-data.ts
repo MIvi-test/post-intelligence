@@ -6,6 +6,8 @@ export const topics = {
   forecast: "Прогноз отказов",
   staffing: "Численность бригад",
   works: "История работ",
+  passport: "Паспорт отделения",
+  charges: "Начисления за ресурсы",
 };
 
 export const resources = {
