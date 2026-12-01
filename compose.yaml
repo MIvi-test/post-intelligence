@@ -37,13 +37,20 @@ services:
     security_opt: [no-new-privileges:true]
     read_only: true
     command: ["python", "-B", "-m", "scripts.stage_demo_archive",
-              "dataset/pei-demo-2026q3-v1.zip", "--schema", "${PEI_ARCHIVE_DB_SCHEMA:-pei_stage_v1}"]
+              "/data/archive.zip", "--schema", "${PEI_ARCHIVE_DB_SCHEMA:-pei_stage_v1}"]
     environment:
       PGHOST: postgres
       PGPORT: "5432"
       PGDATABASE: ${PEI_POSTGRES_DB:-pei}
       PGUSER: ${PEI_POSTGRES_USER:-pei}
       PGPASSWORD: ${PEI_POSTGRES_PASSWORD:-pei-local-demo}
+    volumes:
+      - type: bind
+        source: ${PEI_ARCHIVE_HOST_FILE:-./dataset/pei-demo-2026q3-v1.zip}
+        target: /data/archive.zip
+        read_only: true
+        bind:
+          create_host_path: false
     networks: [database]
     depends_on:
       postgres:

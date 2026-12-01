@@ -262,7 +262,9 @@ class WebDemo:
             self.registry.seed(archive_rows(archive, "offices"), dataset_id)
             self.geography_import = GeographyImport(self.registry)
             if demo_users:
-                self.auth.seed_demo()
+                default_office = archive.offices.get("DEMO-OPS-0012") if archive.manifest["dataset_schema_version"] == 1 else None
+                default_office = default_office or next(iter(archive.offices.values()))
+                self.auth.seed_demo(office_id=default_office.id, region_id=default_office.region_id)
             self.import_history = ImportHistory(self.database)
             lifetime.callback(self.import_history.close)
             self.simulation_history = SimulationHistory(self.database, dataset_id)
@@ -947,7 +949,7 @@ class WebDemo:
 
     def navigation_options(self):
         scope_ids = {office["id"] for office in self.operations_offices()["offices"]}
-        return {"archive_available": ARCHIVE_OFFICES <= scope_ids and ARCHIVE_OFFICES <= self.archive.offices.keys(),
+        return {"archive_available": self.archive.manifest["dataset_schema_version"] == 1 and ARCHIVE_OFFICES <= scope_ids and ARCHIVE_OFFICES <= self.archive.offices.keys(),
                 "crews": self.incidents.list_crews(scope_ids)}
 
     def navigation_compare(self, payload):

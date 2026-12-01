@@ -53,12 +53,12 @@ def audit(path):
                 raise ValueError(f"{name}: invalid SHA-256")
             if not name.endswith(".csv"):
                 continue
-            columns, missing, id_count, broken = [], Counter(), set(), Counter()
+            with TextIOWrapper(archive.open(name), encoding="utf-8-sig", newline="") as handle:
+                columns = next(csv.reader(handle, strict=True), [])
+            missing, id_count, broken = Counter(), set(), Counter()
             count = 0
             for record in rows(archive, name):
                 count += 1
-                if count == 1:
-                    columns = list(record)
                 if not record.get("id") or record["id"] in id_count:
                     raise ValueError(f"{name}: missing or repeated ID at row {count + 1}")
                 id_count.add(record["id"])
