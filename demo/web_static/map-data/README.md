@@ -3,7 +3,7 @@
 | Файл | Покрытие | Источник |
 | --- | --- | --- |
 | `world.pmtiles` | Мир, обзорные масштабы z0–6 | Natural Earth 5.1.2, страны Admin 0, 1:110 млн, [общественное достояние](https://www.naturalearthdata.com/about/terms-of-use/) |
-| `novgorod.pmtiles` | Великий Новгород, z8–15. Границы выборки WGS 84 [31.211, 58.477, 31.355, 58.573], порядок W, S, E, N | Снимки API от 01.12.2026, [© OpenStreetMap contributors, ODbL 1.0](https://www.openstreetmap.org/copyright) |
+| `novgorod.pmtiles` | Великий Новгород, z8–15. Границы выборки WGS 84 [31.211, 58.477, 31.355, 58.597], порядок W, S, E, N | Снимки API от 01.12.2026, [© OpenStreetMap contributors, ODbL 1.0](https://www.openstreetmap.org/copyright) |
 | `fonts/Noto Sans Regular/*.pbf` | Диапазоны глифов, используемые русскими названиями из архивов | [MapLibre demo tiles](https://github.com/maplibre/demotiles/tree/gh-pages/font), [SIL Open Font License 1.1](fonts/OFL-NotoSans.txt) |
 
 Архивы содержат векторные тайлы MVT v2 в контейнере PMTiles v3. Мир содержит 177 объектов в слое `country` со свойствами `name` и `name_ru`. Городские слои — `boundary`, `building`, `landuse`, `place`, `poi`, `railway`, `road`, `water`, `waterway`. У каждого городского объекта есть `class` и, при наличии, `name` с приоритетом `name:ru`. В `boundary` уровням OSM соответствуют числа `admin_level`. Поля зданий `height` и `min_height` измеряются в метрах. Высота определяется по `height` или по `building:levels` с допущением 3 м на этаж. Источник указан в `height_source`. Отсутствие этих данных обозначается отсутствием поля `height`. Улица, здание и другие объекты из разных слоёв могут описывать одно место.
@@ -21,7 +21,7 @@ $worldSource = 'https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v
 curl.exe -fSL $worldSource -o "$mapInputs/world.geojson"
 
 for ($x = 0; $x -lt 4; $x++) {
-    for ($y = 0; $y -lt 4; $y++) {
+    for ($y = 0; $y -lt 5; $y++) {
         $west = 31.211 + $x * 0.036
         $south = 58.477 + $y * 0.024
         $bounds = @($west, $south, ($west + 0.036), ($south + 0.024))

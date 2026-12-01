@@ -15,7 +15,7 @@ from shapely.geometry import LineString, Point, Polygon, mapping
 from shapely.ops import polygonize, unary_union
 
 
-CITY_BOUNDS = (31.211, 58.477, 31.355, 58.573)
+CITY_BOUNDS = (31.211, 58.477, 31.355, 58.597)
 WORLD_BOUNDS = (-180, -85.0511287, 180, 85.0511287)
 CITY_LAYER_ZOOM = {
     "road": 8, "building": 13, "water": 8, "waterway": 10,
@@ -34,8 +34,8 @@ def tags_for(element):
 def load_osm(input_path):
     nodes, ways, relations = {}, {}, {}
     paths = sorted(input_path.glob("grid-*.osm"))
-    if len(paths) != 16:
-        raise ValueError(f"Expected 16 OSM extracts, got {len(paths)}")
+    if len(paths) != 20:
+        raise ValueError(f"Expected 20 OSM extracts, got {len(paths)}")
     for path in paths:
         root = ET.parse(path).getroot()
         for node in root.findall("node"):
