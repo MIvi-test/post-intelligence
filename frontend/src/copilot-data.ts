@@ -8,6 +8,7 @@ export const topics = {
   works: "История работ",
   passport: "Паспорт отделения",
   charges: "Начисления за ресурсы",
+  consumption: "Сравнение потребления",
 };
 
 export const resources = {

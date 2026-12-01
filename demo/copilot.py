@@ -1,12 +1,15 @@
 """The assistant assembles evidence with the same permissions as the application."""
 
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from functools import lru_cache
 import math
 import re
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
+from backend.resources.service import charge_snapshot
+from demo.office_energy import period_date
 from demo.simulation_lab import compare_crews
 
 MODEL_VERSION = "pei-copilot/2"
@@ -19,6 +22,7 @@ TOPICS = {
     "works": "История работ",
     "passport": "Паспорт отделения",
     "charges": "Начисления за ресурсы",
+    "consumption": "Сравнение потребления",
 }
 RESOURCES = {
     "electricity": ("электр", "квт"),
@@ -37,6 +41,7 @@ _CONTEXT_FIELDS = {
     "works": {"office_id", "start", "end"},
     "passport": {"office_id"},
     "charges": {"office_id", "resource", "start", "end"},
+    "consumption": {"office_id", "resource", "start", "end"},
 }
 _MONEY_QUESTION = re.compile(r"в рублях|стоимост|сколько (?:это )?(?:в деньгах|стоит|стоила|стоил)|денежн")
 _FOLLOW_UP = re.compile(r"^(?:а|и|тогда|теперь|а если)\b|\b(?:это|этот|эта|этому|что насчёт)\b")
@@ -98,7 +103,7 @@ def _requested_days(question):
 
 def _text_parameters(topic, question, default_prefix):
     values = {"office_id": _mentioned_office(question, default_prefix)}
-    if topic in {"anomaly", "charges"}:
+    if topic in {"anomaly", "charges", "consumption"}:
         values["resource"] = _resource(question)
     if topic == "portfolio":
         values["budget_rub"] = _budget(question)
@@ -114,6 +119,7 @@ def _topic(question):
     patterns = (
         ("passport", r"паспорт|график работы|адрес отделения|часовой пояс"),
         ("charges", r"начислени|квитанци|сч[её]т за"),
+        ("consumption", r"сравн.*(потреблен|расход)|сколько.*(потребл|израсход|потратил)"),
         ("portfolio", r"бюджет|портфел|окупаем|мероприят|инвестиц|экономи"),
         ("staffing", r"бригад|поток заяв|очеред[ьи]"),
         ("works", r"повтор\w+.*ремонт|работ\w+.*(выполн|провед)|ремонт|истори\w+ работ"),
@@ -239,7 +245,7 @@ class Copilot:
         office = self.web.office_card(office_id)["office"] if office_id else None
         if office:
             self.web._require("energy.read", office)
-        if topic in {"anomaly", "forecast", "works", "passport", "charges"} and not office:
+        if topic in {"anomaly", "forecast", "works", "passport", "charges", "consumption"} and not office:
             available = self.web.registry.list_offices(limit=2, **self.web._scope_filters("energy.read"))
             if len(available) == 1:
                 office = available[0]
@@ -257,7 +263,7 @@ class Copilot:
         handlers = {
             "attention": self._attention, "anomaly": self._anomaly, "portfolio": self._portfolio,
             "forecast": self._forecast, "staffing": self._staffing, "works": self._works,
-            "passport": self._passport, "charges": self._charges,
+            "passport": self._passport, "charges": self._charges, "consumption": self._consumption,
         }
         handlers[topic](reply, effective, normalized, office)
         if _MONEY_QUESTION.search(normalized):
@@ -362,7 +368,7 @@ class Copilot:
         reply.fact("open-work-count", "Запланированные работы", passport["open_work_count"],
                    "работ", source, office_id=office_id)
 
-    def _charges(self, reply, payload, question, office):
+    def _monthly_bounds(self, payload, office):
         resource = payload.get("resource", "electricity")
         if not isinstance(resource, str) or resource not in RESOURCES:
             raise ValueError("Выберите электричество, тепло, воду или газ.")
@@ -375,8 +381,13 @@ class Copilot:
         previous_month = (end.replace(day=1) - timedelta(days=1)).replace(day=1)
         start = _date(payload["start"]) if "start" in payload else previous_month
         if start.day != 1 or end.day != 1 or not 1 <= (end - start).days <= 366:
-            raise ValueError("Для начислений выберите полные месяцы. Дата окончания — первое число после периода.")
-        bounds = {"office_id": office_id, "resource": resource, "start": start.isoformat(), "end": end.isoformat()}
+            raise ValueError("Выберите полные месяцы. Дата окончания — первое число после периода.")
+        return {"office_id": office_id, "resource": resource, "start": start.isoformat(), "end": end.isoformat()}
+
+    def _charges(self, reply, payload, question, office):
+        bounds = self._monthly_bounds(payload, office)
+        office_id, resource = bounds["office_id"], bounds["resource"]
+        archived = office["dataset_id"] is not None
         query = {key: [value] for key, value in bounds.items()}
         query.update(reference_start=[bounds["start"]], reference_end=[bounds["end"]])
         totals = self.web.home_summary(query)
@@ -397,6 +408,68 @@ class Copilot:
             unit = "месяцев" if archived else "позиций"
             reply.fact("charges-coverage", "Покрытие начислениями", f'{row["covered"]} / {row["eligible"]}',
                        unit, source, office_id=office_id)
+
+    def _consumption(self, reply, payload, question, office):
+        bounds = self._monthly_bounds(payload, office)
+        start, end = map(date.fromisoformat, (bounds["start"], bounds["end"]))
+        if start.year < 2:
+            raise ValueError("Для сравнения с прошлым годом выберите более поздний период.")
+        prior_start, prior_end = start.replace(year=start.year - 1), end.replace(year=end.year - 1)
+        reference = {"reference_start": prior_start.isoformat(), "reference_end": prior_end.isoformat()}
+        office_id, resource = office["id"], bounds["resource"]
+        reply.remember(**bounds)
+        if office["dataset_id"] is not None:
+            params = {"mode": "monthly", **bounds, **reference}
+            report = self.web.demo({**params, "include_archive_estimate": True,
+                                    "normalize_daily": (end - start).days != (prior_end - prior_start).days})
+            estimate = report.get("archive_estimate")
+            current = (estimate or report).get("current") or {}
+            previous = (estimate or report).get("reference") or {}
+            unit = self.web.archive.resources[resource]
+            reply.data["summary"] = ("Модельное потребление из архива за выбранные месяцы." if estimate
+                                     else "Сравнение архивных показаний за выбранные месяцы.")
+            href = _url("/resources", **params)
+        else:
+            current, previous = (self._consumption_snapshot(office, resource, left, right) for left, right in
+                                 ((start, end), (prior_start, prior_end)))
+            unit = current.get("unit") or previous.get("unit")
+            href = _url("/office-energy", office_id=office_id)
+            reply.data["summary"] = "Сравнение подтверждённых показаний рабочего ОПС за выбранные месяцы."
+        quantities = []
+        for key, label, row, left, right in (
+            ("current", "Расход за выбранный период", current, start, end),
+            ("reference", "Расход за тот же период год назад", previous, prior_start, prior_end),
+        ):
+            quantity = row.get("quantity")
+            quantities.append(Decimal(quantity) if quantity is not None else None)
+            if quantity is None:
+                reply.missing(label + ".")
+            else:
+                source = _source("Месячный учёт ресурсов", href, office["dataset_id"],
+                                 start=left.isoformat(), end_exclusive=right.isoformat())
+                reply.fact(key, label, quantity, row.get("unit") or unit, source, office_id=office_id)
+        if current.get("unit") and previous.get("unit") and current["unit"] != previous["unit"]:
+            reply.missing("Сопоставимая единица ресурса для обоих периодов.")
+            return
+        now, before = quantities
+        if now is not None and before is not None:
+            per_day = (end - start).days != (prior_end - prior_start).days
+            difference = now / (end - start).days - before / (prior_end - prior_start).days if per_day else now - before
+            source = _source("Сравнение двух периодов", href, office["dataset_id"],
+                             start=start.isoformat(), end_exclusive=end.isoformat(), **reference)
+            reply.fact("change", "Изменение среднего расхода в день" if per_day else "Изменение расхода",
+                       difference, f"{unit}/day" if per_day else unit, source, office_id=office_id)
+
+    def _consumption_snapshot(self, office, resource, start, end):
+        if office["status"] == "archived" or not any(
+            row.include_in_total and row.meter.resource == resource for row in self.web.ledger.meters(office["id"])
+        ):
+            return {}
+        left, right = (period_date(day.isoformat(), office) for day in (start, end))
+        report = charge_snapshot(self.web.ledger, office_id=office["id"], region_id=office["region_id"],
+                                 start=left, end=right, timezone_name=office["timezone"])
+        rows = [row for row in report["resources"] if row["resource"] == resource]
+        return rows[0] if len(rows) == 1 and not rows[0]["estimated"] else {}
 
     def _portfolio(self, reply, payload, question, office):
         budget = payload.get("budget_rub")

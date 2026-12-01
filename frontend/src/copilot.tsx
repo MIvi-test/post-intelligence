@@ -447,7 +447,7 @@ function App() {
                   />
                 </label>
               )}
-              {(topic === "auto" || topic === "anomaly" || topic === "works" || topic === "charges") && (
+              {(topic === "auto" || topic === "anomaly" || topic === "works" || topic === "charges" || topic === "consumption") && (
                 <>
                   <label className="field">
                     Начало периода
@@ -469,7 +469,7 @@ function App() {
                   </label>
                 </>
               )}
-              {(topic === "auto" || topic === "anomaly" || topic === "charges") && (
+              {(topic === "auto" || topic === "anomaly" || topic === "charges" || topic === "consumption") && (
                 <label className="field">
                   Ресурс
                   <select
