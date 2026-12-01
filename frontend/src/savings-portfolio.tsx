@@ -71,6 +71,36 @@ function displayPayback(value: Value | undefined) {
   if (value == null || !Number.isFinite(Number(value))) return "Нет оценки";
   return new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(Number(value));
 }
+function CashFlow({ result }: { result: Result }) {
+  if (result.status === "infeasible" || result.capex_rub == null || result.annual_net_savings_rub == null) return null;
+  const capex = Number(result.capex_rub);
+  const annual = Number(result.annual_net_savings_rub);
+  const months = result.horizon_months;
+  if (!Number.isFinite(capex) || !Number.isFinite(annual) || !Number.isInteger(months) || months < 1 || months > 60) return null;
+  const values = Array.from({ length: months + 1 }, (_, month) => annual * month / 12 - capex);
+  const low = Math.min(0, ...values), high = Math.max(0, ...values);
+  const span = high - low || 1;
+  const x = (month: number) => 70 + month * 650 / months;
+  const y = (value: number) => 175 - (value - low) / span * 135;
+  const money = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
+  return <section aria-labelledby="portfolio-cashflow-title">
+    <h3 id="portfolio-cashflow-title">Расчётный денежный поток</h3>
+    <p className="lab-details">Вложения учтены в начале, годовая чистая экономия распределена равномерно по месяцам. Это оценка без сезонности и дисконтирования.</p>
+    <svg className="portfolio-cashflow" viewBox="0 0 760 220" role="img" aria-labelledby="cashflow-svg-title cashflow-svg-description">
+      <title id="cashflow-svg-title">Накопленный эффект за {months} мес.</title>
+      <desc id="cashflow-svg-description">Начало: {money.format(values[0])} рублей, конец: {money.format(values[months])} рублей. Значения по месяцам доступны в таблице ниже.</desc>
+      <line x1="70" x2="720" y1={y(0)} y2={y(0)} stroke="var(--muted)" strokeDasharray="4 4" />
+      <polyline fill="none" stroke="var(--purple)" strokeWidth="3" points={values.map((value, month) => `${x(month)},${y(value)}`).join(" ")} />
+      <text x="64" y={y(0) - 5} textAnchor="end">0 ₽</text>
+      <text x="70" y="205">Начало</text>
+      <text x="720" y="205" textAnchor="end">{months} мес.</text>
+    </svg>
+    <details><summary>Значения по месяцам</summary><div className="table-wrap"><table>
+      <thead><tr><th scope="col">Месяц</th><th scope="col">Накопленный эффект, ₽</th></tr></thead>
+      <tbody>{values.map((value, month) => <tr key={month}><th scope="row">{month}</th><td>{money.format(value)}</td></tr>)}</tbody>
+    </table></div></details>
+  </section>;
+}
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
   const data = await response.json();
@@ -560,6 +590,7 @@ function App() {
                   </tbody>
                 </table>
               </div>
+              <CashFlow result={result} />
               <h3 className="lab-subheading" id="selected-title">
                 Выбранные мероприятия
               </h3>
