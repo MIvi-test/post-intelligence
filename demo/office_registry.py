@@ -449,6 +449,15 @@ class OfficeRegistry:
                                          for value, label in values.items()}
                 if set(previous.get("options", {})) - definition["options"].keys():
                     raise ValueError("Ключи уже опубликованных значений справочника нужно сохранить.")
+                order = payload.get("option_order")
+                if order is not None:
+                    if (not isinstance(order, list) or not all(isinstance(item, str) for item in order)
+                            or len(order) != len(definition["options"]) or set(order) != definition["options"].keys()):
+                        raise ValueError("Порядок должен перечислять все коды справочника по одному разу.")
+                    definition["option_order"] = order
+                elif "option_order" in previous:
+                    definition["option_order"] = [*previous["option_order"],
+                                                  *(item for item in definition["options"] if item not in previous["options"])]
             else:
                 kind = payload["type"]
                 if not isinstance(kind, str) or kind not in _FIELD_TYPES:

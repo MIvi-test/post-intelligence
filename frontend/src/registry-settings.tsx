@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 
 type FieldType = "text" | "number" | "date" | "boolean" | "dictionary";
 type Definition = { key: string; label: string; version: number };
-type Dictionary = Definition & { options: Record<string, string> };
+type Dictionary = Definition & { options: Record<string, string>; option_order?: string[] };
 type Field = Definition & {
   type: FieldType;
   dictionary?: string | null;
@@ -35,7 +35,7 @@ function dictionaryDraft(row?: Dictionary): DictionaryDraft {
   return {
     key: row?.key ?? "",
     label: row?.label ?? "",
-    options: row ? Object.entries(row.options).map(([key, label]) => ({ key, label, published: true })) : [{ key: "", label: "", published: false }],
+    options: row ? (row.option_order ?? Object.keys(row.options)).map((key) => ({ key, label: row.options[key], published: true })) : [{ key: "", label: "", published: false }],
   };
 }
 
@@ -59,7 +59,7 @@ function parseOptions(options: OptionDraft[]) {
   if (new Set(entries.map(([key]) => key)).size !== entries.length) {
     throw new Error("Коды значений должны быть уникальны.");
   }
-  return Object.fromEntries(entries);
+  return { options: Object.fromEntries(entries), option_order: entries.map(([key]) => key) };
 }
 
 async function request(
@@ -150,7 +150,7 @@ function Settings() {
         kind === "dictionary"
           ? {
               ...payload,
-              options: parseOptions(dictionary.options),
+              ...parseOptions(dictionary.options),
             }
           : {
               ...payload,
@@ -250,7 +250,7 @@ function Settings() {
               </label>
               <fieldset className="dictionary-options">
                 <legend>Значения справочника</legend>
-                <p><small>Например: urban — Городские отделения, rural — Сельские отделения. Опубликованные коды сохраняются; порядок после сохранения может измениться.</small></p>
+                <p><small>Например: urban — Городские отделения, rural — Сельские отделения. При сохранении обновляется порядок строк. Опубликованные коды сохраняются.</small></p>
                 {dictionary.options.map((option, index) => (
                   <div className="dictionary-option" key={index}>
                     <label className="field">
