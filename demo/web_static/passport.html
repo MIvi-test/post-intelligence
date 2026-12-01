@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QR-паспорт ОПС</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/registry.css">
+  <script defer src="/session.js"></script>
+  <script defer src="/passport.js"></script>
+</head>
+<body>
+<main id="main" class="office-energy-main content">
+  <header class="topbar">
+    <a id="passport-registry" href="/registry">Реестр ОПС</a>
+    <label class="theme-picker">Тема
+      <select data-theme-picker><option value="system">Системная</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select>
+    </label>
+  </header>
+  <h1 id="passport-title">QR-паспорт ОПС</h1>
+  <p id="passport-message" role="status"></p>
+  <div id="passport-content" hidden>
+    <section class="card registry-card">
+      <h2>Сведения об отделении</h2>
+      <dl id="passport-fields"></dl>
+    </section>
+    <section class="card registry-card">
+      <h2 id="passport-work-heading">Открытые работы</h2>
+      <ul id="passport-works"></ul>
+    </section>
+    <section class="card registry-card">
+      <h2>QR-код для быстрого доступа</h2>
+      <img id="passport-qr" alt="QR-код этой карточки ОПС" width="210" height="210">
+      <p><a id="passport-download" class="button button-subtle" download="passport-qr.png">Скачать PNG</a></p>
+    </section>
+  </div>
+</main>
+</body>
+</html>

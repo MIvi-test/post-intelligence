@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local environment
+.env
+.env.local
+
+# Local copy of the original task
+/primal_task.txt
+
+# Local agent tasks
+/.agents/
+
+/frontend/dist/
+/frontend/node_modules/
+/infra/osrm-data/

@@ -1,0 +1,94 @@
+.registry-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.registry-listing, .registry-card { padding: 1.2rem; }
+.registry-header { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; margin-bottom: 1rem; }
+.registry-header h2 { overflow-wrap: anywhere; }
+.registry-count, .registry-card-meta { color: var(--muted); font-size: .855rem; }
+.registry-card-meta:not(:empty) { margin-top: .3rem; }
+.registry-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: .68rem; margin-bottom: .9rem; }
+.registry-search { grid-column: 1 / -1; }
+.registry-filters .button { justify-self: stretch; }
+.registry-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: .7rem; }
+.registry-table { min-width: 23rem; }
+.registry-table th { position: static; }
+.registry-table td { vertical-align: middle; }
+.registry-table tr[data-active="true"] td { background: var(--purple-tint); }
+.registry-office-link { text-align: start; appearance: none; border: 0; background: transparent; color: var(--purple-dark); font-weight: 700; padding: .18rem 0; }
+.registry-office-link:hover { text-decoration: underline; }
+.registry-office-code { white-space: nowrap; }
+.registry-office-address { display: block; color: var(--muted); max-width: 32ch; overflow: hidden; text-overflow: ellipsis; margin-top: .16rem; font-size: .82rem; }
+.registry-badge { display: inline-flex; align-items: center; border-radius: 1rem; white-space: nowrap; padding: .18rem .56rem; background: var(--purple-tint); color: var(--purple-dark); font-weight: 660; font-size: .78rem; }
+.registry-badge[data-status="active"] { color: var(--success); background: var(--success-tint); }
+.registry-badge[data-status="temporarily_closed"] { color: var(--amber-dark); background: var(--amber-tint); }
+.registry-badge[data-status="archived"] { color: var(--muted); background: var(--control-track); }
+.registry-pagination { display: flex; flex-wrap: wrap; gap: .55rem; align-items: center; justify-content: space-between; padding-top: .9rem; font-size: .86rem; color: var(--muted); }
+.registry-empty, .registry-message { border-radius: .6rem; padding: .7rem .88rem; color: var(--muted); background: var(--paper-muted); border: 1px solid var(--border); font-size: .875rem; overflow-wrap: anywhere; }
+.registry-message { margin-bottom: .8rem; }
+.registry-message:empty { display: none; }
+.registry-message[data-tone="error"] { color: var(--error); background: var(--error-tint); border-color: var(--error-border); }
+.registry-message[data-tone="success"] { color: var(--success); background: var(--success-tint); border-color: var(--success-border); }
+.registry-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .82rem .95rem; margin: 0 0 .95rem; }
+.registry-fields .registry-span, .registry-edit-grid .registry-span { grid-column: 1 / -1; }
+.registry-fields dt { color: var(--muted); font-size: .79rem; font-weight: 600; }
+.registry-fields dd { margin: .16rem 0 0; overflow-wrap: anywhere; font-weight: 520; }
+.registry-history { margin-top: 1.05rem; padding-top: .8rem; border-top: 1px solid var(--border); }
+.registry-history summary { cursor: pointer; color: var(--purple-dark); font-weight: 670; font-size: .875rem; }
+.registry-history ol { list-style: none; padding: 0; margin: .58rem 0 0; }
+.registry-history li { padding: .58rem 0; border-bottom: 1px solid var(--border); }
+.registry-history time, .registry-history p { display: block; color: var(--muted); font-size: .855rem; }
+.registry-history li:last-child { border-bottom: 0; }
+.registry-edit-grid { display: grid; gap: .72rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.registry-card-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .55rem; margin-top: .95rem; }
+.registry-history [data-action="archive"] { color: var(--error); }
+@media (max-width: 32rem) {
+  .registry-header { flex-wrap: wrap; }
+  .registry-listing, .registry-card { padding: .85rem; }
+  .registry-count { flex: 1; text-align: end; }
+  .registry-edit-grid, .registry-fields { grid-template-columns: 1fr; }
+}
+
+.office-energy-content .card + .card { margin-top: 1rem; }
+.office-energy-content form + form { margin-top: 1rem; }
+.office-energy-content code {
+  overflow-wrap: anywhere; background: var(--paper-muted); border: 1px solid var(--border);
+  border-radius: .3rem; padding: .08rem .35rem; font-size: .84rem; color: var(--purple-dark);
+}
+
+.registry-configuration { padding: 1.05rem 1.2rem; margin-bottom: .95rem; }
+.registry-configuration summary { cursor: pointer; font-weight: 660; color: var(--purple-dark); }
+.registry-configuration form { display: grid; align-content: start; gap: .65rem; margin-top: .8rem; }
+#office-custom-fields { border: 1px solid var(--border); border-radius: .65rem; margin-top: .9rem; padding: .8rem; }
+#office-custom-fields legend { padding: 0 .35rem; font-size: .84rem; font-weight: 650; color: var(--muted); }
+
+.receipt-preview { display: block; max-width: 100%; width: auto; height: auto; margin: .65rem 0; }
+#receipt-form { margin-top: .75rem; }
+#receipt-history { padding-inline-start: 1.3rem; }
+#receipt-history li + li { margin-top: .65rem; }
+
+.dictionary-options { border: 1px solid var(--border); border-radius: .65rem; padding: .8rem; min-width: 0; }
+.dictionary-options legend { font-weight: 650; }
+.dictionary-options p { margin: 0 0 .65rem; }
+.dictionary-option { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: .5rem; margin-bottom: .75rem; }
+.dictionary-option-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .35rem; }
+
+.registry-settings-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 2rem; }
+.registry-settings-list ul { list-style: none; padding: 0; }
+.registry-settings-list li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .5rem 0; border-bottom: 1px solid var(--border); }
+.registry-settings-dialog { width: min(42rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); overflow: auto; border: 1px solid var(--border); border-radius: .75rem; padding: 1.5rem; }
+.registry-settings-dialog::backdrop { background: rgb(0 0 0 / 50%); }
+.registry-settings-dialog form { display: grid; gap: .8rem; }
+.registry-dialog-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.registry-passport-links, .registry-passport-sections { display: flex; flex-wrap: wrap; gap: .55rem; margin-block: 0 .9rem; }
+.registry-passport-sections { border-bottom: 1px solid var(--border); padding-block-end: .75rem; }
+.registry-passport-sections [aria-pressed="true"] { background: var(--purple-tint); color: var(--purple-dark); }
+.registry-header .registry-card-actions { margin-top: 0; }
+
+
+.registry-office-photo {
+  display: block;
+  width: min(100%, 32rem);
+  max-height: 22rem;
+  object-fit: contain;
+  object-position: left center;
+  border-radius: .65rem;
+  margin-bottom: .75rem;
+}

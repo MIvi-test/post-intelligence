@@ -1,0 +1,308 @@
+services:
+  postgres:
+    image: postgres:18.7-alpine3.24
+    user: "70:70"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    environment:
+      POSTGRES_DB: ${PEI_POSTGRES_DB:-pei}
+      POSTGRES_USER: ${PEI_POSTGRES_ADMIN_USER:-pei_admin}
+      POSTGRES_PASSWORD: ${PEI_POSTGRES_ADMIN_PASSWORD:-pei-admin-local-demo}
+      POSTGRES_INITDB_ARGS: --auth-local=scram-sha-256 --auth-host=scram-sha-256
+      PEI_POSTGRES_USER: ${PEI_POSTGRES_USER:-pei}
+      PEI_POSTGRES_PASSWORD: ${PEI_POSTGRES_PASSWORD:-pei-local-demo}
+    tmpfs:
+      - /run/postgresql:rw,nosuid,nodev,noexec,mode=3775,uid=70,gid=70
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - ./infra/postgres-init.sh:/docker-entrypoint-initdb.d/01-pei-role.sh:ro
+    networks: [database]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          test "$$(PGUSER="$$PEI_POSTGRES_USER" PGPASSWORD="$$PEI_POSTGRES_PASSWORD" PGDATABASE="$$POSTGRES_DB"
+          psql -X -w -h 127.0.0.1 -Atqc 'SELECT NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
+          FROM pg_roles WHERE rolname = current_user')" = t
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  dataset-init:
+    build: .
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    command: ["python", "-B", "-m", "scripts.stage_demo_archive",
+              "/data/archive.zip", "--schema", "${PEI_ARCHIVE_DB_SCHEMA:-pei_stage_v1}"]
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: ${PEI_POSTGRES_DB:-pei}
+      PGUSER: ${PEI_POSTGRES_USER:-pei}
+      PGPASSWORD: ${PEI_POSTGRES_PASSWORD:-pei-local-demo}
+    volumes:
+      - type: bind
+        source: ${PEI_ARCHIVE_HOST_FILE:-./dataset/pei-demo-2026q3-v1.zip}
+        target: /data/archive.zip
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [database]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    build: .
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,mode=1777
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: ${PEI_POSTGRES_DB:-pei}
+      PGUSER: ${PEI_POSTGRES_USER:-pei}
+      PGPASSWORD: ${PEI_POSTGRES_PASSWORD:-pei-local-demo}
+      PEI_DB_SCHEMA: ${PEI_DB_SCHEMA:-pei_demo}
+      PEI_ARCHIVE_DB_SCHEMA: ${PEI_ARCHIVE_DB_SCHEMA:-pei_stage_v1}
+      PEI_ARCHIVE_DATASET_ID: ${PEI_ARCHIVE_DATASET_ID:-pei-demo-2026q3-v1}
+      PEI_PUBLIC_ORIGIN: ${PEI_PUBLIC_ORIGIN:-http://localhost:8080}
+      PEI_DEMO_USERS: "${PEI_DEMO_USERS:-1}"
+      PEI_BOOTSTRAP_ADMIN_PASSWORD: ${PEI_BOOTSTRAP_ADMIN_PASSWORD:-}
+      PEI_OSRM_URL: ${PEI_OSRM_URL:-}
+      PEI_OSRM_DATASET: ${PEI_OSRM_DATASET:-}
+      PEI_OSM_TILE_URL: ${PEI_OSM_TILE_URL:-}
+      PEI_NOMINATIM_URL: ${PEI_NOMINATIM_URL:-}
+      PEI_COPILOT_PROVIDER: ${PEI_COPILOT_PROVIDER:-ollama}
+      PEI_COPILOT_OPENAI_URL: ${PEI_COPILOT_OPENAI_URL:-}
+      PEI_COPILOT_OPENAI_MODEL: ${PEI_COPILOT_OPENAI_MODEL:-}
+      PEI_COPILOT_OPENAI_API_KEY: ${PEI_COPILOT_OPENAI_API_KEY:-}
+      PEI_COPILOT_OLLAMA_URL: ${PEI_COPILOT_OLLAMA_URL-http://ollama:11434}
+      PEI_COPILOT_OLLAMA_MODEL: ${PEI_COPILOT_OLLAMA_MODEL:-qwen3-vl:2b-instruct}
+      PEI_COPILOT_TIMEOUT_SECONDS: ${PEI_COPILOT_TIMEOUT_SECONDS:-90}
+      PEI_COPILOT_QUEUE_TIMEOUT_SECONDS: ${PEI_COPILOT_QUEUE_TIMEOUT_SECONDS:-20}
+      PEI_COPILOT_QUEUE_SIZE: ${PEI_COPILOT_QUEUE_SIZE:-4}
+      PEI_COPILOT_CONTEXT_TOKENS: ${PEI_COPILOT_CONTEXT_TOKENS:-8192}
+      PEI_COPILOT_GENERATION_TOKENS: ${PEI_COPILOT_GENERATION_TOKENS:-1200}
+      PEI_COPILOT_EMBEDDING_MODEL: ${PEI_COPILOT_EMBEDDING_MODEL:-}
+      PEI_COPILOT_EMBEDDING_URL: ${PEI_COPILOT_EMBEDDING_URL:-http://ollama:11434}
+      PEI_METRICS_PORT: "9108"
+    networks: [database, app, monitoring, model_access]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgres:
+        condition: service_healthy
+        restart: true
+      dataset-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8765/healthz', timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    restart: unless-stopped
+
+  ollama:
+    build:
+      context: .
+      dockerfile: infra/Ollama.Dockerfile
+    init: true
+    user: "10004:10004"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    devices:
+      - "nvidia.com/gpu=all"
+    read_only: true
+    environment:
+      HOME: /var/lib/ollama
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_MODELS: /var/lib/ollama/models
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_NOPRUNE: "1"
+      PEI_OLLAMA_AUTO_PULL: "0"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      PEI_COPILOT_OLLAMA_MODEL: ${PEI_COPILOT_OLLAMA_MODEL:-qwen3-vl:2b-instruct}
+    volumes:
+      - ollama_data:/var/lib/ollama
+      - type: bind
+        source: ${PEI_OLLAMA_MODELS_DIR:-${HOME}/.ollama/models}
+        target: /var/lib/ollama/models
+        read_only: true
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777
+    networks: [app, ollama_egress]
+    healthcheck:
+      test: ["CMD-SHELL", 'ollama show "$$PEI_COPILOT_OLLAMA_MODEL" > /dev/null']
+      interval: 10s
+      timeout: 5s
+      start_period: 5m
+      retries: 6
+    restart: unless-stopped
+
+  osrm:
+    image: ghcr.io/project-osrm/osrm-backend:v6.0.0
+    profiles: [routing]
+    user: "10003:10003"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    command: ["osrm-routed", "--algorithm", "mld", "--threads", "2", "/data/network.osrm"]
+    volumes:
+      - ${PEI_OSRM_DATA_DIR:-./infra/osrm-data}:/data:ro
+    networks: [app]
+    restart: unless-stopped
+
+  caddy:
+    build:
+      context: .
+      dockerfile: infra/Caddy.Dockerfile
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "80"
+    environment:
+      PEI_CADDY_SITE: ${PEI_CADDY_SITE:-http://localhost}
+    ports:
+      - "${PEI_HOST_BIND:-127.0.0.1}:${PEI_HTTP_PORT:-8080}:80"
+      - "${PEI_HOST_BIND:-127.0.0.1}:${PEI_HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [edge, app]
+    depends_on:
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.13.5
+    profiles: [monitoring]
+    user: "65534:65534"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    volumes:
+      - ./infra/monitoring/prometheus:/etc/prometheus:ro
+      - prometheus_data:/prometheus
+    networks: [monitoring]
+    depends_on:
+      web:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    profiles: [monitoring]
+    user: "472:472"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        : "$${GF_SECURITY_ADMIN_PASSWORD:?Set PEI_GRAFANA_ADMIN_PASSWORD to start Grafana}"
+        exec /run.sh
+    environment:
+      GF_DATABASE_TYPE: postgres
+      GF_DATABASE_HOST: grafana-db:5432
+      GF_DATABASE_NAME: grafana
+      GF_DATABASE_USER: grafana
+      GF_DATABASE_PASSWORD: ${PEI_GRAFANA_DB_PASSWORD:-pei-grafana-db-local-demo}
+      GF_SECURITY_ADMIN_PASSWORD: ${PEI_GRAFANA_ADMIN_PASSWORD:-}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,mode=1777
+      - /var/lib/grafana:rw,nosuid,nodev,noexec,mode=0750,uid=472,gid=472
+    ports:
+      - "127.0.0.1:${PEI_GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./infra/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    networks: [monitoring, grafana_database, grafana_edge]
+    depends_on:
+      grafana-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  grafana-db:
+    image: postgres:18.7-alpine3.24
+    profiles: [monitoring]
+    user: "70:70"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    environment:
+      POSTGRES_DB: grafana
+      POSTGRES_USER: grafana_admin
+      POSTGRES_PASSWORD: ${PEI_GRAFANA_DB_ADMIN_PASSWORD:-pei-grafana-db-admin-local-demo}
+      POSTGRES_INITDB_ARGS: --auth-local=scram-sha-256 --auth-host=scram-sha-256
+      PEI_GRAFANA_DB_PASSWORD: ${PEI_GRAFANA_DB_PASSWORD:-pei-grafana-db-local-demo}
+    tmpfs:
+      - /run/postgresql:rw,nosuid,nodev,noexec,mode=3775,uid=70,gid=70
+    volumes:
+      - grafana_db_data:/var/lib/postgresql
+      - ./infra/monitoring/grafana-db-init.sh:/docker-entrypoint-initdb.d/01-grafana-role.sh:ro
+    networks: [grafana_database]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          test "$$(PGUSER=grafana PGPASSWORD="$$PEI_GRAFANA_DB_PASSWORD" PGDATABASE=grafana
+          psql -X -w -h 127.0.0.1 -Atqc 'SELECT NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
+          AND has_schema_privilege(current_user, '\''public'\'', '\''CREATE'\'')
+          FROM pg_roles WHERE rolname = current_user')" = t
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+networks:
+  edge:
+  app:
+    internal: true
+  database:
+    internal: true
+  monitoring:
+    internal: true
+  grafana_database:
+    internal: true
+  grafana_edge:
+  ollama_egress:
+  model_access:
+
+volumes:
+  ollama_data:
+  postgres_data:
+  caddy_data:
+  caddy_config:
+  prometheus_data:
+  grafana_db_data:

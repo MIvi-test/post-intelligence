@@ -1,0 +1,14 @@
+# Содержимое ZIP-пакета при распаковке в dataset/
+/*.csv
+/manifest.json
+/validation_report.json
+
+# Временные файлы табличных редакторов
+.~lock.*#
+~$*
+
+# Local generated dataset v2
+/pei-demo-2026q3-v2.zip
+/pei-v2-*/
+/pei-demo-2026q3-v2-cold-wave.zip
+/pei-demo-2026q3-v2-cold-wave.truth.json

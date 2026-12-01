@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#241a3b">
+  <title>Закрытие ОПС · Лаборатория сценариев</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/session.js"></script>
+  <script defer src="/scenario-form.js"></script>
+  <script defer src="/simulation-closure.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">К основному содержанию</a>
+  <aside class="rail">
+    <div class="identity"><div class="identity-mark" aria-hidden="true"><span></span><span></span><span></span></div><div><strong>Энергообзор</strong><span>Почтовая сеть</span></div></div>
+    <nav class="rail-nav" aria-label="Разделы">
+      <a href="/"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Обзор</a>
+      <a href="/registry"><i class="nav-symbol nav-registry" aria-hidden="true"></i> Реестр ОПС</a>
+      <a href="/operations"><i class="nav-symbol nav-calendar" aria-hidden="true"></i> Календарь работ</a>
+      <a href="/simulation" class="rail-current"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Симуляция</a>
+    </nav>
+  </aside>
+  <main id="main">
+    <header class="topbar">
+      <div class="topbar-location"><a href="/simulation">Симуляция</a><span aria-hidden="true">/</span><strong>Закрытие ОПС</strong></div>
+      <label class="theme-picker">Тема
+        <select data-theme-picker>
+          <option value="system">Системная</option>
+          <option value="light">Светлая</option>
+          <option value="dark">Тёмная</option>
+        </select>
+      </label>
+    </header>
+    <div class="content">
+      <section class="page-header"><div><h1>Закрытие отделения</h1><p>Оценка перераспределения посетителей и очередей соседних ОПС.</p></div><span class="source-pill"><span aria-hidden="true"></span>Синтетические данные</span></section>
+      <section class="card lab-card" aria-labelledby="closure-input-title">
+        <h2 id="closure-input-title">Параметры сценария</h2>
+        <p class="lab-details">В базе открыты четыре ОПС. Сценарий закрывает одно из них на год и распределяет его поток по заданным долям. При закрытии A отделения B, C и D получают 50%, 30% и 20% потока соответственно. При выборе B, C или D 10% потока остаётся потерянным или отложенным.</p>
+        <form id="closure-form" class="lab-form"><label class="field">Закрываемое ОПС<select name="office"><option value="A">ОПС A</option><option value="B">ОПС B</option><option value="C">ОПС C</option><option value="D">ОПС D</option></select></label><button class="button button-primary" type="submit">Сравнить</button></form>
+        <p id="closure-status" class="import-status lab-status" role="status">Ещё не запускалось</p>
+      </section>
+      <section id="closure-results" class="card lab-card" aria-labelledby="closure-title" hidden>
+        <h2 id="closure-title">Поток и очереди</h2>
+        <p id="closure-versions" class="lab-details"></p>
+        <p id="closure-summary"></p>
+        <p class="lab-details">Таблица показывает годовой спрос. Модель M/M/c усредняет поток за часы работы. При загрузке от 100% очередь неустойчива, и стационарная оценка ожидания недоступна.</p>
+        <div class="table-wrap lab-table" tabindex="0" aria-label="Спрос и очередь по отделениям"><table><thead><tr><th scope="col">ОПС</th><th scope="col">Спрос в базе, посещений/год</th><th scope="col">Спрос в сценарии, посещений/год</th><th scope="col">Мощность открытого ОПС, посещений/час</th><th scope="col">Загрузка базы</th><th scope="col">Загрузка сценария</th><th scope="col">Ожидание базы, мин</th><th scope="col">Ожидание сценария, мин</th></tr></thead><tbody id="closure-offices"></tbody></table></div>
+        <h3 class="lab-subheading">Переводы спроса</h3><p id="closure-transfers"></p>
+        <div class="lab-actions"><button id="closure-export" class="button button-subtle" type="button">Скачать входы и результаты (JSON)</button></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

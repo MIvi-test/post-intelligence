@@ -1,0 +1,311 @@
+{
+  "uid": "pei-monitoring",
+  "title": "Post Energy Intelligence · Мониторинг",
+  "schemaVersion": 39,
+  "editable": false,
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Доступность сбора метрик",
+      "description": "Последний результат опроса цели Prometheus.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pei-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pei-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "up{job=\"pei\"}",
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Недоступна"
+                },
+                "1": {
+                  "text": "Доступна"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "values": false
+        },
+        "colorMode": "background"
+      }
+    },
+    {
+      "id": 2,
+      "title": "Интенсивность HTTP-запросов",
+      "description": "Среднее число запросов в секунду за пять минут.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pei-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 9,
+        "x": 6,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pei-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(rate(pei_http_requests_total{job=\"pei\"}[5m]))",
+          "legendFormat": "Все запросы",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "Доля HTTP 5xx",
+      "description": "Доля ответов 5xx за пять минут. Если запросов за окно нет, значение отсутствует.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pei-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 9,
+        "x": 15,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pei-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "(sum(rate(pei_http_requests_total{job=\"pei\",status_class=\"5xx\"}[5m])) or 0 * sum(rate(pei_http_requests_total{job=\"pei\"}[5m]))) / (sum(rate(pei_http_requests_total{job=\"pei\"}[5m])) > 0)",
+          "legendFormat": "HTTP 5xx",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "Время обработки HTTP-запросов",
+      "description": "Перцентили времени обработки по всем HTTP-маршрутам за пять минут.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pei-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pei-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(pei_http_request_duration_seconds_bucket{job=\"pei\"}[5m])))",
+          "legendFormat": "p95",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pei-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(pei_http_request_duration_seconds_bucket{job=\"pei\"}[5m])))",
+          "legendFormat": "p99",
+          "range": true,
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "Исходы операций",
+      "description": "Оценка числа операций за пять минут по типам и исходам. success — успех, rejected — отклонено, error — ошибка.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pei-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 16
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pei-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (operation, outcome) (increase(pei_operations_total{job=\"pei\"}[5m]))",
+          "legendFormat": "{{operation}} · {{outcome}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "title": "Длительность операций",
+      "description": "Перцентили длительности по типам операций за пять минут.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pei-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 16
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pei-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95, sum by (operation, le) (rate(pei_operation_duration_seconds_bucket{job=\"pei\"}[5m])))",
+          "legendFormat": "{{operation}} · p95",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pei-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.99, sum by (operation, le) (rate(pei_operation_duration_seconds_bucket{job=\"pei\"}[5m])))",
+          "legendFormat": "{{operation}} · p99",
+          "range": true,
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    }
+  ]
+}

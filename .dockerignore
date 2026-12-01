@@ -1,0 +1,14 @@
+.git
+.agents
+.env
+.env.*
+.venv
+**/__pycache__
+**/*.pyc
+
+frontend/dist
+frontend/node_modules
+infra/osrm-data
+
+dataset/pei-demo-2026q3-v2.zip
+dataset/pei-v2-*

@@ -1,0 +1,86 @@
+.operations-filters, .operations-section { padding: 1.15rem 1.25rem; }
+.operations-filter-grid { display: grid; grid-template-columns: minmax(9rem, 1.5fr) repeat(2, minmax(8rem, 1fr)) minmax(8rem, 1fr) auto; gap: .7rem; align-items: end; }
+.operations-filter-grid > *, .operations-form-grid > * { min-width: 0; }
+.operations-filter-foot { display: flex; flex-wrap: wrap; gap: .55rem 1rem; justify-content: space-between; align-items: center; margin-top: .75rem; }
+.operations-periods { display: flex; flex-wrap: wrap; gap: .38rem; }
+.operations-editor-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+.operations-periods .button { min-height: 2.05rem; padding: .28rem .68rem; font-size: .815rem; }
+.operations-layout { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: .95rem; margin-top: .95rem; align-items: start; }
+.operations-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .35rem .65rem; }
+.operations-section h2 { font-size: 1.06rem; }
+.operations-hint { color: var(--muted); font-size: .86rem; margin: 0; }
+.operations-section > .operations-hint { margin: .72rem 0; }
+.operations-message {
+  padding: .68rem .92rem; margin: .8rem 0 0; border: 1px solid var(--success-border);
+  border-radius: .6rem; background: var(--success-tint); color: var(--success); font-size: .875rem;
+}
+.operations-message[data-error="true"] { background: var(--error-tint); border-color: var(--error-border); color: var(--error); }
+.operations-deadlines { display: flex; flex-wrap: wrap; gap: .38rem; margin-top: .7rem; }
+.operations-state {
+  display: inline-flex; align-items: center; color: var(--purple-dark); background: var(--purple-tint);
+  border-radius: 1rem; padding: .18rem .56rem; font-size: .78rem; font-weight: 660;
+}
+.operations-state[data-tone="late"] { color: var(--error); background: var(--error-tint); }
+.operations-state[data-tone="soon"] { color: var(--amber-dark); background: var(--amber-tint); }
+.operations-state[data-tone="done"] { color: var(--success); background: var(--success-tint); }
+.operations-day { margin-top: 1.05rem; }
+.operations-calendar-wrap { overflow-x: auto; margin: 1rem 0; }
+.operations-calendar { display: grid; grid-template-columns: repeat(7, minmax(7rem, 1fr)); gap: .4rem; min-width: 52rem; }
+.operations-calendar > strong { text-align: center; color: var(--muted); }
+.operations-calendar-day { display: flex; flex-direction: column; gap: .4rem; min-height: 5rem; padding: .6rem; border: 1px solid var(--border); border-radius: .5rem; }
+.operations-calendar-day small { color: var(--muted); }
+.operations-day h3 { color: var(--muted); font-size: .82rem; text-transform: uppercase; letter-spacing: .04em; margin-bottom: .45rem; }
+.operations-work {
+  border-top: 1px solid var(--border); padding: .72rem .35rem;
+  display: flex; flex-wrap: wrap; align-items: start; gap: .65rem; justify-content: space-between;
+  border-radius: .45rem; transition: background-color 120ms ease;
+}
+.operations-work:hover { background: var(--row-hover); }
+.operations-work-content { flex: 1 1 13rem; min-width: 0; overflow-wrap: anywhere; }
+.operations-work .operations-summary { font-size: .95rem; font-weight: 640; color: var(--ink); }
+.operations-work .operations-hint { margin-top: .24rem; }
+.operations-work-states { display: flex; flex-wrap: wrap; gap: .34rem; }
+.operations-work-description { margin-top: .24rem; font-size: .865rem; color: var(--ink); }
+.operations-work-actions { display: grid; gap: .35rem; width: 100%; }
+.operations-events { margin: .48rem 0 .14rem; padding-left: 1.25rem; font-size: .855rem; color: var(--muted); }
+.operations-events li + li { margin-top: .22rem; }
+.operations-transition {
+  width: 100%; padding: .65rem .78rem; border-radius: .55rem;
+  background: var(--paper-muted); border: 1px solid var(--border);
+}
+.operations-transition summary, .operations-add-template summary { cursor: pointer; font-size: .86rem; font-weight: 650; color: var(--purple-dark); }
+.operations-transition form, .operations-add-template form { display: grid; gap: .58rem; margin-top: .68rem; }
+.operations-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .68rem; }
+.operations-section > form { margin-top: .7rem; }
+.operations-section input, .operations-filters input {
+  display: block; width: 100%; min-width: 0; box-sizing: border-box; min-height: 2.55rem;
+  padding: .42rem .62rem; border: 1px solid var(--input-border); border-radius: .58rem;
+  color: var(--ink); background: var(--paper); font: inherit; font-weight: 450;
+}
+.operations-section input:focus, .operations-filters input:focus {
+  border-color: var(--focus); box-shadow: 0 0 0 3px var(--focus-ring); outline: none;
+}
+.operations-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .55rem; margin-top: .72rem; }
+.operations-template-list { list-style: none; padding: 0; margin: .68rem 0; }
+.operations-template-list li { border-top: 1px solid var(--border); padding: .58rem 0; overflow-wrap: anywhere; }
+.operations-template-list .operations-hint { margin-top: .16rem; }
+.operations-generate { margin: .42rem 0; width: 100%; }
+.operations-add-template { margin-top: .75rem; padding-top: .75rem; border-top: 1px solid var(--border); }
+.operations-add-template form > .button { justify-self: start; }
+
+@media (max-width: 77rem) { .operations-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 61rem) { .operations-layout { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 32rem) { .operations-filter-grid, .operations-form-grid { grid-template-columns: minmax(0, 1fr); } }
+
+.operations-inbox { margin-bottom: .95rem; border-color: var(--source-border); }
+.operations-inbox .operations-actions { justify-content: flex-start; }
+.operations-inbox .operations-template-list:empty { margin: 0; }
+.operations-work:focus { outline: .15rem solid var(--focus); outline-offset: .15rem; }
+
+.operations-checklist {
+  display: grid; gap: .45rem; padding: .55rem .7rem; border: 1px solid var(--border);
+}
+.operations-checklist label { display: flex; align-items: start; gap: .45rem; }
+.operations-checklist input { width: auto; min-height: 0; margin: .2rem 0 0; accent-color: var(--purple); }
+.operations-completion textarea { width: 100%; font: inherit; color: var(--ink); background: var(--paper); }
+.operations-completion-evidence .button { margin-top: .35rem; }

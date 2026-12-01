@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#23183b">
+  <title>Вход · Post Energy Intelligence</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/login.js"></script>
+</head>
+<body class="login-page">
+  <main class="login-layout">
+    <section class="card login-card">
+      <div class="login-top">
+        <div class="identity login-brand">
+          <div class="identity-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+          <div><strong>Post Energy Intelligence</strong><span>Управление эффективностью почтовой сети</span></div>
+        </div>
+        <label class="theme-picker">Тема
+          <select data-theme-picker>
+            <option value="system">Системная</option>
+            <option value="light">Светлая</option>
+            <option value="dark">Тёмная</option>
+          </select>
+        </label>
+      </div>
+      <h1>Вход в систему</h1>
+      <p>Введите логин и пароль.</p>
+      <form id="login-form">
+        <label class="field">Учётная запись
+          <input name="username" autocomplete="username" required>
+        </label>
+        <datalist id="demo-accounts">
+          <option value="employee">Сотрудник отделения</option>
+          <option value="office_manager">Руководитель отделения</option>
+          <option value="operations">Служба эксплуатации</option>
+          <option value="regional_manager">Региональный менеджер</option>
+          <option value="admin">Администратор</option>
+        </datalist>
+        <label class="field">Пароль
+          <input name="password" type="password" autocomplete="current-password" required placeholder="Введите пароль">
+        </label>
+        <p id="login-error" class="login-error" role="alert" hidden></p>
+        <button class="button button-primary" type="submit">Войти</button>
+      </form>
+      <div class="demo-roles" aria-label="Быстрый выбор демонстрационной роли" hidden>
+        <p class="demo-roles-title">Быстрый выбор роли (демо)</p>
+        <div class="demo-roles-grid">
+          <button type="button" class="demo-role-btn" data-demo-user="employee">
+            <strong>Сотрудник ОПС</strong>
+            <span>ОПС 0012 · просмотр и работы</span>
+          </button>
+          <button type="button" class="demo-role-btn" data-demo-user="office_manager">
+            <strong>Руководитель ОПС</strong>
+            <span>ОПС 0012 · импорт и карточка</span>
+          </button>
+          <button type="button" class="demo-role-btn" data-demo-user="operations">
+            <strong>Эксплуатация</strong>
+            <span>Регион R01 · календарь работ</span>
+          </button>
+          <button type="button" class="demo-role-btn" data-demo-user="regional_manager">
+            <strong>Региональный менеджер</strong>
+            <span>Регион R01 · реестр и показатели</span>
+          </button>
+          <button type="button" class="demo-role-btn" data-demo-user="admin">
+            <strong>Администратор</strong>
+            <span>Вся сеть · справочники и доступ</span>
+          </button>
+        </div>
+        <p class="demo-hint">Клик по роли подставит логин и демо-пароль <code>pei-demo-only</code>.</p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,166 @@
+.road-map {
+  height: 24rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--paper-muted);
+  z-index: 0;
+}
+.road-selection {
+  display: grid;
+  gap: 0.8rem;
+  justify-items: start;
+}
+.road-selection li {
+  margin: 0.35rem 0;
+}
+.road-selection li button {
+  margin-left: 0.5rem;
+}
+
+ul.map-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.map-page-header {
+  display: grid;
+  gap: 0.35rem;
+  padding-block: 0.35rem;
+  text-align: center;
+}
+.map-page-header h1 {
+  font-size: clamp(1.9rem, 3.3vw, 2.375rem);
+  line-height: 1.21;
+}
+.map-page-header p {
+  color: var(--muted);
+}
+.map-modes,
+.map-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.map-modes {
+  justify-content: center;
+}
+.map-content .map-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+.map-content .map-controls > .field {
+  min-width: 0;
+}
+.map-content .map-controls > .map-note {
+  grid-column: 1 / -1;
+  padding-bottom: 0;
+}
+.map-frame {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+}
+.map-layer-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.6rem 1rem;
+}
+.map-layer-controls .check-label {
+  min-height: 2.5rem;
+}
+.map-layer-note {
+  color: var(--muted);
+}
+.map-frame:fullscreen {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 1rem;
+  background: var(--paper);
+}
+.map-frame:fullscreen .road-map,
+.map-frame:fullscreen .analytic-viewport {
+  height: auto;
+  flex: 1;
+}
+.analytic-viewport,
+.map-content .road-map,
+.map-empty {
+  height: clamp(30rem, 64vh, 37.5rem);
+  border-radius: 0.75rem;
+}
+.analytic-viewport {
+  overflow: hidden;
+}
+.analytic-viewport[data-zoomed="true"] {
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+.analytic-viewport[data-dragging="true"],
+.analytic-viewport[data-dragging="true"] .map-marker {
+  cursor: grabbing;
+}
+.analytic-viewport .map-canvas {
+  height: 100%;
+  min-height: 0;
+  background-color: color-mix(in srgb, var(--purple) 9%, var(--paper));
+  background-image:
+    repeating-linear-gradient(
+      14deg,
+      transparent 0 10rem,
+      var(--border) 10rem calc(10rem + 1px),
+      transparent calc(10rem + 1px) 16rem
+    ),
+    repeating-linear-gradient(
+      105deg,
+      transparent 0 7rem,
+      var(--border) 7rem calc(7rem + 1px),
+      transparent calc(7rem + 1px) 13rem
+    );
+  background-size: auto;
+}
+.analytic-viewport .map-note,
+.map-empty {
+  padding: 1rem;
+  background: var(--paper-muted);
+  color: var(--muted);
+}
+.map-empty {
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  text-align: center;
+}
+.map-legend-panel,
+.map-comparison {
+  display: grid;
+  gap: 0.65rem;
+}
+.map-comparison summary {
+  cursor: pointer;
+}
+.map-retry {
+  justify-self: start;
+}
+.road-pin {
+  display: grid;
+  place-items: center;
+  border: 2px solid var(--paper);
+  border-radius: 50%;
+  background: var(--purple-dark);
+  color: var(--paper);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 30%);
+  font-weight: 700;
+}
+.road-pin.is-selected {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.road-selection .field {
+  min-width: min(100%, 18rem);
+}

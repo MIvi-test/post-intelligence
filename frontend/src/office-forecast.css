@@ -1,0 +1,7 @@
+.forecast-fields {
+  display: contents;
+}
+.forecast-chart {
+  width: 100%;
+  height: 300px;
+}

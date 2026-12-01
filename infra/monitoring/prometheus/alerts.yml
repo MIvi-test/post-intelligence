@@ -1,0 +1,25 @@
+groups:
+  - name: pei
+    rules:
+      - alert: PEITargetDown
+        expr: up{job="pei"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Prometheus не получает метрики PEI"
+          description: "Цель {{ $labels.instance }} недоступна для сбора метрик не менее двух минут."
+
+      - alert: PEIHighHttp5xxShare
+        expr: |
+          (
+            sum(rate(pei_http_requests_total{job="pei",status_class="5xx"}[5m]))
+            / sum(rate(pei_http_requests_total{job="pei"}[5m]))
+          ) > 0.05
+          and sum(increase(pei_http_requests_total{job="pei"}[5m])) >= 30
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Высокая доля HTTP 5xx в PEI"
+          description: "Доля HTTP 5xx превышает 5% не менее пяти минут при объёме от 30 запросов за пятиминутное окно."

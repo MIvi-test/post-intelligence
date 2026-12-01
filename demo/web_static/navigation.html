@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#241a3b">
+  <title>Маршрут бригады · Энергообзор</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/session.js"></script>
+  <script defer src="/scenario-form.js"></script>
+  <script defer src="/navigation.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">К основному содержанию</a>
+  <aside class="rail">
+    <div class="identity"><div class="identity-mark" aria-hidden="true"><span></span><span></span><span></span></div><div><strong>Энергообзор</strong><span>Почтовая сеть</span></div></div>
+    <nav class="rail-nav" aria-label="Разделы">
+      <a href="/"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Обзор</a>
+      <a href="/registry"><i class="nav-symbol nav-registry" aria-hidden="true"></i> Реестр ОПС</a>
+      <a href="/operations"><i class="nav-symbol nav-calendar" aria-hidden="true"></i> Календарь работ</a>
+      <a href="/simulation"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Симуляция</a>
+      <a href="/incidents"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Инциденты</a>
+      <a href="/navigation" class="rail-current"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Маршрут бригады</a>
+    </nav>
+  </aside>
+  <main id="main">
+    <header class="topbar">
+      <div class="topbar-location"><a href="/simulation">Лаборатория</a><span aria-hidden="true">/</span><strong>Маршрут бригады</strong></div>
+      <label class="theme-picker">Тема<select data-theme-picker><option value="system">Системная</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select></label>
+    </header>
+    <div class="content">
+      <section class="page-header"><div><h1>Маршрут бригады</h1><p>Сравнение кратчайшего маршрута и маршрута с учётом потерь до восстановления.</p></div><span class="source-pill"><span aria-hidden="true"></span>Синтетические данные</span></section>
+      <section class="card lab-card" aria-labelledby="input-title">
+        <h2 id="input-title">Параметры расчёта</h2>
+        <p class="lab-details">Расчёт начинается с базы и заканчивается после последней работы. Эталон использует расстояния по прямой на условной плоскости. Результат служит предложением диспетчеру.</p>
+        <form class="lab-form" id="navigation-form">
+          <label class="field">Набор данных<select name="case"><option value="reference">Эталонный пример</option><option value="archive" disabled>Архивный набор</option></select></label>
+          <label class="field" data-reference-field>Скорость, км/ч<input name="speed_kmh" type="number" min="1" max="150" step="any" value="30" required></label>
+          <label class="field" data-reference-field>Потери D, ₽/ч<input name="loss_d" type="number" min="0" max="1000000" step="any" value="5000" required></label>
+          <label class="field" data-reference-field>Лимит смены, ч (необязательно)<input name="shift_hours" type="number" min="0" max="24" step="any"></label>
+          <button class="button button-primary" type="submit">Рассчитать</button>
+        </form>
+        <p id="navigation-options" class="lab-details" role="status">Проверяем доступность архивного набора…</p>
+        <p id="navigation-status" class="import-status lab-status" role="status">Ещё не запускалось</p>
+      </section>
+      <section id="navigation-results" class="card lab-card" aria-labelledby="result-title" hidden>
+        <h2 id="result-title">Результат расчёта</h2>
+        <p id="navigation-versions" class="lab-details"></p>
+        <p id="navigation-context" class="lab-details"></p>
+        <ul id="navigation-notes"></ul>
+        <p id="navigation-outcome" role="status"></p>
+        <div id="navigation-plans">
+          <h3 class="lab-subheading">Сравнение маршрутов</h3>
+          <div class="table-wrap lab-table" tabindex="0" aria-label="Сравнение маршрутов"><table><thead><tr><th scope="col">Показатель</th><th scope="col">Кратчайший</th><th scope="col">Минимум затрат</th></tr></thead><tbody id="navigation-metrics"></tbody></table></div>
+          <p class="lab-details">Время прибытия и завершения указано в часах от начала планирования; завершение включает ремонт.</p>
+          <h3 class="lab-subheading">Кратчайший маршрут</h3>
+          <div class="table-wrap lab-table" tabindex="0" aria-label="Работы кратчайшего маршрута"><table><thead><tr><th scope="col">Порядок и работа</th><th scope="col">Узел</th><th scope="col">Прибытие, ч</th><th scope="col">Завершение, ч</th><th scope="col">Сроки, ч</th><th scope="col">Поездка, ч</th><th scope="col">Расстояние, км</th><th scope="col">Потери, ₽</th><th scope="col">Штраф, ₽</th></tr></thead><tbody id="navigation-shortest"></tbody></table></div>
+          <h3 class="lab-subheading">Маршрут с минимумом затрат</h3>
+          <div class="table-wrap lab-table" tabindex="0" aria-label="Работы экономического маршрута"><table><thead><tr><th scope="col">Порядок и работа</th><th scope="col">Узел</th><th scope="col">Прибытие, ч</th><th scope="col">Завершение, ч</th><th scope="col">Сроки, ч</th><th scope="col">Поездка, ч</th><th scope="col">Расстояние, км</th><th scope="col">Потери, ₽</th><th scope="col">Штраф, ₽</th></tr></thead><tbody id="navigation-economic"></tbody></table></div>
+        </div>
+        <h3 class="lab-subheading">Нераспределённые работы и причины</h3><ul id="navigation-unassigned"></ul>
+        <div class="lab-actions"><button id="navigation-export" class="button button-subtle" type="button">Скачать входы и результаты (JSON)</button></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

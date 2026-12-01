@@ -1,0 +1,1714 @@
+{
+  "source": "dataset/pei-demo-2026q3-v1.zip CSV headers",
+  "source_version": "1",
+  "target_version": "2",
+  "status": "inventory; mapping requires review and validation",
+  "tables": {
+    "assets": {
+      "id": {
+        "target": "id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "office_id": {
+        "target": "office_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "zone_id": {
+        "target": "zone_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "type": {
+        "target": "type",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "quantity": {
+        "target": "quantity",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "installed_at": {
+        "target": "installed_at",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "retired_at": {
+        "target": "retired_at",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "lifetime_years": {
+        "target": "lifetime_years",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "power_w": {
+        "target": "power_w",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "power_basis": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "criticality": {
+        "target": "criticality",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "status": {
+        "target": "status",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "last_service_at": {
+        "target": "last_service_at",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "next_service_at": {
+        "target": "next_service_at",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "replacement_cost_rub": {
+        "target": "replacement_cost_rub",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "ownership": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "resource": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "equivalent_hours_per_open_day": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      }
+    },
+    "charges": {
+      "id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "office_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "resource": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "period_start": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "period_end": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "quantity": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "unit": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "tariff_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "amount_gross": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "billing_status": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      }
+    },
+    "climate_points": {
+      "id": {
+        "target": "id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "region_id": {
+        "target": "region_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "latitude": {
+        "target": "lat",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "longitude": {
+        "target": "lon",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "timezone": {
+        "target": "timezone",
+        "action": "direct or resolve FK; validate semantics"
+      }
+    },
+    "consumption_intervals": {
+      "id": {
+        "target": "id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "dataset_id": {
+        "target": "dataset_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "is_synthetic": {
+        "target": "is_synthetic",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "office_id": {
+        "target": "office_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "meter_id": {
+        "target": "meter_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "resource": {
+        "target": "resource",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "start": {
+        "target": "start",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "end": {
+        "target": "end",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "local_date": {
+        "target": "local_date",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "quantity": {
+        "target": "quantity",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "unit": {
+        "target": "unit",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "quality": {
+        "target": "quality",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "method": {
+        "target": "method",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "tariff_id": {
+        "target": "tariff_id",
+        "action": "direct or resolve FK; validate semantics"
+      }
+    },
+    "contractors": {
+      "id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "region_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "name": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "sla_response_hours": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "sla_restoration_hours": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      }
+    },
+    "crew_availability": {
+      "id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "crew_id": {
+        "target": "crew_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "start": {
+        "target": "start",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "end": {
+        "target": "end",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "availability": {
+        "target": "availability",
+        "action": "direct or resolve FK; validate semantics"
+      }
+    },
+    "crews": {
+      "id": {
+        "target": "id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "contractor_id": {
+        "target": "contractor_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "region_id": {
+        "target": "region_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "skills": {
+        "target": "skills",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "depot_lat": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "depot_lon": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "work_schedule": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "cost_per_hour_rub": {
+        "target": "cost_per_hour_rub",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "sla_response_hours": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "timezone": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      }
+    },
+    "electricity_hourly": {
+      "id": {
+        "target": "id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "dataset_id": {
+        "target": "dataset_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "is_synthetic": {
+        "target": "is_synthetic",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "office_id": {
+        "target": "office_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "meter_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "resource": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "start": {
+        "target": "start",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "end": {
+        "target": "end",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "local_date": {
+        "target": "local_date",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "quantity": {
+        "target": "quantity",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "unit": {
+        "target": "unit",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "quality": {
+        "target": "quality",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "method": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "tariff_id": {
+        "target": "tariff_id",
+        "action": "direct or resolve FK; validate semantics"
+      }
+    },
+    "expenses": {
+      "id": {
+        "target": "id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "dataset_id": {
+        "target": "dataset_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "is_synthetic": {
+        "target": "is_synthetic",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "office_id": {
+        "target": "office_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "period_start": {
+        "target": "period_start",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "period_end": {
+        "target": "period_end",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "category": {
+        "target": "category",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "cost_behavior": {
+        "target": "behavior",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "seasonal": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "opex_capex": {
+        "target": "opex_capex",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "controllability": {
+        "target": "controllability",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "amount_net": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "vat_amount": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "amount_gross": {
+        "target": "amount_gross_rub",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "currency": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "accrual_date": {
+        "target": "accrual_date",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "paid_at": {
+        "target": "paid_at",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "invoice_line_key": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "charge_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "work_id": {
+        "target": "work_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "billing_status": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      }
+    },
+    "ground_truth": {
+      "id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "scenario_id": {
+        "target": "scenario_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "office_id": {
+        "target": "office_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "asset_id": {
+        "target": "asset_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "start_date": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "end_date_exclusive": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "cause": {
+        "target": "cause",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "expected_direction": {
+        "target": "expected_direction",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "injected_magnitude": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "detection_expected": {
+        "target": "detection_expected",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "linked_work_id": {
+        "target": "linked_work_id",
+        "action": "direct or resolve FK; validate semantics"
+      }
+    },
+    "incident_events": {
+      "id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "incident_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "event_type": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "occurred_at": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      }
+    },
+    "incidents": {
+      "id": {
+        "target": "id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "dataset_id": {
+        "target": "dataset_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "is_synthetic": {
+        "target": "is_synthetic",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "office_id": {
+        "target": "office_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "asset_id": {
+        "target": "asset_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "type": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "opened_at": {
+        "target": "opened_at",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "detected_at": {
+        "target": "detected_at",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "status": {
+        "target": "status",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "severity": {
+        "target": "severity",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "restored_at": {
+        "target": "restored_at",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "impact": {
+        "target": "impact_description",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "estimated_loss_rate_rub_hour": {
+        "target": "estimated_loss_rate_rub_hour",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "assigned_crew_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "source": {
+        "target": "source_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "response_minutes": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "restoration_minutes": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      }
+    },
+    "measure_days": {
+      "id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "measure_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "local_date": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "baseline_kwh": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "actual_kwh": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "tariff_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      }
+    },
+    "measures": {
+      "id": {
+        "target": "id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "office_id": {
+        "target": "office_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "asset_id": {
+        "target": "asset_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "retired_asset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "work_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "before_configuration": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "after_configuration": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "intervention_at": {
+        "target": "intervention_at",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "capex_rub": {
+        "target": "capex_rub",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "expected_savings_kwh": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "modeled_savings_kwh": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "modeled_savings_rub": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "baseline_method": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "verification_start": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "verification_end": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      }
+    },
+    "meters": {
+      "id": {
+        "target": "id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "office_id": {
+        "target": "office_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "resource": {
+        "target": "resource",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "unit": {
+        "target": "unit",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "serial": {
+        "target": "serial",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "multiplier": {
+        "target": "multiplier",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "installed_at": {
+        "target": "installed_at",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "removed_at": {
+        "target": "removed_at",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "parent_id": {
+        "target": "parent_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "aggregation_role": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "verification_due": {
+        "target": "verification_due",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "billing_mode": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      }
+    },
+    "office_day": {
+      "id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "dataset_id": {
+        "target": "dataset_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "is_synthetic": {
+        "target": "is_synthetic",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "office_id": {
+        "target": "office_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "local_date": {
+        "target": "local_date",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "open_hours": {
+        "target": "open_hours",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "visitor_count": {
+        "target": "visitor_count",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "staff_count": {
+        "target": "staff_count",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "closure_reason": {
+        "target": "closure_reason",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "base_demand_at_closed_office": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "redistributed_in": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      }
+    },
+    "office_groups": {
+      "id": {
+        "target": "id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "name": {
+        "target": "name",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "region_id": {
+        "target": "region_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "climate_point_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "type": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      }
+    },
+    "office_resources": {
+      "id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "office_id": {
+        "target": "office_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "resource": {
+        "target": "resource",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "payer": {
+        "target": "payer",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "billing_mode": {
+        "target": "billing_mode",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "allocation_method": {
+        "target": "allocation_method",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "metered": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      }
+    },
+    "offices": {
+      "id": {
+        "target": "id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "dataset_id": {
+        "target": "dataset_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "is_synthetic": {
+        "target": "is_synthetic",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "code": {
+        "target": "code",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "external_id": {
+        "target": "external_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "source_system": {
+        "target": "source_system",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "region_id": {
+        "target": "region_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "group_id": {
+        "target": "group_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "name": {
+        "target": "name",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "address_label": {
+        "target": "address_label",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "lat": {
+        "target": "lat",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "lon": {
+        "target": "lon",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "timezone": {
+        "target": "timezone",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "type": {
+        "target": "type",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "area_m2": {
+        "target": "area_m2",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "heated_area_m2": {
+        "target": "heated_area_m2",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "floors": {
+        "target": "floors",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "ownership": {
+        "target": "ownership",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "heating_type": {
+        "target": "heating_type",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "status": {
+        "target": "status",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "schedule": {
+        "target": "schedule",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "responsible_role": {
+        "target": "responsible_role",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "workstations": {
+        "target": "workplace_count",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "water_connection": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "sewer_connection": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "gas_connection": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      }
+    },
+    "quarterly_expenses": {
+      "id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "office_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "quarter": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "opex_capex": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "amount_gross": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "currency": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      }
+    },
+    "raw_readings": {
+      "id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "meter_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "measured_at": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "raw_value": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "raw_unit": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "quality_issue": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "status": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "source": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "revision": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      }
+    },
+    "readings": {
+      "id": {
+        "target": "id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "dataset_id": {
+        "target": "dataset_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "is_synthetic": {
+        "target": "is_synthetic",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "meter_id": {
+        "target": "meter_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "measured_at": {
+        "target": "measured_at",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "local_date": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "value": {
+        "target": "value",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "unit": {
+        "target": "unit",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "quality": {
+        "target": "quality",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "status": {
+        "target": "status",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "source": {
+        "target": "origin",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "revision": {
+        "target": "revision",
+        "action": "direct or resolve FK; validate semantics"
+      }
+    },
+    "regions": {
+      "id": {
+        "target": "id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "name": {
+        "target": "name",
+        "action": "direct or resolve FK; validate semantics"
+      }
+    },
+    "resource_types": {
+      "id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "name": {
+        "target": "name",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "unit": {
+        "target": "unit",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "parent_resource_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "accounting_role": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      }
+    },
+    "suppliers": {
+      "id": {
+        "target": "id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "region_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "resource": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "name": {
+        "target": "name",
+        "action": "direct or resolve FK; validate semantics"
+      }
+    },
+    "tariff_comparisons": {
+      "id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "office_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "local_date": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "quantity_kwh": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "previous_tariff_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "current_tariff_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "counterfactual_cost_rub": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "current_cost_rub": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      }
+    },
+    "tariffs": {
+      "id": {
+        "target": "id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "region_id": {
+        "target": "region_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "supplier_id": {
+        "target": "supplier_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "resource": {
+        "target": "resource",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "unit": {
+        "target": "unit",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "valid_from": {
+        "target": "valid_from",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "valid_to": {
+        "target": "valid_to",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "unit_rate": {
+        "target": "unit_rate",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "fixed_rate": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "vat_mode": {
+        "target": "vat_mode",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "vat_rate": {
+        "target": "vat_rate",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "component_type": {
+        "target": "component_type",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "pricing_category": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "currency": {
+        "target": "currency",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "source": {
+        "target": "source_id",
+        "action": "direct or resolve FK; validate semantics"
+      }
+    },
+    "travel_matrix": {
+      "id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "region_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "from_id": {
+        "target": "from_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "to_id": {
+        "target": "to_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "minutes": {
+        "target": "minutes",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "distance_km": {
+        "target": "distance_km",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "method": {
+        "target": "method",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "source": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      }
+    },
+    "visitor_transfers": {
+      "id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "from_office_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "to_office_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "local_date": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "visitor_count": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "disposition": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      }
+    },
+    "weather": {
+      "id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "dataset_id": {
+        "target": "dataset_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "is_synthetic": {
+        "target": "is_synthetic",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "climate_point_id": {
+        "target": "climate_point_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "local_date": {
+        "target": "local_date",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "temperature_c": {
+        "target": "temperature_c",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "source": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "quality": {
+        "target": "quality",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "hdd18": {
+        "target": "hdd18",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "cdd22": {
+        "target": "cdd22",
+        "action": "direct or resolve FK; validate semantics"
+      }
+    },
+    "work_events": {
+      "id": {
+        "target": "id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "dataset_id": {
+        "target": "dataset_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "is_synthetic": {
+        "target": "is_synthetic",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "work_id": {
+        "target": "work_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "event_type": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "occurred_at": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      }
+    },
+    "work_orders": {
+      "id": {
+        "target": "id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "dataset_id": {
+        "target": "dataset_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "is_synthetic": {
+        "target": "is_synthetic",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "office_id": {
+        "target": "office_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "asset_id": {
+        "target": "asset_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "contractor_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "crew_id": {
+        "target": "crew_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "type": {
+        "target": "type",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "priority": {
+        "target": "priority",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "planned_at": {
+        "target": "planned_at",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "due_at": {
+        "target": "due_at",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "created_at": {
+        "target": "created_at",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "assigned_at": {
+        "target": "assigned_at",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "started_at": {
+        "target": "started_at",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "finished_at": {
+        "target": "finished_at",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "verified_at": {
+        "target": "verified_at",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "status": {
+        "target": "status",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "cost_rub": {
+        "target": "cost_rub",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "incident_id": {
+        "target": "incident_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "overdue_at_cutoff": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      }
+    },
+    "zones": {
+      "id": {
+        "target": "id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "dataset_id": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "is_synthetic": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "provenance": {
+        "target": null,
+        "action": "retain in legacy staging; review or map explicitly, never discard silently"
+      },
+      "office_id": {
+        "target": "office_id",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "type": {
+        "target": "type",
+        "action": "direct or resolve FK; validate semantics"
+      },
+      "area_m2": {
+        "target": "area_m2",
+        "action": "direct or resolve FK; validate semantics"
+      }
+    }
+  }
+}

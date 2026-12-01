@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#241a3b">
+  <title>Календарь работ · Post Energy Intelligence</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/operations.css">
+  <script defer src="/session.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">К основному содержанию</a>
+  <aside class="rail">
+    <div class="identity">
+      <div class="identity-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div><strong>Post Energy Intelligence</strong><span>Управление эффективностью почтовой сети</span></div>
+    </div>
+    <nav class="rail-nav" aria-label="Разделы">
+      <a href="/"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Обзор</a>
+      <a href="/registry"><i class="nav-symbol nav-registry" aria-hidden="true"></i> Реестр ОПС</a>
+      <a href="/operations" class="rail-current" aria-current="page"><i class="nav-symbol nav-calendar" aria-hidden="true"></i> Календарь работ</a>
+      <a href="/#import"><i class="nav-symbol nav-import" aria-hidden="true"></i> Импорт показаний</a>
+      <a href="/#recommendations"><i class="nav-symbol nav-diagnosis" aria-hidden="true"></i> Рекомендации</a>
+      <a href="/simulation"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Симуляция</a>
+    </nav>
+    <div class="rail-foot">
+      <span class="rail-foot-mark" aria-hidden="true"></span>
+      <div><strong>Демонстрационная среда</strong><span>Эксплуатация</span></div>
+    </div>
+  </aside>
+  <main id="main">
+    <header class="topbar">
+      <div class="topbar-location"><span>Управление эффективностью почтовой сети</span><span aria-hidden="true">/</span><strong>Эксплуатация</strong></div>
+      <label class="theme-picker">Тема
+        <select data-theme-picker>
+          <option value="system">Системная</option>
+          <option value="light">Светлая</option>
+          <option value="dark">Тёмная</option>
+        </select>
+      </label>
+    </header>
+    <div id="root"></div>
+  </main>
+  <script type="module" src="/src/operations.tsx"></script>
+</body>
+</html>

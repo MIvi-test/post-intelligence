@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#241a3b">
+  <title>Региональная авария · Энергообзор</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/session.js"></script>
+  <script defer src="/scenario-form.js"></script>
+  <script defer src="/simulation-crisis.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">К основному содержанию</a>
+  <aside class="rail">
+    <div class="identity"><div class="identity-mark" aria-hidden="true"><span></span><span></span><span></span></div><div><strong>Энергообзор</strong><span>Почтовая сеть</span></div></div>
+    <nav class="rail-nav" aria-label="Разделы">
+      <a href="/"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Обзор</a>
+      <a href="/registry"><i class="nav-symbol nav-registry" aria-hidden="true"></i> Реестр ОПС</a>
+      <a href="/operations"><i class="nav-symbol nav-calendar" aria-hidden="true"></i> Календарь работ</a>
+      <a href="/simulation" class="rail-current"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Симуляция</a>
+    </nav>
+  </aside>
+  <main id="main">
+    <header class="topbar">
+      <div class="topbar-location"><a href="/simulation">Симуляция</a><span aria-hidden="true">/</span><strong>Региональная авария</strong></div>
+      <label class="theme-picker">Тема<select data-theme-picker><option value="system">Системная</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select></label>
+    </header>
+    <div class="content">
+      <section class="page-header"><div><h1>Региональная авария</h1><p>Сравнение времени поставки запчастей при общем потоке аварийных заявок.</p></div><span class="source-pill"><span aria-hidden="true"></span>Синтетические данные</span></section>
+      <nav class="lab-nav" aria-label="Связанные расчёты"><a class="button button-subtle" href="/navigation">Сравнить маршруты бригады</a></nav>
+      <section class="card lab-card" aria-labelledby="input-title">
+        <h2 id="input-title">Поставка в кризисный период</h2>
+        <p class="lab-details">Горизонт — 48 часов от начала аварии; в базе поставка двух модулей происходит на 24-м часу. В начале три заявки и один модуль, ещё одна заявка поступает на 6-м часу. Две бригады работают в смены 0–8 и 24–32 часа; только первая выполняет электромонтаж. Поездки и ремонт должны целиком поместиться в смену. Потери начисляются по открытым заявкам до восстановления или конца горизонта.</p>
+        <form class="lab-form" id="crisis-form">
+          <label class="field">Поставка в варианте, час от начала<input name="delivery_hour" type="number" min="0" max="48" step="0.5" value="4" required></label>
+          <button class="button button-primary" type="submit">Сравнить</button>
+        </form>
+        <p id="crisis-status" class="import-status lab-status" role="status">Ещё не запускалось</p>
+      </section>
+      <section id="crisis-results" class="card lab-card" aria-labelledby="result-title" hidden>
+        <h2 id="result-title">Результаты сравнения</h2>
+        <p id="crisis-versions" class="lab-details"></p>
+        <div class="table-wrap lab-table" tabindex="0" aria-label="Сравнение аварийных сценариев"><table><thead><tr><th scope="col">Показатель</th><th scope="col">База</th><th scope="col">Вариант</th><th scope="col">Изменение</th></tr></thead><tbody id="crisis-metrics"></tbody></table></div>
+        <p class="lab-details">SLA — полное восстановление за 24 часа, включая ожидание, поездку и ремонт. Интервал доли нарушений учитывает незавершённые заявки, по которым срок ещё не истёк. Среднее ожидание относится только к назначенным заявкам, среднее восстановление — к завершённым. Это модельные оценки, а не прогноз фактических потерь.</p>
+        <h3>Ход работ</h3>
+        <div class="table-wrap lab-table" tabindex="0" aria-label="Ход аварийных работ"><table><thead><tr><th scope="col">Заявка</th><th scope="col">База</th><th scope="col">Вариант</th></tr></thead><tbody id="crisis-jobs"></tbody></table></div>
+        <p class="lab-details">Время указано в часах от начала сценария. Незавершённые работы учитываются на границе горизонта; время прибытия и завершения показывается, если оно известно движку.</p>
+        <div class="lab-actions"><button id="crisis-export" class="button button-subtle" type="button">Скачать входы и результаты (JSON)</button></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

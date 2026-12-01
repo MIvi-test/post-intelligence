@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#241a3b">
+  <title>Реестр отделений · Энергообзор</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/registry.css">
+  <script defer src="/session.js"></script>
+  <script defer src="/registry.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">К основному содержанию</a>
+  <aside class="rail">
+    <div class="identity">
+      <div class="identity-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div><strong>Энергообзор</strong><span>Почтовая сеть</span></div>
+    </div>
+    <nav class="rail-nav" aria-label="Разделы">
+      <a href="/"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Обзор</a>
+      <a href="/registry" class="rail-current" aria-current="page"><i class="nav-symbol nav-registry" aria-hidden="true"></i> Реестр ОПС</a>
+      <a href="/#import"><i class="nav-symbol nav-import" aria-hidden="true"></i> Импорт показаний</a>
+      <a href="/#recommendations"><i class="nav-symbol nav-diagnosis" aria-hidden="true"></i> Рекомендации</a>
+      <a href="/operations"><i class="nav-symbol nav-calendar" aria-hidden="true"></i> Календарь работ</a>
+      <a href="/simulation"><i class="nav-symbol nav-overview" aria-hidden="true"></i> Симуляция</a>
+    </nav>
+    <div class="rail-foot">
+      <span class="rail-foot-mark" aria-hidden="true"></span>
+      <div><strong>Демонстрационная среда</strong><span>Реестр объектов</span></div>
+    </div>
+  </aside>
+  <main id="main">
+    <header class="topbar">
+      <div class="topbar-location"><span>Почтовая сеть</span><span aria-hidden="true">/</span><strong>Реестр ОПС</strong></div>
+      <label class="theme-picker">Тема
+        <select data-theme-picker>
+          <option value="system">Системная</option>
+          <option value="light">Светлая</option>
+          <option value="dark">Тёмная</option>
+        </select>
+      </label>
+    </header>
+    <div class="content">
+      <section class="page-header" aria-labelledby="title">
+        <div><h1 id="title">Отделения связи</h1><p>Карточки отделений и история изменений.</p></div>
+        <button class="button button-primary" id="new-office" type="button">Добавить отделение</button>
+      </section>
+      <p id="registry-message" class="registry-message" role="status" hidden></p>
+      <details id="registry-configuration" class="card registry-configuration" hidden>
+        <summary>Настройка полей и справочников</summary>
+        <p class="registry-message" id="configuration-message" role="status" hidden></p>
+        <div class="registry-edit-grid">
+          <form id="dictionary-form">
+            <h2>Справочники</h2>
+            <label class="field">Настройка<select name="existing"></select></label>
+            <label class="field">Ключ<input name="key" required pattern="[a-z][a-z0-9_]{0,39}"></label>
+            <label class="field">Название<input name="label" maxlength="120" required></label>
+            <label class="field">Значения, по одному на строку
+              <textarea name="options" rows="4" required placeholder="standalone = Отдельное здание"></textarea>
+            </label>
+            <button class="button button-subtle">Сохранить справочник</button>
+          </form>
+          <form id="field-form">
+            <h2>Дополнительные поля</h2>
+            <label class="field">Настройка<select name="existing"></select></label>
+            <label class="field">Ключ<input name="key" required pattern="[a-z][a-z0-9_]{0,39}"></label>
+            <label class="field">Название<input name="label" maxlength="120" required></label>
+            <label class="field">Тип<select name="type">
+              <option value="text">Текст</option><option value="number">Число</option>
+              <option value="date">Дата</option><option value="boolean">Да / нет</option>
+              <option value="dictionary">Справочник</option>
+            </select></label>
+            <label class="field" id="field-dictionary" hidden>Справочник<select name="dictionary"></select></label>
+            <div id="field-default"></div>
+            <label><input name="required" type="checkbox"> Обязательное</label>
+            <label><input name="archived" type="checkbox"> В архиве</label>
+            <div><button class="button button-subtle">Сохранить поле</button></div>
+          </form>
+        </div>
+      </details>
+      <div class="registry-layout">
+        <section class="card registry-listing" aria-labelledby="list-title">
+          <header class="registry-header">
+            <h2 id="list-title">Реестр</h2>
+            <span id="office-count" class="registry-count"></span>
+            <a id="registry-export" class="button button-subtle" hidden download>Скачать выборку CSV</a>
+          </header>
+          <form id="registry-filters" class="registry-filters">
+            <label class="field registry-search">Поиск
+              <input name="query" type="search" autocomplete="off" placeholder="Код, название или адрес">
+            </label>
+            <label class="field">Регион
+              <select name="region_id" id="region-filter"><option value="">Все регионы</option></select>
+            </label>
+            <label class="field">Тип
+              <select name="kind" id="kind-filter"><option value="">Все типы</option></select>
+            </label>
+            <label class="field">Статус
+              <select name="status">
+                <option value="">Все статусы</option>
+                <option value="active">Работает</option>
+                <option value="temporarily_closed">Временно закрыто</option>
+                <option value="archived">В архиве</option>
+              </select>
+            </label>
+            <label class="field" id="filter-custom-field" hidden>Дополнительное поле
+              <select name="field" id="custom-filter-key"></select>
+            </label>
+            <div id="custom-filter-value" hidden></div>
+            <button class="button button-subtle" type="submit">Найти</button>
+          </form>
+          <div class="registry-table-wrap">
+            <table class="registry-table">
+              <caption class="visually-hidden">Отделения, соответствующие фильтрам</caption>
+              <thead><tr><th scope="col">Отделение</th><th scope="col">Регион</th><th scope="col">Статус</th></tr></thead>
+              <tbody id="office-list"></tbody>
+            </table>
+          </div>
+          <p id="office-empty" class="registry-empty" hidden></p>
+          <nav id="registry-pagination" class="registry-pagination" aria-label="Страницы реестра" hidden>
+            <button class="button button-subtle" id="previous-page" type="button">Назад</button>
+            <span id="current-page"></span>
+            <button class="button button-subtle" id="next-page" type="button">Далее</button>
+          </nav>
+        </section>
+        <section class="card registry-card" id="office-card" aria-labelledby="card-title">
+          <header class="registry-header">
+            <div><h2 id="card-title" tabindex="-1">Карточка отделения</h2><p id="card-subtitle" class="registry-card-meta"></p></div>
+            <button id="edit-office" class="button button-subtle" type="button" hidden>Редактировать</button>
+            <button id="restore-office" class="button button-subtle" type="button" hidden>Восстановить отделение</button>
+          </header>
+          <p id="card-placeholder" class="registry-empty">Выберите отделение из списка.</p>
+          <p id="card-message" class="registry-message" role="status" hidden></p>
+          <div id="card-detail" hidden>
+            <dl id="office-fields" class="registry-fields"></dl>
+            <a id="office-energy-link" class="button button-subtle" hidden>Учёт ресурсов</a>
+            <a id="office-passport-link" class="button button-subtle" hidden>QR-паспорт</a>
+            <details class="registry-history">
+              <summary>История изменений</summary>
+              <ol id="office-history"></ol>
+            </details>
+          </div>
+          <form id="office-form" hidden>
+            <div class="registry-edit-grid">
+              <label class="field">Код ОПС<input name="code" required maxlength="64" placeholder="ОПС-301"></label>
+              <label class="field registry-span">Название<input name="name" required maxlength="120"></label>
+              <label class="field">Регион<select name="region_id" id="region-editor" required></select></label>
+              <label class="field">Группа<input name="group_id" maxlength="80"></label>
+              <label class="field">Тип<input name="type" required maxlength="80" list="known-kinds"><datalist id="known-kinds"></datalist></label>
+              <label class="field">Статус<select name="status" required>
+                <option value="active">Работает</option><option value="temporarily_closed">Временно закрыто</option><option value="archived">В архиве</option>
+              </select></label>
+              <label class="field registry-span">Адрес<input name="address_label" maxlength="240"></label>
+              <label class="field">Широта<input name="lat" type="number" min="-90" max="90" step="any"></label>
+              <label class="field">Долгота<input name="lon" type="number" min="-180" max="180" step="any"></label>
+              <label class="field">Общая площадь, м²<input name="area_m2" type="number" step="any" min="0"></label>
+              <label class="field">Отапливаемая площадь, м²<input name="heated_area_m2" type="number" step="any" min="0"></label>
+              <label class="field">Этажей<input name="floors" type="number" step="1" min="1"></label>
+              <label class="field">Часовой пояс (поиск по IANA или городу)<input name="timezone" required maxlength="64" list="known-timezones"><datalist id="known-timezones"></datalist></label>
+              <input name="schedule" type="hidden">
+              <label class="field">ФИО ответственного<input name="responsible_name" maxlength="180"></label>
+              <label class="field">Роль ответственного<input name="responsible_role" maxlength="120"></label>
+              <label class="field">Учётная запись ответственного<select name="responsible_login"></select></label>
+              <label class="field">Тип отопления<input name="heating_type" maxlength="80" list="known-heating"><datalist id="known-heating"></datalist></label>
+            </div>
+            <fieldset>
+              <legend>График работы</legend>
+              <p id="schedule-legacy"></p>
+              <label class="field">Шаблон<select id="schedule-template"><option value="custom">Индивидуально</option><option value="5">Пн–Пт</option><option value="6">Пн–Сб</option><option value="7">Ежедневно</option></select></label>
+              <div id="schedule-days"></div>
+              <button type="button" class="button button-subtle" id="copy-weekdays">Копировать понедельник на будни</button>
+              <button type="button" class="button button-subtle" id="copy-all">Копировать понедельник на все дни</button>
+              <h3>Исключения по дате</h3>
+              <div id="schedule-exceptions"></div>
+              <button type="button" class="button button-subtle" id="add-exception">Добавить исключение</button>
+            </fieldset>
+            <fieldset id="office-custom-fields" hidden>
+              <legend>Дополнительные поля</legend>
+              <div id="office-custom-inputs" class="registry-edit-grid"></div>
+            </fieldset>
+            <div class="registry-card-actions">
+              <button type="button" class="button button-subtle" id="cancel-edit">Отмена</button>
+              <button type="submit" class="button button-primary" id="save-office">Сохранить</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

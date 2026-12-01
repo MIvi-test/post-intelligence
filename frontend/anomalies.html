@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Суточный перерасход ОПС</title>
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/app.css" />
+    <link rel="stylesheet" href="/registry.css" />
+    <script defer src="/session.js"></script>
+  </head>
+  <body>
+    <main class="office-energy-main content">
+      <header class="topbar">
+        <a href="/">Post Energy Intelligence</a>
+        <span id="anomalies-topbar-links"></span>
+        <label class="theme-picker"
+          >Тема
+          <select data-theme-picker>
+            <option value="system">Системная</option>
+            <option value="light">Светлая</option>
+            <option value="dark">Тёмная</option>
+          </select>
+        </label>
+      </header>
+      <div id="root"></div>
+    </main>
+    <script type="module" src="/src/anomalies.tsx"></script>
+  </body>
+</html>
