@@ -373,6 +373,7 @@ paths:
       parameters:
         - {name: query, in: query, schema: {type: string}}
         - {name: region_id, in: query, schema: {type: string}}
+        - {name: group_id, in: query, schema: {type: string}}
         - {name: kind, in: query, schema: {type: string}}
         - {name: status, in: query, schema: {type: string, enum: [active, temporarily_closed, archived]}}
         - {name: include_archived, in: query, description: 'Передайте 1, чтобы включить архивные карточки.', schema: {type: string,
@@ -400,6 +401,7 @@ paths:
       parameters:
         - {name: query, in: query, schema: {type: string}}
         - {name: region_id, in: query, schema: {type: string}}
+        - {name: group_id, in: query, schema: {type: string}}
         - {name: kind, in: query, schema: {type: string}}
         - {name: status, in: query, schema: {type: string, enum: [active, temporarily_closed, archived]}}
         - {name: include_archived, in: query, schema: {type: string, enum: ['0', '1']}}

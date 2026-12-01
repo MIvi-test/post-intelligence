@@ -656,6 +656,7 @@ class WebDemo:
             raise ValueError("Укажите дополнительное поле и его значение.")
         return {
             "query": first("query"), "region_id": first("region_id") or None,
+            "group_id": first("group_id") or None,
             "kind": first("kind") or None, "status": first("status") or None,
             "include_archived": first("include_archived") == "1",
             "custom": self.registry.custom_filter(key, value) if key else None,
@@ -674,13 +675,13 @@ class WebDemo:
         config = self.registry.configuration()
         fields = [field for field in config["fields"] if not field["archived"]]
         dictionaries = {row["key"]: row["options"] for row in config["dictionaries"]}
-        columns = ("code", "name", "region_id", "type", "status", "address_label", "area_m2", "timezone")
+        columns = ("code", "name", "region_id", "group_id", "type", "status", "address_label", "area_m2", "timezone")
         output = StringIO(newline="")
         writer = csv.writer(output)
         writer.writerow((*columns, *(_registry_csv_text(f"{field['key']} · {field['label']}") for field in fields)))
         for office in self.registry.export_offices(**filters):
             custom = office.get("custom_fields", {})
-            values = [_registry_csv_text(office[key]) for key in columns]
+            values = [_registry_csv_text(office.get(key)) for key in columns]
             for field in fields:
                 value = custom.get(field["key"])
                 if field["type"] == "dictionary" and value is not None:

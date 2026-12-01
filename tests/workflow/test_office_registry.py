@@ -59,6 +59,21 @@ class OfficeRegistryTest(TestCase):
             self.assertEqual(registry.count_offices(include_archived=True), 2)
             self.assertEqual(registry.list_offices(status="archived")[0]["id"], "OPS-001")
 
+    def test_group_filter_matches_pages_count_export_and_scope(self):
+        with closing(OfficeRegistry(self.database)) as registry:
+            for i, region, group in [(1, "R1", "shared"), (2, "R1", "shared"),
+                                     (3, "R1", "other"), (4, "R2", "shared")]:
+                registry.create({**OFFICE, "id": f"OPS-{i:03}", "code": f"{i:03}",
+                                 "region_id": region, "group_id": group}, "operator")
+            filters = dict(query="", region_id=None, group_id="shared", kind=None,
+                           include_archived=False, status=None, scope_region="R1")
+            self.assertEqual(registry.count_offices(**filters), 2)
+            self.assertEqual([registry.list_offices(**filters, limit=1, offset=i)[0]["id"]
+                              for i in range(2)], ["OPS-001", "OPS-002"])
+            self.assertEqual([row["id"] for row in registry.export_offices(**filters)],
+                             ["OPS-001", "OPS-002"])
+            self.assertEqual(registry.count_offices(**{**filters, "scope_id": "OPS-004"}), 0)
+
     def test_validates_dimensions_timezone_and_identity(self):
         with closing(OfficeRegistry(self.database)) as registry:
             with self.assertRaises(ValueError):

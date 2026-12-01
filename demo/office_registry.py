@@ -352,7 +352,7 @@ class OfficeRegistry:
             return inserted
 
     @staticmethod
-    def _where(*, query, region_id, kind, include_archived, status, scope_id=None, scope_region=None, custom=None):
+    def _where(*, query, region_id, kind, include_archived, status, group_id=None, scope_id=None, scope_region=None, custom=None):
         conditions = []
         parameters = []
         if status is not None:
@@ -368,6 +368,9 @@ class OfficeRegistry:
             if match:
                 conditions.append(f"{column} = %s")
                 parameters.append(match)
+        if group_id:
+            conditions.append("payload::jsonb ->> 'group_id' = %s")
+            parameters.append(group_id)
         for token in _clean_text(query, "query", 400).casefold().split():
             conditions.append("strpos(search_text, %s) > 0")
             parameters.append(token)
@@ -378,12 +381,12 @@ class OfficeRegistry:
         return " WHERE " + " AND ".join(conditions) if conditions else "", parameters
 
     def list_offices(
-        self, *, query="", region_id=None, kind=None, include_archived=False, status=None,
+        self, *, query="", region_id=None, group_id=None, kind=None, include_archived=False, status=None,
         limit=300, offset=0, scope_id=None, scope_region=None, custom=None,
     ) -> list[dict]:
         if type(limit) is not int or type(offset) is not int or not 1 <= limit <= 500 or offset < 0:
             raise ValueError("Некорректные параметры страницы.")
-        where, parameters = self._where(query=query, region_id=region_id, kind=kind,
+        where, parameters = self._where(query=query, region_id=region_id, group_id=group_id, kind=kind,
                                         include_archived=include_archived, status=status,
                                         scope_id=scope_id, scope_region=scope_region, custom=custom)
         rows = self._db.execute(
@@ -393,10 +396,10 @@ class OfficeRegistry:
         return [_result(row) for row in rows]
 
     def count_offices(
-        self, *, query="", region_id=None, kind=None, include_archived=False, status=None,
+        self, *, query="", region_id=None, group_id=None, kind=None, include_archived=False, status=None,
         scope_id=None, scope_region=None, custom=None,
     ) -> int:
-        where, parameters = self._where(query=query, region_id=region_id, kind=kind,
+        where, parameters = self._where(query=query, region_id=region_id, group_id=group_id, kind=kind,
                                         include_archived=include_archived, status=status,
                                         scope_id=scope_id, scope_region=scope_region, custom=custom)
         row = self._db.execute(

@@ -243,6 +243,7 @@ function CustomInput({
 const emptyFilters = {
   query: "",
   region_id: "",
+  group_id: "",
   kind: "",
   status: "",
   field: "",
@@ -255,6 +256,7 @@ function initialFilters() {
     ...emptyFilters,
     query: (query.get("query") ?? "").slice(0, 400),
     region_id: (query.get("region_id") ?? "").trim().slice(0, 120),
+    group_id: (query.get("group_id") ?? "").trim().slice(0, 120),
   };
 }
 
@@ -384,6 +386,7 @@ function App() {
       ...filters,
       [key]: value,
       ...(key === "field" ? { value: "" } : {}),
+      ...(key === "region_id" ? { group_id: "" } : {}),
     };
     setFilters(next);
     if (instant) {
@@ -676,6 +679,20 @@ function App() {
                       .filter((id) => id && !Object.hasOwn(regionLabels, id))
                       .map((id) => [id, id]),
                   ),
+                }).map(([value, label]) => ({ value, label })),
+              ]}
+            />
+            <SearchableSelect
+              label="Группа"
+              value={filters.group_id}
+              onChange={(value) => setFilter("group_id", value, true)}
+              options={[
+                { value: "", label: "Все группы" },
+                ...Object.entries({
+                  ...Object.fromEntries(config.groups.filter((group) => !filters.region_id || group.region_id === filters.region_id)
+                    .map((group) => [group.id, archiveGroups[group.id]])),
+                  ...configuredGroups,
+                  ...(filters.group_id && !groupLabels[filters.group_id] ? { [filters.group_id]: filters.group_id } : {}),
                 }).map(([value, label]) => ({ value, label })),
               ]}
             />
