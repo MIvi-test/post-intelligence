@@ -123,3 +123,11 @@
 .copilot-model-settings form { display: grid; gap: .75rem; }
 .copilot-model-settings .copilot-status:empty { margin: 0; }
 .copilot-model-settings-error { margin-top: .75rem; overflow-wrap: anywhere; color: var(--error); }
+
+.copilot-summary-paragraph { white-space: pre-line; }
+
+
+.copilot-comparison { margin: 1rem 0; }
+.copilot-comparison figcaption { font-weight: 600; margin-bottom: .5rem; }
+.copilot-comparison > div { display: grid; grid-template-columns: 1fr auto; gap: .25rem .75rem; margin-bottom: .5rem; }
+.copilot-comparison meter { grid-column: 1 / -1; width: 100%; }

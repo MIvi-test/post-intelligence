@@ -76,3 +76,39 @@ def working_charges(store, offices, resources, start, end):
 
     return {**totals([row for rows in by_resource.values() for row in rows]),
             "by_resource": {resource: totals(rows) for resource, rows in by_resource.items()}}
+
+
+def charge_drivers(archive, office_ids, resource, start, end, reference_start):
+    """Decompose the signed charge change across paired archive office-month rows."""
+    if list(archive_months(start, end)) != [start.isoformat()]:
+        return None
+    periods = {reference_start.isoformat(): start.isoformat(), start.isoformat(): end.isoformat()}
+    filters = {"period_start": set(periods), "office_id": office_ids, "resource": {resource}}
+    readings = {}
+    for row in archive_rows(archive, "charges", filters=filters):
+        month = row["period_start"]
+        if periods.get(month) != row["period_end"] or not row["amount_gross"] or not row["quantity"]:
+            continue
+        key = row["office_id"], month
+        if key in readings:
+            raise ValueError("В архиве повторяется начисление за один ресурс и месяц.")
+        tariff = archive.rates.get(row["tariff_id"], {})
+        readings[key] = Decimal(row["quantity"]), Decimal(row["amount_gross"]), tariff.get("vat_mode")
+    volume = price = Decimal(0)
+    eligible = archive.applicable(resource, [archive.offices[key] for key in office_ids])
+    paired = 0
+    for office_id in eligible:
+        previous = readings.get((office_id, reference_start.isoformat()))
+        current = readings.get((office_id, start.isoformat()))
+        if not previous or not current:
+            continue
+        prior_quantity, prior_amount, prior_tax = previous
+        quantity, amount, tax = current
+        if prior_quantity <= 0 or quantity < 0 or not tax or tax != prior_tax:
+            continue
+        volume_effect = (quantity - prior_quantity) * (prior_amount / prior_quantity)
+        volume += volume_effect
+        price += (amount - prior_amount) - volume_effect
+        paired += 1
+    return {"paired": paired, "eligible": len(eligible), "volume_rub": volume if paired else None,
+            "price_rub": price if paired else None}

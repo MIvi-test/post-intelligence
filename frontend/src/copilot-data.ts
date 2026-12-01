@@ -9,6 +9,11 @@ export const topics = {
   passport: "Паспорт отделения",
   charges: "Начисления за ресурсы",
   consumption: "Сравнение потребления",
+  loss_ranking: "Вклад отделений в перерасход",
+  knowledge: "Методики и документация",
+  incidents: "Срочные инциденты и стоимость задержки",
+  modernization: "Эффект замены оборудования",
+  weather: "Погода и градусо-дни",
 };
 
 export const resources = {
@@ -23,8 +28,11 @@ export type ModelProvider = "ollama" | "openai";
 
 export const fallbackMessage = {
   not_configured: "Языковая модель не настроена.",
+  interrupted: "Генерация остановлена. Сохранена полученная часть ответа.",
+  validation_partial: "Часть выводов не прошла проверку. Показаны доступные фрагменты.",
   no_evidence: "Для ответа с ИИ недостаточно проверенных данных.",
-  busy: "Языковая модель обрабатывает другой запрос.",
+  busy: "Очередь языковой модели заполнена.",
+  queue_timeout: "Истекло время ожидания модели в очереди.",
   unauthorized: "Провайдер отклонил авторизацию.",
   not_found: "Модель или маршрут API отсутствует.",
   rate_limit: "Провайдер ограничил частоту запросов.",
@@ -86,6 +94,10 @@ export type Answer = {
   fallback_reason?: keyof typeof fallbackMessage;
   language_model?: string;
   history_id?: string;
+  partial?: boolean;
+  chart?: string[];
+  research_topics?: Topic[];
+  related_questions?: string[];
 };
 export type Exchange = { id: string; question: string; answer: Answer };
 
@@ -125,6 +137,7 @@ export function showPeriod(period: Evidence["source"]["period"]) {
 }
 
 export function answerMode(answer?: Answer) {
+  if (answer?.partial) return "ИИ · частичный ответ";
   if (answer?.fallback_reason) return "Системный ответ · резервный режим";
   if (answer && answer.mode !== "template" && answer.language_model) return `ИИ · ${answer.language_model}`;
   return answer ? "Системный ответ" : "По данным системы";
@@ -148,4 +161,51 @@ export async function request<T>(path: string, signal: AbortSignal, payload?: ob
       : "Сервис временно недоступен. Повторите запрос."));
   }
   return body as T;
+}
+
+export async function research(
+  payload: object,
+  signal: AbortSignal,
+  onProgress: (message: string) => void,
+  onDelta: (text: string) => void,
+): Promise<Answer> {
+  const response = await fetch("/api/copilot/stream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  if (!response.ok) {
+    const data = await response.json();
+    throw new Error(data.error ?? "Не удалось начать исследование.");
+  }
+  const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader();
+  if (!reader) throw new Error("Сервер не открыл поток ответа.");
+  let buffer = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary >= 0) {
+        const frame = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        boundary = buffer.indexOf("\n\n");
+        const event = frame.split("\n").find((line) => line.startsWith("event: "))?.slice(7);
+        const data = frame.split("\n").find((line) => line.startsWith("data: "))?.slice(6);
+        if (!data) continue;
+        const result = JSON.parse(data);
+        if (event === "status") onProgress(result.message);
+        if (event === "tool_started") onProgress(result.label);
+        if (event === "delta") onDelta(result.text);
+        if (event === "error") throw new Error(result.error ?? "Исследование прервано.");
+        if (event === "done") return result as Answer;
+      }
+    }
+    throw new Error("Поток закрылся до завершения исследования.");
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
 }
