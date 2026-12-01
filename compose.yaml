@@ -30,6 +30,25 @@ services:
       retries: 12
     restart: unless-stopped
 
+  dataset-init:
+    build: .
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    command: ["python", "-B", "-m", "scripts.stage_demo_archive",
+              "dataset/pei-demo-2026q3-v1.zip", "--schema", "${PEI_ARCHIVE_DB_SCHEMA:-pei_stage_v1}"]
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: ${PEI_POSTGRES_DB:-pei}
+      PGUSER: ${PEI_POSTGRES_USER:-pei}
+      PGPASSWORD: ${PEI_POSTGRES_PASSWORD:-pei-local-demo}
+    networks: [database]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   web:
     build: .
     user: "10001:10001"
@@ -45,8 +64,8 @@ services:
       PGUSER: ${PEI_POSTGRES_USER:-pei}
       PGPASSWORD: ${PEI_POSTGRES_PASSWORD:-pei-local-demo}
       PEI_DB_SCHEMA: ${PEI_DB_SCHEMA:-pei_demo}
-      PEI_ARCHIVE_DB_SCHEMA: ${PEI_ARCHIVE_DB_SCHEMA:-}
-      PEI_ARCHIVE_DATASET_ID: ${PEI_ARCHIVE_DATASET_ID:-}
+      PEI_ARCHIVE_DB_SCHEMA: ${PEI_ARCHIVE_DB_SCHEMA:-pei_stage_v1}
+      PEI_ARCHIVE_DATASET_ID: ${PEI_ARCHIVE_DATASET_ID:-pei-demo-2026q3-v1}
       PEI_PUBLIC_ORIGIN: ${PEI_PUBLIC_ORIGIN:-http://localhost:8080}
       PEI_DEMO_USERS: "${PEI_DEMO_USERS:-1}"
       PEI_BOOTSTRAP_ADMIN_PASSWORD: ${PEI_BOOTSTRAP_ADMIN_PASSWORD:-}
@@ -64,6 +83,8 @@ services:
       postgres:
         condition: service_healthy
         restart: true
+      dataset-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8765/healthz', timeout=3).close()"]
       interval: 5s

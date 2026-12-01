@@ -12,6 +12,7 @@ type Candidate = {
   capex_rub: Value;
   annual_net_savings_rub: Value;
   required?: boolean;
+  mandatory?: boolean;
 };
 type Evidence = {
   id: string;
@@ -369,8 +370,8 @@ function App() {
                               <input
                                 type="checkbox"
                                 aria-label={`Обязательное мероприятие — ${item.title}, ${item.office_id}`}
-                                disabled={!included.includes(item.id)}
-                                checked={required.includes(item.id)}
+                                disabled={!included.includes(item.id) || item.mandatory}
+                                checked={included.includes(item.id) && (item.mandatory || required.includes(item.id))}
                                 onChange={(e) => {
                                   changed();
                                   setRequired((current) =>

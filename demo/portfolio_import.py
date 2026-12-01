@@ -154,20 +154,24 @@ def preview(connection, owner, offices, payload):
     return {"headers": headers, "rows": result, "ready": bool(result) and all(r["state"] in ("new", "unchanged") for r in result)}
 
 
+def install_portfolio_columns(connection):
+    connection.execute("""CREATE TABLE IF NOT EXISTS portfolio_import_id (
+        owner text NOT NULL, external_id text NOT NULL, measure_id bigint NOT NULL REFERENCES portfolio_measure(id),
+        office_id text NOT NULL, title text NOT NULL, resource text NOT NULL, capex_rub numeric(14,2) NOT NULL,
+        annual_net_savings_rub numeric(14,2) NOT NULL, PRIMARY KEY(owner, external_id))""")
+    for table in ("portfolio_measure", "portfolio_import_id"):
+        connection.execute(f"""ALTER TABLE {table}
+            ADD COLUMN IF NOT EXISTS annual_gross_savings_rub numeric(14,2),
+            ADD COLUMN IF NOT EXISTS annual_incremental_opex_rub numeric(14,2),
+            ADD COLUMN IF NOT EXISTS estimation_method text NOT NULL DEFAULT 'legacy_net_only',
+            ADD COLUMN IF NOT EXISTS source_id text NOT NULL DEFAULT 'legacy_import',
+            ADD COLUMN IF NOT EXISTS overlap_key text,
+            ADD COLUMN IF NOT EXISTS mandatory boolean NOT NULL DEFAULT false""")
+
+
 def import_measures(database, owner, offices, payload, confirm=False):
     with database.connect() as connection, write_transaction(connection):
-        connection.execute("""CREATE TABLE IF NOT EXISTS portfolio_import_id (
-            owner text NOT NULL, external_id text NOT NULL, measure_id bigint NOT NULL REFERENCES portfolio_measure(id),
-            office_id text NOT NULL, title text NOT NULL, resource text NOT NULL, capex_rub numeric(14,2) NOT NULL,
-            annual_net_savings_rub numeric(14,2) NOT NULL, PRIMARY KEY(owner, external_id))""")
-        for table in ("portfolio_measure", "portfolio_import_id"):
-            connection.execute(f"""ALTER TABLE {table}
-                ADD COLUMN IF NOT EXISTS annual_gross_savings_rub numeric(14,2),
-                ADD COLUMN IF NOT EXISTS annual_incremental_opex_rub numeric(14,2),
-                ADD COLUMN IF NOT EXISTS estimation_method text NOT NULL DEFAULT 'legacy_net_only',
-                ADD COLUMN IF NOT EXISTS source_id text NOT NULL DEFAULT 'legacy_import',
-                ADD COLUMN IF NOT EXISTS overlap_key text,
-                ADD COLUMN IF NOT EXISTS mandatory boolean NOT NULL DEFAULT false""")
+        install_portfolio_columns(connection)
         if confirm:
             connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", ("portfolio-import:" + owner,))
         result = preview(connection, owner, offices, payload)
