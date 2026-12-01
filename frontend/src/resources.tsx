@@ -1277,6 +1277,10 @@ function App() {
           <p>Пример за август 2026 и август 2025 для ОПС 0012 · <a href="/examples/import/readings.example.csv" download>CSV</a>{" · "}
             <a href="/examples/import/readings.example.xlsx" download>XLSX</a></p>
         )}
+        {selection.office_id === "V2-OPS-0010" && selection.mode === "monthly" && resource === "electricity" && (
+          <p>Пример за август 2026 и август 2025 для V2-OPS-0010 · <a href="/examples/import/readings.v2.example.csv" download>CSV</a>{" · "}
+            <a href="/examples/import/readings.v2.example.xlsx" download>XLSX</a></p>
+        )}
         {manual.length > 0 && (
           <form
             className="manual-form"

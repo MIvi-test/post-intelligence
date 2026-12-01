@@ -242,7 +242,7 @@ function App() {
             <span className="source-pill">Демонстрационные данные</span>
           </section>
           <section className="card lab-card">
-            {options && <PortfolioImport offices={options.offices} onComplete={() => { void request<Options>("/api/demo/savings-portfolio/options").then(data => {setOptions(data); setResult(undefined); setStatus("Каталог обновлён после импорта.");}); }} />}
+            {options && <PortfolioImport datasetId={options.dataset_id} offices={options.offices} onComplete={() => { void request<Options>("/api/demo/savings-portfolio/options").then(data => {setOptions(data); setResult(undefined); setStatus("Каталог обновлён после импорта.");}); }} />}
             <h2>Параметры портфеля</h2>
             <p className="lab-details">
               Оптимизация выбирает набор с максимальной экономией за горизонт за

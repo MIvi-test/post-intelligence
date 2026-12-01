@@ -1,0 +1,2 @@
+external_id,office_code,title,resource,capex_rub,annual_gross_savings_rub,annual_incremental_opex_rub,overlap_key,mandatory
+V2-OPS-0010/lighting,V2-OPS-0010,Модернизация освещения,electricity,16410,12380,470,V2-OPS-0010/electricity,false
