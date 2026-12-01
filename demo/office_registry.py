@@ -552,6 +552,10 @@ class OfficeRegistry:
                 current = self.get(office_id)
                 if current["version"] != expected_version:
                     raise OfficeConflict("Карточка уже изменилась. Откройте актуальную версию.")
+                if current["status"] == "archived" and not (
+                    set(payload) == {"status"} and payload["status"] in ("active", "temporarily_closed")
+                ):
+                    raise ValueError("Архивное отделение доступно только для просмотра. Восстановите его отдельной операцией.")
                 before = {field: current.get(field, "") for field in _FIELDS}
                 data = _normalize({**before, **{key: value for key, value in payload.items() if key != "custom_fields"}})
                 previous = current.get("custom_fields", {})

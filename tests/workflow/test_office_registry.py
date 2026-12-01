@@ -3,6 +3,8 @@ from unittest import TestCase
 
 from backend.database import Database
 from demo.office_registry import OfficeConflict, OfficeNotFound, OfficeRegistry
+from demo.access import Actor
+from demo.energy_web import REQUEST_ACTOR, WebDemo
 
 
 OFFICE = {
@@ -26,6 +28,38 @@ class OfficeRegistryTest(TestCase):
     def setUp(self):
         self.database = Database().temporary()
         self.addCleanup(self.database.drop)
+
+    def test_archived_passport_is_read_only_until_authorized_separate_restore(self):
+        with closing(OfficeRegistry(self.database)) as registry:
+            registry.create(OFFICE, "operator")
+            app = WebDemo.__new__(WebDemo)
+            app.registry = registry
+            update = lambda changes, version=2: app.update_office({
+                "id": "OPS-001", "expected_version": version, "changes": changes,
+            })
+            registry.update("OPS-001", {"status": "archived"}, 1, "operator")
+            for changes in ({"name": "Новое имя"}, {"status": "active", "name": "Новое имя"}, {}):
+                with self.assertRaises(ValueError):
+                    update(changes)
+            for actor in (Actor("manager", "office_manager", office_id="OPS-001"),
+                          Actor("regional", "regional_manager", region_id="R2")):
+                token = REQUEST_ACTOR.set(actor)
+                try:
+                    with self.assertRaises(PermissionError):
+                        update({"status": "active"})
+                finally:
+                    REQUEST_ACTOR.reset(token)
+            token = REQUEST_ACTOR.set(Actor("regional", "regional_manager", region_id="R1"))
+            try:
+                with self.assertRaises(OfficeConflict):
+                    update({"status": "active"}, 1)
+                restored = update({"status": "active"})["office"]
+                self.assertEqual((restored["status"], restored["version"], restored["name"]),
+                                 ("active", 3, OFFICE["name"]))
+                self.assertEqual([row["status"] for row in registry.history("OPS-001")],
+                                 ["active", "archived", "active"])
+            finally:
+                REQUEST_ACTOR.reset(token)
 
     def test_seed_is_idempotent_and_revisions_survive_restart(self):
         with closing(OfficeRegistry(self.database)) as registry:

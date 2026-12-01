@@ -360,6 +360,7 @@ function App() {
     [permissions, setPermissions] = useState({
       create: false,
       update: false,
+      archive: false,
       configure: false,
     });
   const dirty = Boolean(mode && JSON.stringify([form, weekly, exceptions, custom]) !== originalDraft);
@@ -383,6 +384,7 @@ function App() {
       setPermissions({
         create: window.peiCan("registry.create"),
         update: window.peiCan("registry.update"),
+        archive: window.peiCan("registry.archive"),
         configure: window.peiCan("registry.configure"),
       });
       try {
@@ -476,6 +478,7 @@ function App() {
     }
   };
   const edit = (office?: Office) => {
+    if (office?.status === "archived") return;
     detailRequest.current++;
     const defaults: Record<string, string> = {
       region_id: config.regions[0]?.id ?? "R01",
@@ -659,6 +662,23 @@ function App() {
     } finally {
       setSaving(false);
     }
+  };
+  const restore = async () => {
+    if (!selected || saving || !window.confirm("Восстановить отделение со статусом «Работает»?")) return;
+    const version = ++detailRequest.current;
+    setSaving(true);
+    setCardMessage("");
+    try {
+      const d = await request<Detail>("/api/registry/update", {
+        id: selected.office.id, expected_version: selected.office.version, changes: { status: "active" },
+      });
+      if (version !== detailRequest.current) return;
+      setSelected(d);
+      setRefresh((x) => x + 1);
+      setCardMessage("Отделение восстановлено. История сохранена.");
+    } catch (err) {
+      if (version === detailRequest.current) setCardMessage((err as Error).message + " Обновите карточку и повторите действие.");
+    } finally { setSaving(false); }
   };
   const regionLabels = config.regions.length
     ? Object.fromEntries(config.regions.map(({ id, name }) => [id, name]))
@@ -967,12 +987,15 @@ function App() {
                 replacePassportSelection();
                 setCardMessage("");
               }}>К списку ОПС</button>
-              {permissions.update && <button
+              {permissions.update && office.status !== "archived" && <button
                 className="button button-subtle"
                 onClick={() => edit(office)}
               >
                 Редактировать
               </button>}
+              {permissions.update && permissions.archive && office.status === "archived" && <button
+                type="button" className="button button-subtle" disabled={saving} onClick={restore}
+              >Восстановить отделение</button>}
             </div>}
           </header>
           {cardMessage && (

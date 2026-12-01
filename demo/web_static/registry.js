@@ -403,7 +403,8 @@ function renderDetail(focus = false) {
   editing = undefined;
   display("office-form", false);
   display("card-detail", Boolean(office));
-  display("edit-office", Boolean(office) && window.peiCan("registry.update"));
+  display("edit-office", Boolean(office) && office.status !== "archived" && window.peiCan("registry.update"));
+  display("restore-office", Boolean(office) && office.status === "archived" && window.peiCan("registry.update") && window.peiCan("registry.archive"));
   display("card-placeholder", !office);
   if (!office) {
     text("card-title", "Карточка отделения");
@@ -473,6 +474,7 @@ function setEditor(office) {
   display("office-form", true);
   display("card-detail", false);
   display("edit-office", false);
+  display("restore-office", false);
   display("card-placeholder", false);
   message("card-message");
   text("card-title", office ? "Редактирование карточки" : "Новое отделение");
@@ -505,7 +507,23 @@ el("next-page").addEventListener("click", () => {
 });
 el("new-office").addEventListener("click", () => setEditor());
 el("edit-office").addEventListener("click", () => {
-  if (selected) setEditor(selected.office);
+  if (selected && selected.office.status !== "archived") setEditor(selected.office);
+});
+el("restore-office").addEventListener("click", async () => {
+  if (!selected || selected.office.status !== "archived" || !window.confirm("Восстановить отделение со статусом «Работает»?")) return;
+  const version = ++detailRequest;
+  const button = el("restore-office");
+  button.disabled = true;
+  try {
+    const data = await request("/api/registry/update", {id: selected.office.id, expected_version: selected.office.version, changes: {status: "active"}});
+    if (version !== detailRequest) return;
+    selected = data;
+    renderDetail(true);
+    await loadList();
+    message("card-message", "Отделение восстановлено. История сохранена.", "success");
+  } catch (error) {
+    if (version === detailRequest) message("card-message", error.message + " Обновите карточку и повторите действие.", "error");
+  } finally { button.disabled = false; }
 });
 el("cancel-edit").addEventListener("click", () => {
   message("card-message");
