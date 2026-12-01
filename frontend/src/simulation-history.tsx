@@ -281,8 +281,8 @@ function History() {
             <span></span>
           </div>
           <div>
-            <strong>Энергообзор</strong>
-            <span>Почтовая сеть</span>
+            <strong>Post Energy Intelligence</strong>
+            <span>Управление эффективностью почтовой сети</span>
           </div>
         </div>
         <nav className="rail-nav" aria-label="Разделы">

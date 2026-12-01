@@ -182,7 +182,7 @@ function Scenario<Result extends Snapshot>(config: ScenarioConfig<Result>) {
       <aside className="rail">
         <div className="identity">
           <div className="identity-mark" aria-hidden="true"><span /><span /><span /></div>
-          <div><strong>Энергообзор</strong><span>Почтовая сеть</span></div>
+          <div><strong>Post Energy Intelligence</strong><span>Управление эффективностью почтовой сети</span></div>
         </div>
         <nav className="rail-nav" aria-label="Разделы">
           <a href="/">Обзор</a>
@@ -525,7 +525,7 @@ const slug = location.pathname.split("/").filter(Boolean).at(-1) ?? "";
 const root = createRoot(document.getElementById("root")!);
 if (Object.hasOwn(pages, slug)) {
   const page = pages[slug as ScenarioName];
-  document.title = `${page.props.title} · Энергообзор`;
+  document.title = `${page.props.title} · Post Energy Intelligence`;
   flushSync(() => root.render(page));
 } else {
   root.render(<main><p>Сценарий не найден.</p><a href="/simulation">К лаборатории сценариев</a></main>);
