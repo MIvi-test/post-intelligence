@@ -18,6 +18,30 @@ MONTHLY = {"mode": "monthly", "office_id": "DEMO-OPS-0012", "start": "2026-08-01
 
 
 class WebImportTest(unittest.TestCase):
+    def test_working_office_diagnosis_reads_only_confirmed_complete_days(self):
+        with DemoArchive(ARCHIVE) as archive:
+            app = WebDemo(archive)
+            self.addCleanup(app.close)
+            office = app.create_office({"code": "TEST-DAILY", "name": "Суточный учёт",
+                "region_id": "RU-NGR", "type": "postal_office"})["office"]
+            selection = {"office_id": office["id"], "resource": "electricity",
+                         "start": "2026-08-01", "end": "2026-08-04"}
+            app.office_ledger({**selection, "serial": "DAY-METER", "rate": "7.50",
+                               "installed_at": "2026-08-01", "tariff_start": "2026-08-01",
+                               "tariff_end": "2027-01-01"}, "configure")
+            meter = app.office_ledger(selection)["meters"][0]["id"]
+            readings = [{"meter_id": meter, "measured_at": f"2026-08-{day:02d}T00:00",
+                         "value": value, "unit": "kWh"}
+                        for day, value in [(1, "100"), (2, "140"), (4, "240")]]
+            preview = app.office_ledger({**selection, "readings": readings}, "preview")
+            with patch.object(archive, "rows", side_effect=AssertionError("unexpected archive read")):
+                self.assertEqual(app.daily_diagnosis(selection)["observed_days"], 0)
+                app.office_ledger({**selection, "batch_id": preview["batch_id"]}, "confirm")
+                result = app.daily_diagnosis(selection)
+            self.assertEqual(result["observed_days"], 1)
+            self.assertEqual(result["source"]["data_origin"], "confirmed_ledger")
+            self.assertEqual(result["analysis"]["days"][0]["observed"], 40)
+
     def test_pilot_geography_preview_applies_once_and_preserves_provenance(self):
         with DemoArchive(ARCHIVE) as archive:
             app = WebDemo(archive)

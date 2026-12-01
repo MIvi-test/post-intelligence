@@ -47,10 +47,13 @@ type WarmDiagnostic = {
   expected: number | string;
   relative_residual: number | string | null;
 };
+type ObservedDay = { day: string; observed: number | string | null };
 type Diagnosis = {
+  observed_days?: number;
   analysis: {
     status: "not_applicable" | "unavailable" | "low_confidence" | "available";
     episodes?: unknown[];
+    days?: ObservedDay[];
     warm_open_day_diagnostic?: WarmDiagnostic | null;
   };
   recommendations: Recommendation[];
@@ -103,7 +106,7 @@ function initialSelection(options: Options): Selection {
   );
   last.setUTCDate(last.getUTCDate() + 1);
   return {
-    office_id: options.offices[0]?.id ?? "",
+    office_id: office?.id ?? options.offices[0]?.id ?? "",
     resource: "electricity",
     start: quarter.toISOString().slice(0, 10),
     end: last.toISOString().slice(0, 10),
@@ -200,6 +203,7 @@ function Anomalies() {
   const [result, setResult] = useState<{
     cards: Recommendation[];
     diagnostic?: WarmDiagnostic | null;
+    observed?: ObservedDay[];
     selection: Selection;
     revision: number;
   }>();
@@ -239,16 +243,16 @@ function Anomalies() {
         if (revision !== diagnosisRevision.current) return;
         const count = data.analysis.episodes?.length ?? 0;
         setStatus(
-          {
-            not_applicable: "В архиве для отделения нет этого ресурса.",
+          (data.observed_days == null ? "" : `Подтверждённых полных дней: ${data.observed_days}. `) + ({
+            not_applicable: "Для отделения нет данных по этому ресурсу.",
             unavailable: "Данных для сопоставления нет.",
             low_confidence: "Истории для надёжной оценки недостаточно.",
             available: count
               ? `Обнаружено эпизодов ${count}`
               : "Эпизоды не обнаружены.",
-          }[data.analysis.status],
+          }[data.analysis.status] || "Диагностика завершена."),
         );
-        setResult({ cards: data.recommendations, diagnostic: data.analysis.warm_open_day_diagnostic, selection, revision });
+        setResult({ cards: data.recommendations, diagnostic: data.analysis.warm_open_day_diagnostic, observed: data.observed_days == null ? undefined : data.analysis.days, selection, revision });
       } catch (error) {
         if (!controller.signal.aborted && revision === diagnosisRevision.current) {
           setFailed(true);
@@ -271,7 +275,7 @@ function Anomalies() {
         await window.peiSession;
         setCanManageRules(window.peiCan("automation.manage"));
         const options = await request<Options>(
-          "/api/demo/simulation/office/options",
+          "/api/demo/anomalies/options",
         );
         setOffices(options.offices);
         setSelection(initialSelection(options));
@@ -349,8 +353,8 @@ function Anomalies() {
           </label>
         </form>
         <p>
-          Расчёт использует суточные данные синтетического архива и историю до
-          начала выбранного периода.
+          Для рабочих ОПС расчёт использует подтверждённые показания за полные сутки.
+          Для демонстрационных ОПС используется синтетический набор.
         </p>
         <div className="registry-actions">
           <p id="diagnosis-status" role={failed ? "alert" : "status"}>{status}</p>
@@ -360,6 +364,15 @@ function Anomalies() {
         </div>
       </section>
       <div className="diagnosis-content" aria-live="polite">
+        {!!result?.observed?.length && <section className="card registry-card">
+          <h2>Подтверждённый суточный расход</h2>
+          <div className="table-wrap"><table>
+            <thead><tr><th scope="col">Дата</th><th scope="col">Расход, {result.selection.resource === "electricity" ? "кВт·ч" : result.selection.resource === "heat" ? "Гкал" : "м³"}</th></tr></thead>
+            <tbody>{result.observed.map(({day, observed}) => <tr key={day}>
+              <th scope="row">{day}</th><td>{observed == null ? "Нет данных за полные сутки" : format.format(Number(observed))}</td>
+            </tr>)}</tbody>
+          </table></div>
+        </section>}
         {diagnostic && diagnostic.count > 0 && (
           <section className="card registry-card">
             <h2>Электричество в тёплые рабочие дни</h2>

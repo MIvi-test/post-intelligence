@@ -151,12 +151,12 @@ def _resource_total(store, entries, tariffs, start, end, *, resource, unit, scop
     }
 
 
-def calculate_charges(
+def charge_snapshot(
     store: ResourceStore, *, office_id: str, start: datetime, end: datetime,
     region_id: str | None = None, category: str | None = None, band: str | None = None,
     timezone_name: str | None = None,
 ) -> dict:
-    """Read a consistent local snapshot and store a new calculation with its provenance."""
+    """Read a consistent local snapshot without persisting a calculation."""
     if utc_text(start) >= utc_text(end):
         raise ValueError("report period must have positive duration")
     start, end = start.astimezone(timezone.utc), end.astimezone(timezone.utc)
@@ -174,11 +174,21 @@ def calculate_charges(
             _resource_total(store, entries, tariffs, start, end, resource=resource, unit=unit, scope=scope)
             for (resource, unit), entries in sorted(groups.items())
         ]
-    snapshot = {
+    return {
         **scope, "start": utc_text(start), "end": utc_text(end),
         "timezone": timezone_name, "currency": "RUB", "scope": "variable_charges",
         "resources": resources,
     }
+
+
+def calculate_charges(
+    store: ResourceStore, *, office_id: str, start: datetime, end: datetime,
+    region_id: str | None = None, category: str | None = None, band: str | None = None,
+    timezone_name: str | None = None,
+) -> dict:
+    snapshot = charge_snapshot(store, office_id=office_id, start=start, end=end,
+                               region_id=region_id, category=category, band=band,
+                               timezone_name=timezone_name)
     return store.get_calculation(store.save_calculation(snapshot))
 
 

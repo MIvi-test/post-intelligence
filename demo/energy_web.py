@@ -1174,14 +1174,29 @@ class WebDemo:
             report["archive_estimate"] = monthly_archive_estimate(self.archive, office, **options)
         return report
 
+    def diagnosis_options(self):
+        options = self.simulation_office_options()
+        options["offices"].extend(
+            {key: office[key] for key in ("id", "name", "region_id", "timezone")}
+            for office in self._scoped_offices("energy.read") if office["dataset_id"] is None
+        )
+        return options
+
     def daily_diagnosis(self, payload):
         office_id = payload["office_id"]
-        self._require_simulation_office(office_id)
-        office = self.archive.offices[office_id]
+        registry_office = self.registry.get(office_id)
+        self._require("energy.read", registry_office)
+        if registry_office["status"] == "archived":
+            raise ValueError("Выберите действующее отделение.")
         resource = payload.get("resource")
         if not isinstance(resource, str) or resource not in MONTHLY_RESOURCES:
             raise ValueError("Выберите один из четырёх ресурсов.")
         start, end = self._work_range(payload)
+        if registry_office["dataset_id"] is None:
+            from demo.live_diagnosis import diagnose
+            return diagnose(self.ledger, registry_office, resource, start, end)
+        self._require_simulation_office(office_id)
+        office = self.archive.offices[office_id]
         if not self.archive.start <= start < end <= self.archive.end:
             raise ValueError("Даты должны находиться внутри архива.")
         if not self.archive.applicable(resource, [office]):

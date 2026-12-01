@@ -769,6 +769,7 @@ function App() {
           </section>
           <section className="card registry-card">
             <h2>Начисление</h2>
+            <a href={`/anomalies?office_id=${encodeURIComponent(officeId ?? "")}`}>Суточная диагностика подтверждённых показаний</a>
             <Form
               onSubmit={async (d) => {
                 setCalculation([]);

@@ -402,6 +402,7 @@ def create_app(web, public_origin=None, *, metrics=None):
         "/api/office-passport": lambda r: web.office_passport(_param(r, "office_id")),
         "/api/office-passport/qr": qr,
         "/api/offices": lambda _: {**web.archive.evidence(), "offices": web.offices},
+        "/api/demo/anomalies/options": lambda _: web.diagnosis_options(),
         "/api/demo/simulation/office/options": lambda _: web.simulation_office_options(),
         "/api/demo/simulation/office/assets": lambda r: web.simulation_office_assets(_query(r)),
         "/api/demo/simulation/history": lambda r: web.simulation_runs(_query(r)),
