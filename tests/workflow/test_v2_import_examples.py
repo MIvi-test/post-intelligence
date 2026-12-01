@@ -14,8 +14,11 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class ExamplesTest(unittest.TestCase):
     def test_examples_and_templates_match_dictionary_and_formats(self):
-        schemas = json.loads((ROOT / 'dataset/schemas/fields.json').read_text())['import_schemas']
+        contract = json.loads((ROOT / 'dataset/schemas/fields.json').read_text())
+        schemas = contract['import_schemas']
         for entity, columns in schemas.items():
+            aliases = contract.get("import_wire_aliases", {}).get(entity, {})
+            columns = [aliases.get(column, column) for column in columns]
             for kind in ('template', 'example'):
                 rows_by_format = []
                 for ext in ('csv', 'xlsx'):
@@ -28,8 +31,7 @@ class ExamplesTest(unittest.TestCase):
                 self.assertEqual(len(rows_by_format[0]), 0 if kind == 'template' else (1 if entity == 'measures' else 4))
 
     def test_examples_work_through_import_preview_and_reading_normalizer(self):
-        mapping = {name: name for name in ('title', 'resource', 'capex_rub', 'annual_gross_savings_rub', 'annual_incremental_opex_rub', 'annual_net_savings_rub', 'overlap_key', 'mandatory')}
-        mapping.update(external_id='id', office_code='office_id')
+        mapping = {name: name for name in ('title', 'resource', 'capex_rub', 'annual_gross_savings_rub', 'annual_incremental_opex_rub', 'external_id', 'office_code', 'overlap_key', 'mandatory')}
         for ext in ('csv', 'xlsx'):
             path = ROOT / f'examples/import/measures.v2.example.{ext}'
             payload = {'file': {'name': path.name, 'content_base64': base64.b64encode(path.read_bytes()).decode()}, 'mapping': mapping, 'source_id': 'synthetic_v2_generator'}

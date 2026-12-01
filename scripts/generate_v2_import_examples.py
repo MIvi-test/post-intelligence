@@ -33,7 +33,17 @@ def build(archive_path, dictionary):
         readings = [x for x in archive_rows(archive, 'readings.csv') if x['meter_id'] == METER and x['local_date'] in DATES]
     if len(offices) != 1 or len(meters) != 1 or len(measures) != 1 or len(readings) != 4 or {x['local_date'] for x in readings} != DATES:
         raise ValueError('archive example or linked IDs missing or duplicated')
-    return columns, {'measures': measures, 'readings': sorted(readings, key=lambda x: x['measured_at'])}
+    measures[0]["office_id"] = offices[0]["code"]
+    aliases = schema.get("import_wire_aliases", {})
+    examples = {"measures": measures, "readings": sorted(readings, key=lambda x: x["measured_at"])}
+    wire_headers, wire_rows = {}, {}
+    for entity, header in columns.items():
+        names = aliases.get(entity, {})
+        wire_headers[entity] = [names.get(field, field) for field in header]
+        wire_rows[entity] = [{names.get(field, field): row[field] for field in header}
+                             for row in examples[entity]]
+    return wire_headers, wire_rows
+
 
 
 def csv_bytes(rows):

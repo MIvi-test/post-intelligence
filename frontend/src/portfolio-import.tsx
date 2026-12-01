@@ -12,7 +12,7 @@ const legacyAliases: Record<string, string> = {title: "name", annual_net_savings
 
 type Row = {line: number; state: string; values: Record<string, string>; errors: Record<string, string>};
 type Preview = {headers: string[]; rows: Row[]; ready: boolean; imported?: number};
-export function PortfolioImport({onComplete, offices}: {onComplete: () => void; offices: {code: string; resources: string[]}[]}) {
+export function PortfolioImport({onComplete, offices, datasetId}: {onComplete: () => void; datasetId: string; offices: {code: string; resources: string[]}[]}) {
   const [file, setFile] = useState<{name: string; content_base64: string}>();
   const [headers, setHeaders] = useState<string[]>([]);
   const [mapping, setMapping] = useState<Record<string, string>>({});
@@ -56,7 +56,15 @@ export function PortfolioImport({onComplete, offices}: {onComplete: () => void; 
     const link = document.createElement("a"); link.href = url; link.download = example ? "measures.example.csv" : "measures.template.csv"; link.click(); URL.revokeObjectURL(url);
   }
   return <details><summary>Загрузить мероприятия</summary><p>CSV UTF-8 или XLSX, до 1 МБ и 1000 строк. Запись всех новых строк только после подтверждения; ошибки или конфликты блокируют импорт целиком. Повтор без изменений пропускается.</p>
-    <button type="button" onClick={() => download(false)}>Скачать шаблон</button>{" "}<button type="button" onClick={() => download(true)}>Скачать пример CSV</button>
+    {datasetId === "pei-demo-2026q3-v2" ? <p>
+      Шаблон v2 · <a href="/examples/import/measures.v2.template.csv" download>CSV</a>{" · "}
+      <a href="/examples/import/measures.v2.template.xlsx" download>XLSX</a>
+      {offices.some(office => office.code === "V2-OPS-0010") && <>{" · "}Пример для V2-OPS-0010 ·{" "}
+        <a href="/examples/import/measures.v2.example.csv" download>CSV</a>{" · "}
+        <a href="/examples/import/measures.v2.example.xlsx" download>XLSX</a>
+      </>}
+    </p> : <><button type="button" onClick={() => download(false)}>Скачать шаблон</button>{" "}
+      <button type="button" onClick={() => download(true)}>Скачать пример CSV</button></>}
     {offices.some(office => office.code === "DEMO-OPS-0012") && offices.some(office => office.code === "DEMO-OPS-0015") &&
       <a href="/examples/import/measures.example.xlsx" download>Скачать XLSX для ОПС 0012 и 0015</a>}
     <p>Пример использует первое доступное отделение и его ресурс; суммы иллюстративные.</p>

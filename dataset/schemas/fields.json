@@ -6251,7 +6251,6 @@
       "capex_rub",
       "annual_gross_savings_rub",
       "annual_incremental_opex_rub",
-      "annual_net_savings_rub",
       "overlap_key",
       "mandatory"
     ],
@@ -6261,5 +6260,11 @@
       "value",
       "unit"
     ]
+  },
+  "import_wire_aliases": {
+    "measures": {
+      "id": "external_id",
+      "office_id": "office_code"
+    }
   }
 }
