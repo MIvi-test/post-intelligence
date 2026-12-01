@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
-const officeId = new URLSearchParams(location.search).get("office_id");
+const params = new URLSearchParams(location.search);
+const officeId = params.get("office_id");
 const api = "/api/office-energy";
 const resources: Record<string, string> = {
   electricity: "Электричество",
@@ -9,6 +10,7 @@ const resources: Record<string, string> = {
   water: "Вода",
   gas: "Газ",
 };
+const receiptUnits: Record<string, string> = { electricity: "kWh", heat: "Gcal", water: "m3", gas: "m3" };
 const units: Record<string, string> = { kWh: "кВт·ч", Gcal: "Гкал", m3: "м³" };
 const number = (v: string | number | null, unit = "") =>
   v == null
@@ -33,6 +35,8 @@ type Ledger = {
     unit: string;
     version: number;
   }[];
+  archive_receipt?: boolean;
+  receipt_resources?: string[];
   can_configure: boolean;
   can_import: boolean;
   can_approve: boolean;
@@ -302,10 +306,10 @@ function App() {
     [confirmed, setConfirmed] = useState(false),
     [receiptSource, setReceiptSource] = useState("manual");
   const [receipt, setReceipt] = useState<ReceiptFields>({
-    resource: "",
+    resource: params.get("resource") ?? "",
     quantity: "",
-    start: "",
-    end: "",
+    start: params.get("start") ?? "",
+    end: params.get("end") ?? "",
     amount_rub: "",
     amount_basis: "",
     supplier: "",
@@ -321,6 +325,9 @@ function App() {
       new Set(ledger?.meters.map((m) => m.resource) || []),
     ),
     available = Object.keys(resources).filter((r) => !configured.includes(r));
+  const receiptResources = ledger?.receipt_resources ?? configured;
+  const receiptUnit = (resource: string) =>
+    ledger?.meters.find((meter) => meter.resource === resource)?.unit ?? receiptUnits[resource];
   useEffect(() => {
     if (!officeId) {
       setMessage("Выберите отделение в реестре.");
@@ -338,9 +345,9 @@ function App() {
       meterRef.current = id;
       resetMeterRecognition();
     }
-    if (!configured.includes(receipt.resource))
-      setReceipt((r) => ({ ...r, resource: configured[0] || "" }));
-    if (configured.length) loadReceipts();
+    if (!receiptResources.includes(receipt.resource))
+      setReceipt((r) => ({ ...r, resource: receiptResources[0] || "" }));
+    if (receiptResources.length) loadReceipts();
     else if (!ledger.can_configure)
       setMessage("Для отделения ещё требуется настроить счётчик и тариф.");
   }, [ledger]);
@@ -446,15 +453,11 @@ function App() {
       }
       resetConfirmation();
       const c = result.candidates;
-      const matches = [
-        ...new Set(
-          ledger.meters.filter((m) => m.unit === c.unit).map((m) => m.resource),
-        ),
-      ];
+      const matches = receiptResources.filter((resource) => receiptUnit(resource) === c.unit);
       setReceipt((r) => ({
         ...r,
-        start: c.start ?? "",
-        end: c.end ?? "",
+        start: c.start ?? r.start,
+        end: c.end ?? r.end,
         quantity: c.quantity ?? "",
         amount_rub: c.amount_rub ?? "",
         amount_basis: c.amount_basis ?? "",
@@ -500,20 +503,22 @@ function App() {
     <>
       <section className="page-header">
         <div>
-          <h1>Учёт ресурсов</h1>
+          <h1>{ledger?.archive_receipt ? "Сверка квитанций" : "Учёт ресурсов"}</h1>
           <p>{ledger && `${ledger.name} · ${ledger.timezone}`}</p>
-          {configured.length > 0 && (ledger?.can_import || ledger?.can_approve) &&
+          {!ledger?.archive_receipt && receiptResources.length > 0 && (ledger?.can_import || ledger?.can_approve) &&
             <p><a href="#receipt-comparison" onClick={() => setReceiptOpen(true)}>Внести фактические расходы по квитанции</a></p>}
         </div>
         <a
           className="button button-subtle"
           href={
-            officeId
+            officeId && params.get("from") === "resources"
+              ? `/resources?${new URLSearchParams({ office_id: officeId, resource: params.get("resource") ?? "", start: params.get("start") ?? "", end: params.get("end") ?? "" })}#reading-import`
+              : officeId
               ? `/registry?${new URLSearchParams({ id: officeId })}`
               : "/registry"
           }
         >
-          ← К реестру ОПС
+          {params.get("from") === "resources" ? "← К потреблению и расходам" : "← К реестру ОПС"}
         </a>
       </section>
       <p className="registry-message" role="status">
@@ -867,11 +872,17 @@ function App() {
               ))}
             </ul>
           </section>
+        </>
+      )}
+      {ledger && receiptResources.length > 0 && (
           <section className="card registry-card" id="receipt-comparison">
             <h2>Сверка квитанций</h2>
+            {ledger.archive_receipt && <p>Начисления для сравнения берутся из синтетического демоархива.</p>}
+            {!ledger.can_import && !ledger.can_approve && <p>Для загрузки фото требуется право на импорт.</p>}
             {(ledger.can_import || ledger.can_approve) && (
               <details open={receiptOpen} onToggle={(event) => setReceiptOpen(event.currentTarget.open)}>
                 <summary>Загрузить фото или ввести квитанцию вручную</summary>
+                {!ledger.can_approve && <p>Для сохранения сверки требуется право на подтверждение.</p>}
                 <p>
                   Загрузите фото страницы с периодом, объёмом и суммой или
                   введите данные вручную.
@@ -888,8 +899,8 @@ function App() {
                       resetConfirmation();
                       setReceipt((r) => ({
                         ...r,
-                        start: "",
-                        end: "",
+                        start: params.get("start") ?? "",
+                        end: params.get("end") ?? "",
                         quantity: "",
                         amount_rub: "",
                         amount_basis: "",
@@ -924,20 +935,14 @@ function App() {
                     Ресурс
                     <ResourceSelect
                       name="resource"
-                      values={configured}
+                      values={receiptResources}
                       value={receipt.resource}
                       onChange={(v) => updateReceipt("resource", v)}
                     />
                   </label>
                   <label className="field">
                     Объём,{" "}
-                    {
-                      units[
-                        ledger.meters.find(
-                          (m) => m.resource === receipt.resource,
-                        )?.unit || ""
-                      ]
-                    }
+                    {units[receiptUnit(receipt.resource)]}
                     <input
                       type="number"
                       min="0"
@@ -1065,7 +1070,6 @@ function App() {
               <p role="status">{receiptStatus || "Сверок ещё нет."}</p>
             )}
           </section>
-        </>
       )}
     </>
   );

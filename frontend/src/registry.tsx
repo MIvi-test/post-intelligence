@@ -406,7 +406,6 @@ function App() {
     if (v.trim()) params.set(k, v.trim());
   });
   if (applied.status === "archived") params.set("include_archived", "1");
-  if (receiptUpload) params.set("working_only", "1");
   const exportQuery = params.toString();
   const listKey = JSON.stringify([exportQuery, page, refresh]);
   const showResults = listLoaded === listKey;
@@ -716,7 +715,7 @@ function App() {
       <section className="page-header">
         <div>
           <h1>{receiptUpload && showingList ? "Фото квитанции" : "Отделения связи"}</h1>
-          <p>{receiptUpload && showingList ? "Выберите рабочее отделение для загрузки фото." : "Карточки отделений и история изменений."}</p>
+          <p>{receiptUpload && showingList ? "Выберите отделение для загрузки фото." : "Карточки отделений и история изменений."}</p>
         </div>
         {showingList && permissions.create && (
           <button className="button button-primary" onClick={() => edit()}>

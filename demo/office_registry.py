@@ -374,8 +374,14 @@ class OfficeRegistry:
             conditions.append("payload::jsonb ->> 'group_id' = %s")
             parameters.append(group_id)
         for token in _clean_text(query, "query", 400).casefold().split():
-            conditions.append("strpos(search_text, %s) > 0")
-            parameters.append(token)
+            office_number = re.fullmatch(r"(?:ops|опс)[-‐‑–—]?0*([0-9]+)", token)
+            if office_number:
+                conditions.append("(strpos(search_text, %s) > 0 OR code_key ~ %s OR lower(id) ~ %s)")
+                pattern = r"(^|-)ops-0*" + office_number[1] + "$"
+                parameters.extend((token, pattern, pattern))
+            else:
+                conditions.append("strpos(search_text, %s) > 0")
+                parameters.append(token)
         if custom is not None:
             field, value = custom
             conditions.append("(payload::jsonb -> 'custom_fields' -> %s::text) = %s::jsonb")

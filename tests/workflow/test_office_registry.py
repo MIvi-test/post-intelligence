@@ -140,3 +140,11 @@ class OfficeRegistryTest(TestCase):
                 self.assertEqual(app.registry_list(query), {"offices": [], "total": 0})
             finally:
                 REQUEST_ACTOR.reset(token)
+
+
+    def test_short_russian_office_code_finds_zero_padded_demo_code(self):
+        with closing(OfficeRegistry(self.database)) as registry:
+            registry.seed([{**OFFICE, "id": "DEMO-OPS-0142", "code": "DEMO-OPS-0142"},
+                           {**OFFICE, "id": "DEMO-OPS-01420", "code": "DEMO-OPS-01420"}], "fixture")
+            self.assertEqual([row["id"] for row in registry.list_offices(query="ОПС-142")], ["DEMO-OPS-0142"])
+            self.assertEqual(registry.count_offices(query="ОПС-142"), 1)

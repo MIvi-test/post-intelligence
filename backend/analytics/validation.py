@@ -30,7 +30,8 @@ def _quarter(day):
 def comparable_daily_day(day):
     """Whether the daily episode rule can assess this observation."""
     return (day["confidence"] == "validated_historical" and day["observed"] is not None
-            and day["expected"] is not None and day["relative"] is not None)
+            and day["expected"] is not None
+            and (day["relative"] is not None or day["observed"] == day["expected"] == 0))
 
 
 def _case(row, resource, method, start, end, comparable, episodes):

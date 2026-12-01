@@ -70,6 +70,12 @@ class FinancialScreenTests(TestCase):
         self.assertIsNone(mixed["total_rub"])
         self.assertEqual(mixed["missing_offices"], ["b"])
 
+    def test_zero_usage_matches_validated_zero_baseline(self):
+        day = {"observed": 0, "expected": 0, "relative": None, "confidence": "validated_historical"}
+        result = _office_cost({"days": [day], "episodes": []}, 1)
+        self.assertEqual(result["comparable_days"], 1)
+        self.assertEqual(result["model_cost_rub"], Decimal(0))
+
     def test_zero_baseline_cannot_count_as_comparable_for_financial_total(self):
         analysis = {
             "days": [{"observed": 10, "expected": 0, "relative": None, "confidence": "validated_historical"}],

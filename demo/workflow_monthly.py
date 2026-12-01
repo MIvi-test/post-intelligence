@@ -10,7 +10,7 @@ from backend.analytics.model import Office
 from backend.database import Database
 from backend.resources.accounting import Meter
 from backend.resources.repository import RegisteredMeter, ResourceStore
-from backend.resources.service import calculate_charges
+from backend.resources.service import calculate_charges, charge_snapshot
 from demo.home_rollup import archive_months
 from demo.workflow_bridge import archive_rows, import_rows, period_bounds, register_archive_tariffs
 
@@ -325,3 +325,25 @@ def run_monthly(
         )
         imported = import_rows(store, office.id, prepared.records) if prepared.reason is None else None
         return report_monthly(store, archive, office, prepared, imported=imported)
+
+
+def archive_receipt_snapshot(archive, office, resource, start, end, *, database):
+    """Price a receipt against isolated synthetic archive readings."""
+    if not archive.start <= start < end <= archive.end or (end - start).days > 366:
+        raise ValueError("Выберите период в пределах демоархива, не более 366 дней.")
+    if office.id not in archive.applicable(resource, [office]):
+        raise ValueError("Выбранный ресурс недоступен для этого отделения.")
+    window = period_bounds(office, start, end)
+    meters = _primary_meters(archive, office, resource, archive.resources[resource], (window,))
+    if not meters:
+        raise ValueError("Для выбранного ресурса и периода нет основного прибора.")
+    with ResourceStore.temporary(database) as store:
+        for entry in meters:
+            store.register_meter(entry)
+        register_archive_tariffs(store, archive, office, resource)
+        import_rows(store, office.id, _readings(archive, {entry.meter.id for entry in meters}, (window,)))
+        snapshot = charge_snapshot(store, office_id=office.id, region_id=office.region_id,
+                                   start=window[0], end=window[1], timezone_name=office.timezone)
+        evidence = archive.evidence()
+        source = {key: evidence[key] for key in ("dataset_id", "data_origin", "dataset_schema_version")}
+        return {**snapshot, "source": source}
