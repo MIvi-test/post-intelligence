@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 from zoneinfo import ZoneInfo
 
-from dataset.generator import cold_waves
+from dataset.generator import cold_waves, overruns
 from dataset.generator.population import AS_OF, DATASET_ID, END_DATE_EXCLUSIVE, SEED, START_DATE, build_population
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -55,7 +55,7 @@ def temperature_series(rng, climate, days):
     return values
 
 
-def observations(population, emit, episodes=()):
+def observations(population, emit, episodes=(), *, overrun_truth=None):
     rng = Random(SEED)
     days = [START + i * DAY for i in range((END - START).days)]
     regions = {row["id"]: row for row in population["regions"]}
@@ -110,10 +110,11 @@ def observations(population, emit, episodes=()):
     cohorts = population["private_truth"]["primary_cohort_by_office"]
     for number, office in enumerate(office_rows, 1):
         write_office(emit, rng, office, number, cohorts[office["id"]], office["id"] in hourly,
-                     days, rates, anchors, temperatures)
+                     days, rates, anchors, temperatures, overrun_truth=overrun_truth)
 
 
-def write_office(emit, rng, office, number, cohort, hourly, days, rates, anchors, temperatures):
+def write_office(emit, rng, office, number, cohort, hourly, days, rates, anchors, temperatures,
+                 *, overrun_truth=None):
     office_id = f"V2-OPS-{number:04d}"
     region, group, point = office["region_id"], office["cluster_id"], office["climate_point_id"]
     tz = ZoneInfo(office["timezone"])
@@ -168,6 +169,17 @@ def write_office(emit, rng, office, number, cohort, hourly, days, rates, anchors
              estimation_method="synthetic_engineering_assumption", source_id="synthetic_v2_generator")
     fault_start = date(2026, 7, 15) + timedelta(days=number % 53)
     fault_length = 8 + number % 5
+    faults_by_day = defaultdict(list)
+    if overrun_truth is not None and cohort == "physical":
+        faults = overruns.office_faults(number, heat)
+        overrun_truth["episodes"].extend(faults)
+        for fault in faults:
+            left = date.fromisoformat(fault["start"])
+            right = date.fromisoformat(fault["end_exclusive"])
+            for offset in range((right - left).days):
+                faults_by_day[left + offset * DAY].append(fault)
+    if overrun_truth is not None and cohort == "control":
+        overrun_truth["controls"].append(office_id)
     noise = rng.uniform(.86, 1.18)
     stamps = {day: timestamp(moment) for day, moment in moments.items()}
     for day in days:
@@ -185,13 +197,22 @@ def write_office(emit, rng, office, number, cohort, hourly, days, rates, anchors
                        + .008 * visitors + max(0, temp - 22) * open_hours * area * .0018) * noise
         electricity += heat_load / .86 if heat == "electric" else 0
         water = (.05 + .011 * staff + .006 * visitors) * noise
-        if cohort == "physical" and event:
+        if overrun_truth is None and cohort == "physical" and event:
             if number % 2:
                 electricity += 8 + area * .20
             else:
                 water += .65 + area * .025
         values = { "electricity": scaled(electricity), "water": scaled(water), "sewer": scaled(water * .94),
                    "heat": scaled(heat_load * .000859845), "gas": scaled(heat_load / 8.6)}
+        night_extra = 0
+        for fault in faults_by_day.get(day, ()):
+            resource = fault["resource"]
+            extra = scaled(overruns.extra_use(fault, day, area, heat_load))
+            values[resource] += extra
+            if resource == "water":
+                values["sewer"] += round(extra * .94)
+            if fault["cause"] == "night_load":
+                night_extra += extra
         for resource in applicable:
             amount = values[resource]
             reading_quality = "missing" if cohort == "data_quality" and event and resource == "electricity" else "modeled"
@@ -210,7 +231,7 @@ def write_office(emit, rng, office, number, cohort, hourly, days, rates, anchors
         if hourly and day >= HOUR_START:
             write_hours(emit, office_id, meters["electricity"], day, moments[day], moments[day + DAY], tz,
                         values["electricity"], open_hours, rates[(region, "electricity", day.year)][0],
-                        cohort == "data_quality" and event)
+                        cohort == "data_quality" and event, night_extra=night_extra)
 
 
 def emit_reading(emit, meter, day, at, amount, unit):
@@ -228,13 +249,18 @@ def close_month(emit, office_id, resource, meter, day, right, tariff, rate, mont
     emit_reading(emit, meter, end, right, cumulative, unit)
 
 
-def write_hours(emit, office_id, meter, day, left, right, tz, total, opened, tariff, missing):
+def write_hours(emit, office_id, meter, day, left, right, tz, total, opened, tariff, missing, *, night_extra=0):
     hours = int((right - left) / HOUR)
     weights = [3 if 8 <= (left + HOUR * index).astimezone(tz).hour < 8 + opened else 1 for index in range(hours)]
     summed = sum(weights)
+    closed = weights.count(1)
+    night_per_hour = night_extra // closed if closed else 0
+    base = total - night_extra
     remainder = total
     for index, weight in enumerate(weights):
-        amount = total * weight // summed if index < hours - 1 else remainder
+        amount = base * weight // summed if index < hours - 1 else remainder
+        if index < hours - 1 and weight == 1:
+            amount += night_per_hour
         remainder -= amount
         emit("electricity_hourly", f"{office_id}/electricity/{day}/{index}", office_id=office_id, meter_id=meter,
              resource="electricity", start=timestamp(left + HOUR * index), end=timestamp(left + HOUR * (index + 1)),
@@ -242,14 +268,17 @@ def write_hours(emit, office_id, meter, day, left, right, tz, total, opened, tar
              quality="missing" if missing else "modeled", method="weighted_hourly_distribution", tariff_id=tariff)
 
 
-def make_dataset(target, template, *, cold_wave=False, truth_path=None):
-    if cold_wave != (truth_path is not None):
-        raise ValueError("Для варианта с холодовой волной укажите отдельный путь к офлайн-разметке.")
+def make_dataset(target, template, *, cold_wave=False, resource_overruns=False, truth_path=None):
+    if cold_wave and resource_overruns:
+        raise ValueError("Выберите один вариант архива.")
+    if (cold_wave or resource_overruns) != (truth_path is not None):
+        raise ValueError("Для варианта со сценариями укажите отдельный путь к офлайн-разметке.")
     if truth_path is not None and truth_path.resolve() in (target.resolve(), template.resolve()):
         raise ValueError("Разметку нужно сохранить отдельно от архивов.")
-    if cold_wave and target.resolve() == (ROOT / "dataset" / f"{DATASET_ID}.zip").resolve():
+    if (cold_wave or resource_overruns) and target.resolve() == (ROOT / "dataset" / f"{DATASET_ID}.zip").resolve():
         raise ValueError("Используйте отдельный ZIP для варианта с холодовой волной.")
-    dataset_id = cold_waves.RELEASE_ID if cold_wave else DATASET_ID
+    dataset_id = overruns.RELEASE_ID if resource_overruns else cold_waves.RELEASE_ID if cold_wave else DATASET_ID
+    overrun_truth = {"dataset_id": dataset_id, "episodes": [], "controls": []} if resource_overruns else None
     episodes = cold_waves.plan() if cold_wave else ()
     population = build_population()
     headers = {}
@@ -281,7 +310,7 @@ def make_dataset(target, template, *, cold_wave=False, truth_path=None):
                                       "is_synthetic": "true", "provenance": "synthetic_v2", **values})
                 counts[table] += 1
 
-            observations(population, emit, episodes)
+            observations(population, emit, episodes, overrun_truth=overrun_truth)
         files = {}
         output = folder / "release.zip"
         with ZipFile(output, "w", allowZip64=True) as archive:
@@ -311,11 +340,14 @@ def make_dataset(target, template, *, cold_wave=False, truth_path=None):
                 manifest["dataset_id"] = dataset_id
                 manifest["generator_version"] = "pei-v2-energy/1-cold-wave"
                 manifest["scenarios"].append("S06")
+            if resource_overruns:
+                manifest["dataset_id"] = dataset_id
+                manifest["generator_version"] = "pei-v2-energy/2-overruns"
             archive.writestr(ZipInfo("manifest.json"), json.dumps(manifest, ensure_ascii=False, sort_keys=True))
         output.replace(target)
     if truth_path is not None:
         truth_path.parent.mkdir(parents=True, exist_ok=True)
-        truth_path.write_text(json.dumps({"dataset_id": dataset_id, "episodes": episodes}, indent=2) + "\n",
+        truth_path.write_text(json.dumps(overrun_truth or {"dataset_id": dataset_id, "episodes": episodes}, indent=2) + "\n",
                               encoding="utf-8")
     return manifest
 
@@ -325,8 +357,10 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, default=ROOT / "dataset/pei-demo-2026q3-v2.zip")
     parser.add_argument("--template", type=Path, default=ROOT / "dataset/pei-demo-2026q3-v1.zip")
     parser.add_argument("--cold-wave", action="store_true")
+    parser.add_argument("--resource-overruns", action="store_true")
     parser.add_argument("--truth-output", type=Path)
     args = parser.parse_args()
-    result = make_dataset(args.output, args.template, cold_wave=args.cold_wave, truth_path=args.truth_output)
+    result = make_dataset(args.output, args.template, cold_wave=args.cold_wave, resource_overruns=args.resource_overruns,
+                          truth_path=args.truth_output)
     print(json.dumps({"dataset_id": result["dataset_id"], "files": {name: info["rows"] for name, info in result["files"].items()}},
                      ensure_ascii=False, indent=2))

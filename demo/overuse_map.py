@@ -3,7 +3,7 @@
 from collections import defaultdict
 from datetime import timedelta
 
-from backend.analytics.anomalies import MODEL_VERSION, AnomalyPolicy, analyze_anomalies
+from backend.analytics.anomalies import MODEL_VERSION, analyze_anomalies, resource_anomaly_policy
 
 
 WINDOW_DAYS = 30
@@ -26,7 +26,7 @@ def _totals(rows):
 def overuse_layer(archive, points, resource, day):
     end = min(archive.end, day + timedelta(days=1))
     start = max(archive.start, end - timedelta(days=WINDOW_DAYS))
-    policy = AnomalyPolicy()
+    policy = resource_anomaly_policy(resource)
     history = max(archive.start, start - timedelta(days=policy.max_history_days))
     offices = [archive.offices[point["id"]] for point in points]
     applicable = archive.applicable(resource, offices)
@@ -34,12 +34,14 @@ def overuse_layer(archive, points, resource, day):
     for row in archive.daily(resource, offices, history, end):
         series[row.office_id].append(row)
 
+    exclusions = archive.known_incident_dates(applicable, history, start)
     grouped = defaultdict(list)
     rows = {}
     for point in points:
         office_id = point["id"]
         eligible = office_id in applicable
-        analysis = analyze_anomalies(series[office_id], start, end, policy=policy) if eligible else None
+        analysis = (analyze_anomalies(series[office_id], start, end, policy=policy,
+                                      excluded_training_dates=exclusions.get(office_id, ())) if eligible else None)
         comparable = sum(row["observed"] is not None and row["confidence"] == "validated_historical"
                          for row in analysis["days"]) if analysis else 0
         episodes = analysis["episodes"] if analysis else ()

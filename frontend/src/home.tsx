@@ -216,7 +216,7 @@ function Home() {
   summaryQuery.set("reference_start", reference.start);
   summaryQuery.set("reference_end", reference.end);
   const financeQuery = new URLSearchParams(scopedQuery);
-  financeQuery.set("resource", resource === "all" ? "electricity" : resource);
+  financeQuery.set("resource", resource);
   const financeUrl = "/financial?" + financeQuery;
   const chargesUrl = "/financial?" + summaryQuery + "&view=charges";
   const rangeCovered = lastArchive && range.end <= lastArchive;
@@ -332,11 +332,11 @@ function Home() {
         note={summary.data.working_current.tax_basis_conflict ? "Разная основа НДС" :
           `${summary.data.working_current.amount_rub == null ? "Известная сумма · " : ""}${summary.data.working_current.covered}/${summary.data.working_current.eligible} пар ОПС и ресурс · переменная часть`}
         href={scopeOffice && !office ? "/office-energy" + officeParams : "/registry"} busy={summary.busy} />}
-      <Metric label="Избыточные расходы" value={episodeCost == null ? "Нет оценки" : money.format(Number(episodeCost))}
-        note={`${resource === "all" ? "Электричество · " : ""}${financialSummary ? `${financialSummary.model_cost_rub == null ? "Частичная оценка · " : ""}${financialSummary.comparable_days}/${financialSummary.eligible_days} дней` : financial.error || "По эпизодам архива"}`}
+      <Metric label="Потери по обнаруженным эпизодам" value={episodeCost == null ? "Нет оценки" : money.format(Number(episodeCost))}
+        note={`${financialSummary ? `${financialSummary.model_cost_rub == null ? "Частичная оценка · " : ""}${financialSummary.comparable_days}/${financialSummary.eligible_days} дней` : financial.error || "По эпизодам архива"}`}
         href={financeUrl} busy={financial.busy} />
       <Metric label="Подтверждённая экономия" value={financialSummary?.assessed_works === 0 ? "Нет подтверждённых оценок" : financialSummary?.assessed_savings_rub == null ? "Нет полного итога" : money.format(Number(financialSummary.assessed_savings_rub))}
-        note={`${resource === "all" ? "Электричество · " : ""}${financialSummary ? `${financialSummary.assessed_works} подтверждённых оценок` : "По проверенным работам"}`}
+        note={`${financialSummary ? `${financialSummary.assessed_works} подтверждённых оценок` : "По проверенным работам"}`}
         tone={Number(financialSummary?.assessed_savings_rub) > 0 ? "success" : Number(financialSummary?.assessed_savings_rub) < 0 ? "danger" : undefined}
         href={financeUrl + "&view=savings"} busy={financial.busy} />
       <Metric label="Доступные отделения" value={summary.data?.office_count ?? "—"} note={scopeName} href="/registry" busy={summary.busy} />

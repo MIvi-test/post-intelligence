@@ -55,7 +55,7 @@ def validate(path):
         require('manifest.json' in names and archive.getinfo('manifest.json').file_size <= MAX_MANIFEST, 'missing or oversized manifest')
         manifest = json.loads(archive.read('manifest.json').decode('utf-8'), object_pairs_hook=unique_object)
         require(isinstance(manifest, dict), 'manifest must be an object')
-        require(manifest.get('dataset_id') in {'pei-demo-2026q3-v2', 'pei-demo-2026q3-v2-cold-wave'}, 'unexpected dataset_id')
+        require(manifest.get('dataset_id') in {'pei-demo-2026q3-v2', 'pei-demo-2026q3-v2-cold-wave', 'pei-demo-2026q3-v2-overruns'}, 'unexpected dataset_id')
         require(type(manifest.get('dataset_schema_version')) is int and manifest['dataset_schema_version'] == 2, 'expected dataset_schema_version=2')
         require(manifest.get('synthetic') is True, 'synthetic must be true')
         require(manifest.get('start_date') == '2023-10-01' and manifest.get('end_date_exclusive') == '2026-10-01' and manifest.get('as_of') == '2026-09-30', 'unexpected release period or as_of')

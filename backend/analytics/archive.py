@@ -1,9 +1,10 @@
 """Translate the PEI demo archive to internal analytics observations."""
 
 import csv
-import json
 import hashlib
+import json
 import re
+from collections import defaultdict
 from collections.abc import Iterator
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
@@ -208,6 +209,30 @@ class DemoArchive:
             raise ValueError(f"tariff does not match archive row {row['id']}")
         return tariff["id"], _decimal(tariff["unit_rate"])
 
+    def known_incident_dates(self, office_ids, start, end):
+        """Read operational incident periods without consulting evaluation labels."""
+        dates = defaultdict(set)
+        if not office_ids or not self.has_table("incidents"):
+            return dates
+        for row in self._rows("incidents", filters={"office_id": set(office_ids)}):
+            office_id = row["office_id"]
+            zone = ZoneInfo(self.offices[office_id].timezone)
+            try:
+                opened = datetime.fromisoformat(row["opened_at"])
+                restored = datetime.fromisoformat(row["restored_at"]) if row["restored_at"] else None
+            except (KeyError, ValueError):
+                continue
+            if opened.utcoffset() is None or (
+                restored is not None and (restored.utcoffset() is None or restored <= opened)
+            ):
+                continue
+            first = opened.astimezone(zone).date()
+            last = (restored - timedelta(microseconds=1)).astimezone(zone).date() if restored else None
+            left = max(start, first)
+            right = min(end, last + timedelta(days=1)) if last is not None else end
+            dates[office_id].update(left + timedelta(days=offset) for offset in range((right - left).days))
+        return dates
+
     def daily(
         self, resource: str, offices: list[Office], start: date, end: date,
     ) -> Iterator[Observation]:
@@ -241,20 +266,29 @@ class DemoArchive:
             )
 
     def hourly(self, office: Office, start: date, end: date) -> Iterator[HourlyObservation]:
+        yield from self.hourly_for_offices([office], start, end)
+
+    def hourly_for_offices(self, offices: list[Office], start: date, end: date) -> Iterator[HourlyObservation]:
         if start >= end:
             raise ValueError("period must have positive duration")
+        by_id = {office.id: office for office in offices}
+        if not by_id:
+            return
         first, last = start.isoformat(), end.isoformat()
-        calendar = self._calendar({office.id}, first, last)
-        schedule = re.search(r"\b[0-2][0-9]:[0-5][0-9]\b", self.schedules[office.id])
-        opening = time.fromisoformat(schedule.group()) if schedule else None
-        zone = ZoneInfo(office.timezone)
-        for row in self._local_rows("electricity_hourly", first, last, {"office_id": {office.id}}):
-            local_day = row["local_date"]
-            if row["office_id"] != office.id or not first <= local_day < last:
+        ids = set(by_id)
+        calendar = self._calendar(ids, first, last)
+        openings = {}
+        for office_id, office in by_id.items():
+            schedule = re.search(r"\b[0-2][0-9]:[0-5][0-9]\b", self.schedules[office_id])
+            openings[office_id] = (time.fromisoformat(schedule.group()) if schedule else None, ZoneInfo(office.timezone))
+        for row in self._local_rows("electricity_hourly", first, last, {"office_id": ids}):
+            office_id, local_day = row["office_id"], row["local_date"]
+            if office_id not in ids or not first <= local_day < last:
                 continue
+            opening, zone = openings[office_id]
             day = date.fromisoformat(local_day)
             left, right = datetime.fromisoformat(row["start"]), datetime.fromisoformat(row["end"])
-            opening_hours = calendar.get((office.id, local_day), (None, None))[0]
+            opening_hours = calendar.get((office_id, local_day), (None, None))[0]
             is_open = None
             if opening_hours == 0:
                 is_open = False
@@ -267,7 +301,7 @@ class DemoArchive:
                     is_open = True
             tariff_id, rate = self._rate(row)
             yield HourlyObservation(
-                office.id, day, left, right, _decimal(row["quantity"]), row["unit"],
+                office_id, day, left, right, _decimal(row["quantity"]), row["unit"],
                 is_open, row["quality"], rate, tariff_id,
             )
 

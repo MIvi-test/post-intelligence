@@ -16,7 +16,8 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from backend.analytics.anomalies import AnomalyPolicy, analyze_anomalies
+from backend.analytics.anomalies import analyze_anomalies, resource_anomaly_policy
+from backend.analytics.night import detect_night_overuse, night_episode_dates
 from backend.database import Database, write_transaction
 from backend.resources.file_import import normalize_readings_file
 from backend.resources.file_export import write_charge_xlsx
@@ -589,17 +590,18 @@ class WebDemo:
     def financial_inputs(self, query):
         points = self.financial_offices(query)
         resource = query.get("resource", ["electricity"])[0]
-        if resource not in MONTHLY_RESOURCES or resource not in self.archive.resources:
-            raise ValueError("Выберите один из четырёх ресурсов.")
+        if resource != "all" and (resource not in MONTHLY_RESOURCES or resource not in self.archive.resources):
+            raise ValueError("Выберите ресурс.")
         end = date.fromisoformat(query["end"][0]) if "end" in query else self.archive.end
         last = end - timedelta(days=1) if end > date.min else end
         quarter_start = last.replace(month=3 * ((last.month - 1) // 3) + 1, day=1)
         start = date.fromisoformat(query["start"][0]) if "start" in query else max(self.archive.start, quarter_start)
         if not self.archive.start <= start < end <= self.archive.end or (end - start).days > 366:
             raise ValueError("Выберите период до 366 дней в пределах архива.")
-        assessments = self.savings_verification.list_for_offices(
-            [point["id"] for point in points], resource, start, end,
-        )
+        office_ids = [point["id"] for point in points]
+        selected = sorted(MONTHLY_RESOURCES & self.archive.resources.keys()) if resource == "all" else (resource,)
+        assessments = [assessment for item in selected
+                       for assessment in self.savings_verification.list_for_offices(office_ids, item, start, end)]
         return points, resource, start, end, assessments
 
     def _portfolio_catalog(self, scope):
@@ -1229,9 +1231,19 @@ class WebDemo:
             raise ValueError("Даты должны находиться внутри архива.")
         if not self.archive.applicable(resource, [office]):
             return {"analysis": {"status": "not_applicable"}, "recommendations": []}
-        policy = AnomalyPolicy()
+        policy = resource_anomaly_policy(resource)
         history = max(self.archive.start, start - timedelta(days=policy.max_history_days))
-        result = analyze_anomalies(self.archive.daily(resource, [office], history, end), start, end, policy=policy)
+        exclusions = self.archive.known_incident_dates({office_id}, history, start)
+        excluded_dates = exclusions.get(office_id, ())
+        night_dates = set()
+        if resource == "electricity" and self.archive.has_table("electricity_hourly") is True:
+            night_start = max(history, start - timedelta(days=42))
+            hourly = (row for row in self.archive.hourly(office, night_start, end) if row.day not in excluded_dates)
+            night = detect_night_overuse(hourly, office_id=office_id,
+                                         timezone_name=office.timezone, start=start, end=end)
+            night_dates = night_episode_dates(night)
+        result = analyze_anomalies(self.archive.daily(resource, [office], history, end), start, end,
+                                   policy=policy, night_evidence_dates=night_dates, excluded_training_dates=excluded_dates)
         return {"analysis": result, "source": self.archive.evidence(),
                 "recommendations": recommend_daily(result, dataset_id=self.archive.manifest["dataset_id"])}
 
