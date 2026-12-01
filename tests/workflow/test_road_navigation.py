@@ -1,10 +1,27 @@
 import unittest
+from http.client import IncompleteRead
+from io import BytesIO
+from urllib.error import HTTPError
 from unittest.mock import patch
 
-from demo.road_routing import RoadRouting, RoadRoutingUnavailable
+from demo.road_routing import RoadRouting, RoadRoutingInputError, RoadRoutingUnavailable
 
 
 class OrderedRoadRouteTests(unittest.TestCase):
+    def test_osrm_distinguishes_unroutable_points_from_failed_upstream(self):
+        url = "http://osrm:5000"
+        with patch.dict("os.environ", {"PEI_OSRM_URL": url}):
+            routing = RoadRouting()
+        for error, expected in (
+            (HTTPError(url, 400, "Bad Request", {}, BytesIO(b'{"code":"NoSegment"}')), RoadRoutingInputError),
+            (HTTPError(url, 503, "Unavailable", {}, BytesIO(b'{"code":"NoRoute"}')), RoadRoutingUnavailable),
+            (HTTPError(url, 400, "Bad Request", {}, BytesIO(b'{"code":"Ok"}')), RoadRoutingUnavailable),
+            (IncompleteRead(b'{"code"'), RoadRoutingUnavailable),
+        ):
+            with self.subTest(error=error), patch("demo.road_routing.urlopen", side_effect=error):
+                with self.assertRaises(expected):
+                    routing._request("/table/v1/driving/31,58;31.3,58.1")
+
     def test_invalid_fallback_template_keeps_local_map_available(self):
         with patch.dict("os.environ", {"PEI_OSM_TILE_URL": "http://example.test/{z}/{x}/{y}.png"}):
             routing = RoadRouting()
