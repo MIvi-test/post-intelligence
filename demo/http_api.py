@@ -5,9 +5,11 @@ from functools import lru_cache, partial
 from http.client import HTTPException
 from io import BytesIO
 from time import monotonic
+from uuid import uuid4
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 import argparse
+import asyncio
 import csv
 import json
 import logging
@@ -344,6 +346,60 @@ def create_app(web, public_origin=None, *, metrics=None):
             return await anyio.to_thread.run_sync(dispatch, request, recheck, None, False)
 
     add("/api/financial", "GET", lambda r: web.financial_inputs(_query(r)), after=finish_financial)
+    financial_jobs = {}
+    financial_tasks = set()
+
+    async def run_financial_job(job, inputs):
+        try:
+            async with financial_limiter:
+                job["status"] = "running"
+                job["report"] = await anyio.to_thread.run_sync(financial_report, *inputs)
+        except Exception:
+            logging.getLogger(__name__).exception("Error calculating financial job")
+            job["status"] = "failed"
+        else:
+            job["status"] = "succeeded"
+        finally:
+            job["finished"] = monotonic()
+
+    def prepare_financial_job(request, payload):
+        if not isinstance(payload, dict) or set(payload) != {"query"} or not isinstance(payload["query"], str):
+            raise ValueError("Укажите строку фильтров.")
+        query = parse_qs(payload["query"], keep_blank_values=True, max_num_fields=100)
+        return web._actor_name(), query, web.financial_inputs(query)
+
+    async def start_financial_job(request, _, pending):
+        owner, query, inputs = pending
+        now = monotonic()
+        for key in list(financial_jobs):
+            finished = financial_jobs[key].get("finished")
+            if finished is not None and now - finished > 600:
+                del financial_jobs[key]
+        active = sum(job["status"] in ("queued", "running") for job in financial_jobs.values())
+        if active >= 8 or len(financial_jobs) >= 64:
+            return _reject(429, "Очередь финансовых расчётов заполнена. Повторите запрос позже.")
+        key = uuid4().hex
+        job = {"owner": owner, "query": query, "scope": {point["id"] for point in inputs[0]}, "status": "queued"}
+        financial_jobs[key] = job
+        task = asyncio.create_task(run_financial_job(job, inputs))
+        financial_tasks.add(task)
+        task.add_done_callback(financial_tasks.discard)
+        return _json({"job_id": key, "status": "queued"}, 202)
+
+    def poll_financial_job(request):
+        job = financial_jobs.get(_param(request, "job_id"))
+        if job is None or job["owner"] != web._actor_name() or (
+            job.get("finished") is not None and monotonic() - job["finished"] > 600
+        ):
+            raise LookupError("Расчёт недоступен. Запустите его повторно.")
+        current_scope = {point["id"] for point in web.financial_offices(job["query"])}
+        if current_scope != job["scope"]:
+            raise PermissionError("Область доступа изменилась. Запустите расчёт повторно.")
+        status = job["status"]
+        return {"status": status, **({"report": job["report"]} if status == "succeeded" else {})}
+
+    add("/api/financial/jobs", "POST", prepare_financial_job, max_body=8192, after=start_financial_job)
+    add("/api/financial/jobs", "GET", poll_financial_job)
     add("/api/home/summary", "GET", lambda r: web.home_summary(_query(r)))
 
     for path, (filename, content_type) in STATIC_FILES.items():

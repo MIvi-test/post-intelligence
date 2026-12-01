@@ -1947,6 +1947,49 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+  /api/financial/jobs:
+    post:
+      summary: Запустить фоновый расчёт финансового отчёта
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: {type: string, description: Строка фильтров в формате query string маршрута /api/financial.}
+      responses:
+        '202':
+          description: Расчёт принят
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job_id, status]
+                properties:
+                  job_id: {type: string}
+                  status: {type: string, const: queued}
+        '429': {description: Очередь заполнена}
+    get:
+      summary: Проверить состояние своего расчёта
+      parameters:
+        - name: job_id
+          in: query
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: Состояние расчёта и готовый финансовый отчёт при успехе
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, enum: [queued, running, succeeded, failed]}
+                  report: {type: object}
+        '404': {description: Расчёт отсутствует или истёк}
   /api/financial:
     get:
       tags: [Финансы]
