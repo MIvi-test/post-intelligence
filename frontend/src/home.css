@@ -34,6 +34,8 @@
 .home-signal p { color: var(--muted); }
 .home-error { background: var(--error-tint); color: var(--error); margin-bottom: 1rem; }
 .home-chart { height: clamp(14rem, 26vw, 21rem); }
+.home-trend-period { display: flex; flex-wrap: wrap; gap: .4rem; }
+.home-trend-period [aria-pressed="true"] { border-color: var(--purple); color: var(--purple-dark); }
 .home-skeleton { background: var(--paper-muted); color: var(--muted); border-radius: var(--radius-sm); }
 .home-skeleton-value { width: min(7rem, 100%); color: transparent; }
 .home-chart.home-skeleton, .home-blank { display: grid; gap: .8rem; justify-items: center; align-content: center; text-align: center; padding: 1.2rem; }

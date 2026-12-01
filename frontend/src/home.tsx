@@ -173,6 +173,78 @@ function ComparisonChart({ values, labels, unit }: { values: readonly (string | 
   </>;
 }
 
+type MonthCharge = { start: string; end: string; amount: Amount; working: boolean };
+
+function MonthlyTrend({ scope, end, enabled }: { scope: string; end: string; enabled: boolean }) {
+  const [months, setMonths] = useState<3 | 6 | 12>(3);
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState<{ key: string; rows?: MonthCharge[]; error?: string; progress?: number }>();
+  const key = `${scope}|${end}|${months}|${attempt}`;
+  const data = state?.key === key ? state : undefined;
+  const chartNode = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    const boundary = new Date(`${end}T00:00:00Z`);
+    if (!Number.isFinite(boundary.getTime()) || boundary.getUTCDate() !== 1) return;
+    const monthStart = (offset: number) => new Date(Date.UTC(boundary.getUTCFullYear(), boundary.getUTCMonth() + offset, 1)).toISOString().slice(0, 10);
+    async function load() {
+      setState({ key, progress: 0 });
+      const rows: MonthCharge[] = [];
+      try {
+        for (let offset = -months; offset < 0; offset += 1) {
+          const start = monthStart(offset), finish = monthStart(offset + 1);
+          const query = new URLSearchParams(scope);
+          query.set("start", start); query.set("end", finish);
+          query.set("reference_start", start); query.set("reference_end", finish);
+          const summary = await fetchData<Summary>(`/api/home/summary?${query}`, { signal: controller.signal });
+          rows.push({ start, end: finish, amount: summary.current, working: Boolean(summary.working_current?.eligible) });
+          if (!controller.signal.aborted) setState({ key, progress: rows.length });
+        }
+        if (!controller.signal.aborted) setState({ key, rows });
+      } catch (error) {
+        if (!controller.signal.aborted) setState({ key, error: error instanceof TypeError ? "Нет связи с сервером." : (error as Error).message });
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [scope, end, months, enabled, key]);
+
+  useEffect(() => {
+    if (!chartNode.current || !data?.rows) return;
+    const rows = data.rows;
+    const chart = init(chartNode.current);
+    const unwatchTheme = watchChartPalette((theme) => chart.setOption({
+      grid: { left: 12, right: 12, top: 24, bottom: 8, containLabel: true },
+      tooltip: { trigger: "axis", valueFormatter: (value: number | null) => value == null ? "Нет полной оценки" : `${numbers.format(value)} ₽` },
+      xAxis: { type: "category", data: rows.map((row) => row.start.slice(0, 7)), axisLabel: { color: theme.muted } },
+      yAxis: { type: "value", axisLabel: { color: theme.muted, formatter: (value: number) => numbers.format(value) }, splitLine: { lineStyle: { color: theme.line } } },
+      series: [{ type: "bar", name: "Начисления", barMaxWidth: 48, itemStyle: { color: theme.primary },
+        data: rows.map((row) => row.amount.amount_rub == null ? null : Number(row.amount.amount_rub)) }],
+    }));
+    const resize = new ResizeObserver(() => chart.resize());
+    resize.observe(chartNode.current);
+    return () => { resize.disconnect(); unwatchTheme(); chart.dispose(); };
+  }, [data?.rows]);
+
+  return <section className="card home-chart-card" aria-labelledby="home-trend-title" aria-busy={enabled && !data?.rows && !data?.error}>
+    <div className="home-section-heading"><div><h2 id="home-trend-title">Динамика начислений</h2>
+      <p>Помесячная переменная часть по архиву; выбранная область и ресурс.</p></div>
+      <div className="home-trend-period" role="group" aria-label="Число месяцев">{([3, 6, 12] as const).map((count) =>
+        <button key={count} type="button" className="button button-subtle" aria-pressed={months === count} onClick={() => setMonths(count)}>{count} мес.</button>)}</div>
+    </div>
+    {!enabled || (!data?.rows && !data?.error) ? <p role="status">Загрузка помесячных данных{data?.progress ? `: ${data.progress} из ${months}` : ""}…</p>
+      : data.error ? <LoadError text={`Не удалось загрузить динамику. ${data.error}`} retry={() => setAttempt((value) => value + 1)} />
+      : <><div ref={chartNode} className="home-chart" aria-hidden="true" />
+        <div className="table-wrap"><table><thead><tr><th scope="col">Месяц</th><th scope="col">Начисления, ₽</th><th scope="col">Покрытие</th></tr></thead>
+          <tbody>{data.rows?.map(({ start, end: finish, amount }) => <tr key={start}><th scope="row">{dateRange(start, finish)}</th>
+            <td>{amount.amount_rub != null ? money.format(Number(amount.amount_rub)) : amount.known_rub != null ? `Частично: ${money.format(Number(amount.known_rub))}` : "Нет данных"}</td>
+            <td>{amount.covered} из {amount.eligible}</td></tr>)}</tbody></table></div>
+        {data.rows?.some((row) => row.working) && <p className="home-source">Рабочие ОПС без архивных начислений в график не включены; данные их учёта показаны отдельно в показателях главной.</p>}
+        <p className="home-source">На графике показаны только месяцы с полным покрытием. Частичные суммы и пропуски приведены в таблице; это начисления, не подтверждённая экономия. Базовая линия, перерасход и экономия в эту динамику пока не включены.</p></>}
+  </section>;
+}
+
 function Home() {
   const [role, setRole] = useState("");
   const [regionIds, setRegionIds] = useState(initialRegions);
@@ -367,7 +439,8 @@ function Home() {
           <a className="button button-subtle" href={"/incidents?" + new URLSearchParams({ id: selected.id, office_id: selected.office_id })}>Открыть инцидент</a>
         </div> : <p>Открытых инцидентов в выбранной области нет.</p>}
     </section>
-    <section className="card home-chart-card" aria-labelledby="home-chart-title" aria-busy={report.busy || summary.busy || officeQuery.busy}>
+    <MonthlyTrend scope={summaryQuery.toString()} end={range.end} enabled={Boolean(officeQuery.data && role)} />
+    {!aggregated && <section className="card home-chart-card" aria-labelledby="home-chart-title" aria-busy={report.busy || summary.busy || officeQuery.busy}>
       <div className="home-section-heading">
         <div>
           <h2 id="home-chart-title">{aggregated ? "Переменные начисления по периодам" : "Как изменилось потребление"}</h2>
@@ -388,7 +461,7 @@ function Home() {
         {office ? " · " + office.name : ""}
         {estimate && " · Модельные месячные объёмы и начисления из архива"}
       </p>
-    </section>
+    </section>}
     <section className="home-links" aria-label="Следующие действия">
       <a className="card home-link" href={scopeOffice ? "/registry?" + new URLSearchParams({ id: scopeOffice.id }) : "/registry"}>
         <strong>Карточка отделения</strong><span>Паспорт, приборы и связанные работы</span>
