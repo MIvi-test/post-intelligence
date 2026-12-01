@@ -29,6 +29,36 @@ def _ledger_prices(charge: dict) -> dict:
     return prices
 
 
+class RegistrySchedule:
+    def __init__(self, office):
+        self.zone = ZoneInfo(office["timezone"])
+        self.week = office["weekly_schedule"]
+        self.exceptions = {date.fromisoformat(row["date"]): row["intervals"]
+                           for row in office["schedule_exceptions"]}
+        self.revision = office["version"]
+
+    def is_open(self, left, right):
+        day = left.astimezone(self.zone).date()
+        previous = day - timedelta(days=1) if day > date.min else day
+        windows = []
+        for ordinal in range(previous.toordinal(), right.astimezone(self.zone).date().toordinal() + 1):
+            local_day = date.fromordinal(ordinal)
+            for interval in self.exceptions.get(local_day, self.week[local_day.weekday()]):
+                end_day = local_day + timedelta(days=int(interval["next_day"]))
+                start = datetime.combine(local_day, time.fromisoformat(interval["start"]), self.zone).astimezone(timezone.utc)
+                end = datetime.combine(end_day, time.fromisoformat(interval["end"]), self.zone).astimezone(timezone.utc)
+                if start < right and end > left and start < end:
+                    windows.append((max(left, start), min(right, end)))
+        if not windows:
+            return False
+        covered = left
+        for start, end in sorted(windows):
+            if start > covered:
+                return None
+            covered = max(covered, end)
+        return True if covered == right else None
+
+
 @dataclass(frozen=True)
 class PreparedHourly:
     start: date
@@ -37,6 +67,7 @@ class PreparedHourly:
     meter_id: str
     contexts: dict
     schedule: dict
+    registry_schedule: RegistrySchedule | None = None
 
     @property
     def meter_ids(self):
@@ -93,13 +124,15 @@ def _analytics_rows(confirmed, prepared, prices, office, uploaded):
             if tariff_id is not None and (tariff_id, rate) != (context.tariff_id, context.unit_rate):
                 raise ValueError("applicable ledger tariff does not match the archive")
             is_open, quality = context.is_open, context.quality
+        if prepared.registry_schedule is not None:
+            is_open = prepared.registry_schedule.is_open(left, right)
         yield HourlyObservation(
             office.id, day, left, right, Decimal(entry["value"]), entry["unit"],
             is_open, quality, rate, tariff_id,
         )
 
 
-def prepare_hourly(store, archive, office, *, start, end, uploaded=False):
+def prepare_hourly(store, archive, office, *, start, end, uploaded=False, registry_schedule=None):
     period_bounds(office, start, end)
     lookback_days = 42
     history_start = start - timedelta(days=min(lookback_days, (start - date.min).days))
@@ -110,7 +143,8 @@ def prepare_hourly(store, archive, office, *, start, end, uploaded=False):
     contexts = {}
     schedule = {}
     if uploaded:
-        schedule = _opening_windows(archive, office, history_start, end)
+        if registry_schedule is None:
+            schedule = _opening_windows(archive, office, history_start, end)
     else:
         for row in archive.hourly(office, history_start, end):
             if row.unit != unit:
@@ -123,7 +157,7 @@ def prepare_hourly(store, archive, office, *, start, end, uploaded=False):
     meter = Meter(meter_id, office.id, "electricity", unit, installed_at, removed_at)
     store.register_meter(RegisteredMeter(meter, "DEMO-HOURLY", kind="interval"))
     register_archive_tariffs(store, archive, office, "electricity")
-    return PreparedHourly(start, end, lookback_days, meter_id, contexts, schedule)
+    return PreparedHourly(start, end, lookback_days, meter_id, contexts, schedule, registry_schedule)
 
 
 def report_hourly(store, archive, office, prepared, *, imported, uploaded=False):
@@ -160,6 +194,11 @@ def report_hourly(store, archive, office, prepared, *, imported, uploaded=False)
         source.update(data_origin="uploaded_unverified", archive_data_origin="synthetic",
                       observation_kind="uploaded_hourly_profile",
                       source_tables=["office_day.csv", "offices.csv", "tariffs.csv"])
+    schedule_source = "registered opening time and daily opening duration"
+    if prepared.registry_schedule is not None:
+        schedule_source = "registry_weekly_schedule"
+        source.update(schedule_revision=prepared.registry_schedule.revision,
+                      schedule_timezone=prepared.registry_schedule.zone.key)
     return {
         "office_id": office.id,
         "mode": "hourly",
@@ -187,7 +226,7 @@ def report_hourly(store, archive, office, prepared, *, imported, uploaded=False)
             "stored_period_intervals": len(report_intervals),
             "period_quantity_subtotal": observed_total,
             "meter_id": prepared.meter_id,
-            "closed_hours_source": "registered opening time and daily opening duration",
+            "closed_hours_source": schedule_source,
         },
         "analytics": result,
         "recommendations": recommend_night(result, dataset_id=source["dataset_id"]),
@@ -197,9 +236,9 @@ def report_hourly(store, archive, office, prepared, *, imported, uploaded=False)
 
 def run_hourly(
     archive: DemoArchive, office: Office, *, start: date, end: date,
-    database: Database | None = None,
+    database: Database | None = None, registry_schedule=None,
 ) -> dict:
     with ResourceStore.temporary(database) as store:
-        prepared = prepare_hourly(store, archive, office, start=start, end=end)
+        prepared = prepare_hourly(store, archive, office, start=start, end=end, registry_schedule=registry_schedule)
         receipt = import_rows(store, office.id, prepared.records)
         return report_hourly(store, archive, office, prepared, imported=receipt)

@@ -34,7 +34,7 @@ from demo.incidents import IncidentService
 from demo.infrastructure_map import InfrastructureMap
 from demo.navigation import reference_case
 from demo.navigation_archive import ARCHIVE_OFFICES, build_archive_case
-from demo.office_registry import OfficeRegistry
+from demo.office_registry import OfficeRegistry, _legacy_schedule
 from demo.geography import GeographyImport, address_candidates, known_coordinates
 from demo.operations import SCHEDULED, TRANSITIONS, OperationsStore
 from demo.receipt_comparison import ReceiptComparisons
@@ -46,7 +46,7 @@ from demo.simulation_history import SimulationHistory
 from demo.simulation_office import OfficeSimulation, replay_office_run
 from demo.work_evidence import completion_checklist, prepare_completion
 from demo.workflow_bridge import archive_rows
-from demo.workflow_hourly import prepare_hourly, report_hourly, run_hourly
+from demo.workflow_hourly import RegistrySchedule, prepare_hourly, report_hourly, run_hourly
 from demo.workflow_monthly import monthly_archive_estimate, prepare_monthly, report_monthly, run_monthly
 
 
@@ -1184,8 +1184,18 @@ class WebDemo:
             )
         return mode, office, options
 
+    def _hourly_registry_schedule(self, office):
+        current = self.registry.get(office.id)
+        week = current.get("weekly_schedule")
+        original = _legacy_schedule(self.archive.schedules[office.id])
+        if week is not None and (week != original or current.get("schedule_exceptions") or current["timezone"] != office.timezone):
+            return RegistrySchedule(current)
+        return None
+
     def demo(self, payload):
         mode, office, options = self._selection(payload)
+        if mode == "hourly":
+            options["registry_schedule"] = self._hourly_registry_schedule(office)
         run = run_monthly if mode == "monthly" else run_hourly
         report = run(self.archive, office, database=self.database, **options)
         if mode == "monthly" and payload.get("include_archive_estimate") is True and report["status"] == "unavailable":
@@ -1273,7 +1283,8 @@ class WebDemo:
                 if not prepared.meter_ids:
                     raise ValueError("Для выбранного ОПС и периода нет основного прибора учёта.")
             else:
-                prepared = prepare_hourly(store, self.archive, office, **options, uploaded=uploaded)
+                prepared = prepare_hourly(store, self.archive, office, **options, uploaded=uploaded,
+                                          registry_schedule=self._hourly_registry_schedule(office))
             if manual:
                 content, origin = _manual_csv(payload["readings"], office.timezone), "manual"
             elif file:

@@ -79,6 +79,7 @@ type Report = {
     tax_basis_matches: boolean | null;
   };
   analytics?: {
+    reason?: string | null;
     days: {
       day: string;
       quantity: string | null;
@@ -87,7 +88,8 @@ type Report = {
     }[];
   };
   recommendations?: Recommendation[];
-  source: { readings?: string; data_origin?: string; archive_start?: string; archive_end_exclusive?: string };
+  source: { readings?: string; data_origin?: string; archive_start?: string; archive_end_exclusive?: string;
+    schedule_revision?: number; schedule_timezone?: string };
   reason?: string;
 };
 type Office = { id: string; code?: string; name: string; address_label?: string; region_id: string; timezone: string };
@@ -1133,6 +1135,9 @@ function App() {
               <p>Диагностика потребления</p>
             </div>
           </div>
+          {report?.mode === "hourly" && report.source.schedule_revision != null && (
+            <p>График из паспорта ОПС · версия {report.source.schedule_revision} · {report.source.schedule_timezone}</p>
+          )}
           {report?.mode === "hourly" ? (
             report.recommendations?.length ? (
               report.recommendations.map((c) => (
@@ -1206,7 +1211,9 @@ function App() {
               ))
             ) : (
               <p className="empty-message">
-                Устойчивого ночного перерасхода за период не обнаружено.
+                {report.analytics?.reason === "office_has_no_closed_hours"
+                  ? "По графику ОПС за выбранный период не было часов закрытия."
+                  : "Устойчивого ночного перерасхода за период не обнаружено."}
               </p>
             )
           ) : (
