@@ -3,6 +3,7 @@ import base64
 import collections
 import gzip
 import json
+import math
 from pathlib import Path
 import re
 import subprocess
@@ -10,13 +11,15 @@ import xml.etree.ElementTree as ET
 
 from pmtiles.tile import Compression, TileType, zxy_to_tileid
 from pmtiles.writer import write
-from shapely import box, make_valid
-from shapely.geometry import LineString, Point, Polygon, mapping
+from shapely import box, make_valid, prepare
+from shapely.geometry import LineString, Point, Polygon, mapping, shape
 from shapely.ops import polygonize, unary_union
 
 
 CITY_BOUNDS = (31.211, 58.477, 31.355, 58.597)
 WORLD_BOUNDS = (-180, -85.0511287, 180, 85.0511287)
+RUSSIA_BOUNDS = (-180, 41, 180, 82)
+RUSSIA_LAYER_ZOOM = {"region": 3, "region_label": 5, "place": 3, "water": 3, "waterway": 3}
 CITY_LAYER_ZOOM = {
     "road": 8, "building": 13, "water": 8, "waterway": 10,
     "landuse": 10, "railway": 9, "place": 9, "poi": 13, "boundary": 8,
@@ -206,7 +209,68 @@ def world_layers(path):
     return {"country": countries}
 
 
-def archive(name, layers, minzooms, maxzoom, bounds, attribution, args):
+def natural_earth_features(input_path, dataset):
+    path = input_path / f"ne_10m_{dataset}.geojson"
+    for item in json.loads(path.read_bytes())["features"]:
+        properties = {key.lower(): value for key, value in item["properties"].items()}
+        yield properties, item["geometry"]
+
+
+def natural_earth_names(properties):
+    return {key: properties[key] for key in ("name", "name_ru") if properties.get(key)}
+
+
+def russia_layers(input_path):
+    layers = {layer: [] for layer in RUSSIA_LAYER_ZOOM}
+    regions = []
+    for properties, geometry in natural_earth_features(input_path, "admin_1_states_provinces"):
+        if properties["adm0_a3"] != "RUS":
+            continue
+        region = make_valid(shape(geometry))
+        if region.geom_type == "GeometryCollection":
+            region = unary_union([
+                part for part in region.geoms if part.geom_type in ("Polygon", "MultiPolygon")
+            ])
+        names = natural_earth_names(properties)
+        layers["region"].append(feature(region, names))
+        if names:
+            label = Point(properties["longitude"], properties["latitude"])
+            if not region.covers(label):
+                label = region.representative_point()
+            layers["region_label"].append(feature(label, names))
+        regions.append(region)
+
+    for properties, geometry in natural_earth_features(input_path, "populated_places"):
+        if properties["adm0_a3"] != "RUS":
+            continue
+        layers["place"].append({
+            "type": "Feature",
+            "geometry": geometry,
+            "properties": {
+                **natural_earth_names(properties),
+                "rank": properties["labelrank"],
+                "minzoom": math.floor(properties["min_zoom"]),
+            },
+        })
+
+    # Keep whole intersecting features so rivers and lakes crossing the border stay continuous.
+    coverage = unary_union(regions)
+    prepare(coverage)
+    for layer, dataset in (("water", "lakes"), ("waterway", "rivers_lake_centerlines")):
+        for properties, geometry in natural_earth_features(input_path, dataset):
+            if coverage.intersects(shape(geometry)):
+                layers[layer].append({
+                    "type": "Feature",
+                    "geometry": geometry,
+                    "properties": {
+                        **natural_earth_names(properties),
+                        "minzoom": math.floor(properties["min_zoom"]),
+                    },
+                })
+    return layers
+
+
+def archive(name, layers, minzooms, maxzoom, bounds, attribution, args, *, center_zoom, center=None):
     source = {
         layer: {"type": "FeatureCollection", "features": features}
         for layer, features in sorted(layers.items())
@@ -244,11 +308,13 @@ def archive(name, layers, minzooms, maxzoom, bounds, attribution, args):
     header = {
         "tile_compression": Compression.GZIP,
         "tile_type": TileType.MVT,
-        "center_zoom": 2 if name == "world" else 12,
+        "center_zoom": center_zoom,
         **{f"{edge}_e7": round(coord * 10_000_000) for edge, coord in zip(
             ("min_lon", "min_lat", "max_lon", "max_lat"), bounds, strict=True
         )},
     }
+    if center:
+        header["center_lon_e7"], header["center_lat_e7"] = (round(value * 10_000_000) for value in center)
     with write(args.output / f"{name}.pmtiles") as writer:
         for tile_id, tile in sorted(tiles):
             writer.write_tile(tile_id, gzip.compress(tile, mtime=0))
@@ -258,15 +324,22 @@ def archive(name, layers, minzooms, maxzoom, bounds, attribution, args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Build local world and Novgorod vector archives")
+    parser = argparse.ArgumentParser(description="Build local vector map archives")
     parser.add_argument("input", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--archive", choices=("world", "russia", "novgorod"))
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    archive("world", world_layers(args.input / "world.geojson"), {"country": 0}, 6,
-            WORLD_BOUNDS, "Natural Earth", args)
-    archive("novgorod", city_layers(args.input), CITY_LAYER_ZOOM, 15, CITY_BOUNDS,
-            '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>', args)
+    if args.archive in (None, "world"):
+        archive("world", world_layers(args.input / "world.geojson"), {"country": 0}, 6,
+                WORLD_BOUNDS, "Natural Earth", args, center_zoom=2)
+    if args.archive in (None, "russia"):
+        archive("russia", russia_layers(args.input), RUSSIA_LAYER_ZOOM, 8,
+                RUSSIA_BOUNDS, "Natural Earth", args, center_zoom=4, center=(68, 61))
+    if args.archive in (None, "novgorod"):
+        archive("novgorod", city_layers(args.input), CITY_LAYER_ZOOM, 15, CITY_BOUNDS,
+                '? <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
+                args, center_zoom=12)
 
 
 if __name__ == "__main__":
