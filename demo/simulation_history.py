@@ -60,8 +60,8 @@ class SimulationHistory:
         if isinstance(office_ids, (str, bytes)):
             raise ValueError("office_ids must be a collection of IDs")
         ids = list(office_ids)
-        if len(ids) > 500 or any(not isinstance(item, str) or not item for item in ids):
-            raise ValueError("office_ids must contain at most 500 nonempty IDs")
+        if any(not isinstance(item, str) or not item for item in ids):
+            raise ValueError("office_ids must contain nonempty IDs")
         return ids
 
     def save(self, result: dict, *, owner: str, rerun_of: str | None = None):
