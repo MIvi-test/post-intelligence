@@ -37,7 +37,8 @@ type Result = {
   status: string;
   mode: string;
   model_version: string;
-  checked_combinations: number;
+  checked_combinations: number | null;
+  optimization?: { optimal: boolean; upper_bound_rub: Value; solver_seconds: number } | null;
   budget_rub: Value;
   horizon_months: number;
   capex_rub: Value;
@@ -100,7 +101,7 @@ function App() {
         setIncluded(
           data.candidates
             .filter((item) => !linkedOffice || item.office_id === linkedOffice)
-            .slice(0, 12).map((item) => item.id),
+            .slice(0, 200).map((item) => item.id),
         );
         setStatus(`Каталог загружен · Набор данных ${data.dataset_id}`);
       })
@@ -262,7 +263,7 @@ function App() {
                   });
                   setResult(undefined);
                   setOptions({...options, candidates: [...options.candidates, saved]});
-                  setIncluded(current => current.length < 12 ? [...current, saved.id] : current);
+                  setIncluded(current => current.length < 200 ? [...current, saved.id] : current);
                   setStatus("Мероприятие сохранено в вашем каталоге."); form.reset();
                 } catch (error) {
                   setStatus(error instanceof Error ? error.message : "Не удалось сохранить мероприятие.");
@@ -422,11 +423,11 @@ function App() {
                     : "Подобрать портфель с заданными ограничениями не удалось."
                   : result.mode === "manual"
                     ? "Ручной набор допустим."
-                    : "Оптимальный портфель рассчитан."}
+                    : result.status === "feasible" ? "Найден допустимый портфель." : "Оптимальный портфель рассчитан."}
               </p>
               <p className="lab-details">
-                Модель {result.model_version} · Проверено наборов{" "}
-                {display(result.checked_combinations)}
+                Модель {result.model_version} · {result.optimization ? "Результат оптимизации" : "Проверено наборов"}{" "}
+                {result.optimization ? (result.optimization.optimal ? "Оптимум доказан" : `Допустимый план, верхняя оценка ${display(result.optimization.upper_bound_rub)} ₽`) : display(result.checked_combinations)}
               </p>
               <div
                 className="table-wrap lab-table"
