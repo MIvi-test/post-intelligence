@@ -871,7 +871,7 @@ function App() {
             <h2>Сверка квитанций</h2>
             {(ledger.can_import || ledger.can_approve) && (
               <details open={receiptOpen} onToggle={(event) => setReceiptOpen(event.currentTarget.open)}>
-                <summary>Сверить квитанцию</summary>
+                <summary>Загрузить фото или ввести квитанцию вручную</summary>
                 <p>
                   Загрузите фото страницы с периодом, объёмом и суммой или
                   введите данные вручную.

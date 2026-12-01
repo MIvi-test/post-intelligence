@@ -30,7 +30,7 @@ const NAV_GROUPS = [
     items: [
       { href: "/", label: "Главная", icon: "overview", match: (p) => p === "/" },
       { href: "/incidents", label: "Инциденты", icon: "alert", match: (p) => p === "/incidents" || p === "/anomalies" },
-      { href: "/registry", label: "Отделения", icon: "registry", match: (p) => p === "/registry" || p === "/passport" },
+      { href: "/registry", label: "Отделения", icon: "registry", match: (p) => (p === "/registry" && !receiptUploadView()) || p === "/passport" },
       { href: "/resources", label: "Потребление и расходы", icon: "energy", match: (p) => p === "/office-energy" || (p === "/resources" && !importView()) },
       { href: "/copilot", label: "ИИ-ассистент", icon: "chat", match: (p) => p === "/copilot" },
     ],
@@ -54,7 +54,7 @@ const NAV_GROUPS = [
   {
     title: "Управление",
     items: [
-      { href: "/data-import", label: "Данные и импорт", icon: "import", match: (p) => p === "/data-import" },
+      { href: "/data-import", label: "Данные и импорт", icon: "import", match: (p) => p === "/data-import" || (p === "/registry" && receiptUploadView()) },
       { href: "/resources?view=import#reading-import", label: "Импорт показаний", icon: "import", permission: "energy.import", match: (p) => p === "/resources" && importView() },
       { href: "/geography/import", label: "Импорт географии", icon: "map", permission: "registry.configure", match: (p) => p === "/geography/import" },
       { href: "/registry/settings", label: "Поля и справочники", icon: "settings", permission: "registry.configure", match: (p) => p === "/registry/settings" },
@@ -65,6 +65,10 @@ const NAV_GROUPS = [
 
 function importView() {
   return new URLSearchParams(location.search).get("view") === "import";
+}
+
+function receiptUploadView() {
+  return new URLSearchParams(location.search).get("view") === "receipt-upload";
 }
 
 const LAB_ITEMS = [
@@ -255,7 +259,7 @@ function hydrateNavigation() {
   const path = location.pathname.replace(/\/+$/, "") || "/";
   document.title = document.title.replace(/Почта Энергия|Энергообзор/g, "Post Energy Intelligence");
   // Older screens provide their own main element but no navigation rail.
-  if (!document.querySelector(".rail") && ["/automation", "/anomalies", "/passport"].includes(path)) {
+  if (!document.querySelector(".rail") && ["/automation", "/anomalies", "/passport", "/data-import"].includes(path)) {
     const main = document.querySelector("main");
     if (main) {
       const rail = document.createElement("aside");
