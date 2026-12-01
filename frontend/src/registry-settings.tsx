@@ -12,7 +12,8 @@ type Field = Definition & {
   default: string | number | boolean | null;
 };
 type Configuration = { dictionaries: Dictionary[]; fields: Field[] };
-type DictionaryDraft = { key: string; label: string; options: string };
+type OptionDraft = { key: string; label: string; published: boolean };
+type DictionaryDraft = { key: string; label: string; options: OptionDraft[] };
 type FieldDraft = {
   key: string;
   label: string;
@@ -34,9 +35,7 @@ function dictionaryDraft(row?: Dictionary): DictionaryDraft {
   return {
     key: row?.key ?? "",
     label: row?.label ?? "",
-    options: Object.entries(row?.options ?? {})
-      .map(([key, label]) => `${key} = ${label}`)
-      .join("\n"),
+    options: row ? Object.entries(row.options).map(([key, label]) => ({ key, label, published: true })) : [{ key: "", label: "", published: false }],
   };
 }
 
@@ -52,21 +51,13 @@ function fieldDraft(row?: Field): FieldDraft {
   };
 }
 
-function parseOptions(input: string) {
-  const entries = input
-    .split("\n")
-    .filter((line) => line.trim())
-    .map((line) => {
-      const separator = line.indexOf("=");
-      if (separator < 1)
-        throw new Error("Укажите каждое значение в формате ключ = название.");
-      return [
-        line.slice(0, separator).trim(),
-        line.slice(separator + 1).trim(),
-      ];
-    });
+function parseOptions(options: OptionDraft[]) {
+  const entries = options.map(({ key, label }) => [key.trim(), label.trim()]);
+  if (!entries.length || entries.some(([key, label]) => !key || !label)) {
+    throw new Error("Укажите код и название каждого значения.");
+  }
   if (new Set(entries.map(([key]) => key)).size !== entries.length) {
-    throw new Error("Ключи значений должны быть уникальны.");
+    throw new Error("Коды значений должны быть уникальны.");
   }
   return Object.fromEntries(entries);
 }
@@ -257,22 +248,35 @@ function Settings() {
                   placeholder="Например, Группы отделений"
                 />
               </label>
-              <label className="field">
-                Значения, по одному на строку
-                <textarea
-                  value={dictionary.options}
-                  onChange={(event) =>
-                    setDictionary({
-                      ...dictionary,
-                      options: event.target.value,
-                    })
-                  }
-                  rows={4}
-                  required
-                  placeholder={"urban = Городские отделения\nrural = Сельские отделения"}
-                />
-                <small>Формат строки: латинский ключ = название для пользователя.</small>
-              </label>
+              <fieldset className="dictionary-options">
+                <legend>Значения справочника</legend>
+                <p><small>Например: urban — Городские отделения, rural — Сельские отделения. Опубликованные коды сохраняются; порядок после сохранения может измениться.</small></p>
+                {dictionary.options.map((option, index) => (
+                  <div className="dictionary-option" key={index}>
+                    <label className="field">
+                      Код
+                      <input value={option.key} readOnly={option.published} required
+                        pattern="[a-z][a-z0-9_]{0,39}" placeholder="urban"
+                        onChange={(event) => setDictionary({ ...dictionary, options: dictionary.options.map((row, i) => i === index ? { ...row, key: event.target.value } : row) })} />
+                    </label>
+                    <label className="field">
+                      Название
+                      <input value={option.label} required maxLength={120} placeholder="Городские отделения"
+                        onChange={(event) => setDictionary({ ...dictionary, options: dictionary.options.map((row, i) => i === index ? { ...row, label: event.target.value } : row) })} />
+                    </label>
+                    <div className="dictionary-option-actions">
+                      <button type="button" className="button button-subtle" disabled={index === 0} aria-label={`Переместить значение ${index + 1} вверх`}
+                        onClick={() => setDictionary({ ...dictionary, options: dictionary.options.map((row, i, rows) => i === index - 1 ? rows[index] : i === index ? rows[index - 1] : row) })}>↑</button>
+                      <button type="button" className="button button-subtle" disabled={index === dictionary.options.length - 1} aria-label={`Переместить значение ${index + 1} вниз`}
+                        onClick={() => setDictionary({ ...dictionary, options: dictionary.options.map((row, i, rows) => i === index + 1 ? rows[index] : i === index ? rows[index + 1] : row) })}>↓</button>
+                      <button type="button" className="button button-subtle" disabled={option.published} title={option.published ? "Опубликованные значения нельзя удалить" : "Удалить значение"} aria-label={`Удалить значение ${index + 1}`}
+                        onClick={() => setDictionary({ ...dictionary, options: dictionary.options.filter((_, i) => i !== index) })}>Удалить</button>
+                    </div>
+                  </div>
+                ))}
+                <button type="button" className="button button-subtle" disabled={dictionary.options.length >= 100}
+                  onClick={() => setDictionary({ ...dictionary, options: [...dictionary.options, { key: "", label: "", published: false }] })}>Добавить значение</button>
+              </fieldset>
               <button className="button button-subtle" disabled={busy}>
                 Сохранить справочник
               </button>
