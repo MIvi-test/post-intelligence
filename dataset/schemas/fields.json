@@ -1553,10 +1553,10 @@
           "enum": null,
           "min": null,
           "max": null,
-          "source": "record or batch",
+          "source": "Требуется подтверждение семантики источника v1. Исходный provenance сохраняется в staging.",
           "derivation": null,
           "example": null,
-          "current_mapping": "office_day.csv:provenance",
+          "current_mapping": null,
           "introduced_version": "2"
         },
         "is_synthetic": {
@@ -1725,10 +1725,10 @@
           "enum": null,
           "min": null,
           "max": null,
-          "source": "record or batch",
+          "source": "Требуется подтверждение семантики источника v1. Исходный provenance сохраняется в staging.",
           "derivation": null,
           "example": null,
-          "current_mapping": "weather.csv:provenance",
+          "current_mapping": null,
           "introduced_version": "2"
         },
         "is_synthetic": {
@@ -2873,10 +2873,10 @@
           "enum": null,
           "min": null,
           "max": null,
-          "source": "record or batch",
+          "source": "Требуется подтверждение семантики источника v1. Исходный provenance сохраняется в staging.",
           "derivation": null,
           "example": null,
-          "current_mapping": "consumption_intervals.csv:provenance",
+          "current_mapping": null,
           "introduced_version": "2"
         },
         "is_synthetic": {
@@ -3087,10 +3087,10 @@
           "enum": null,
           "min": null,
           "max": null,
-          "source": "record or batch",
+          "source": "Требуется подтверждение семантики источника v1. Исходный provenance сохраняется в staging.",
           "derivation": null,
           "example": null,
-          "current_mapping": "electricity_hourly.csv:provenance",
+          "current_mapping": null,
           "introduced_version": "2"
         },
         "is_synthetic": {
@@ -4071,10 +4071,10 @@
           "enum": null,
           "min": null,
           "max": null,
-          "source": "record or batch",
+          "source": "Требуется подтверждение семантики источника v1. Исходный provenance сохраняется в staging.",
           "derivation": null,
           "example": null,
-          "current_mapping": "expenses.csv:provenance",
+          "current_mapping": null,
           "introduced_version": "2"
         },
         "is_synthetic": {
@@ -4319,10 +4319,10 @@
           "enum": null,
           "min": null,
           "max": null,
-          "source": "record or batch",
+          "source": "Требуется подтверждение семантики источника v1. Исходный provenance сохраняется в staging.",
           "derivation": null,
           "example": null,
-          "current_mapping": "incidents.csv:provenance",
+          "current_mapping": null,
           "introduced_version": "2"
         },
         "is_synthetic": {
@@ -4659,10 +4659,10 @@
           "enum": null,
           "min": null,
           "max": null,
-          "source": "record or batch",
+          "source": "Требуется подтверждение семантики источника v1. Исходный provenance сохраняется в staging.",
           "derivation": null,
           "example": null,
-          "current_mapping": "work_orders.csv:provenance",
+          "current_mapping": null,
           "introduced_version": "2"
         },
         "is_synthetic": {
@@ -4845,10 +4845,10 @@
           "enum": null,
           "min": null,
           "max": null,
-          "source": "record or batch",
+          "source": "Требуется подтверждение семантики источника v1. Исходный provenance сохраняется в staging.",
           "derivation": null,
           "example": null,
-          "current_mapping": "work_events.csv:provenance",
+          "current_mapping": null,
           "introduced_version": "2"
         },
         "is_synthetic": {
