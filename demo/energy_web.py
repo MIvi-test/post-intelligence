@@ -1149,10 +1149,16 @@ class WebDemo:
         )
         return {"template": template}
 
+    def preview_generated_work(self, payload):
+        office = self._work_office(payload["office_id"], writing=True, action="operations.template")
+        start, end = self._work_range(payload)
+        return self.operations.preview_generation(start, end, office_id=office["id"])
+
     def generate_work(self, payload):
         office = self._work_office(payload["office_id"], writing=True, action="operations.template")
         start, end = self._work_range(payload)
-        created = self.operations.generate(start, end, self._actor_name(), office_id=office["id"])
+        created = self.operations.generate(start, end, self._actor_name(), office_id=office["id"],
+                                           token=payload.get("token"))
         return {"created": created, "count": len(created)}
 
     def _selection(self, payload, action="energy.read"):

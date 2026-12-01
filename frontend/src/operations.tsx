@@ -61,17 +61,27 @@ function WorkEditor({ editor, office, mutate, close }: { editor: Editor; office:
   </section>;
 }
 
-function Templates({ templates, placeholder, office, start, mutate, generate }: {
+type GenerationPreview = {
+  token: string;
+  count: number;
+  works: { title: string; planned_day: string; planned_at: string; due_at: string; template_id: string }[];
+};
+
+function Templates({ templates, placeholder, office, start, end, zone, mutate, generate }: {
   templates: Template[];
   placeholder: string;
   office: string;
   start: string;
   mutate: Mutation;
-  generate: () => Promise<void>;
+  end: string;
+  zone: string;
+  generate: (token: string) => Promise<void>;
 }) {
   const details = useRef<HTMLDetailsElement>(null);
   const [saving, setSaving] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [plan, setPlan] = useState<GenerationPreview>();
+  const [previewError, setPreviewError] = useState("");
   const canTemplate = !!office && window.peiCan("operations.template");
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -90,9 +100,23 @@ function Templates({ templates, placeholder, office, start, mutate, generate }: 
     }
   }
 
-  async function generateWorks() {
+  async function review() {
     setGenerating(true);
-    try { await generate(); } finally { setGenerating(false); }
+    setPreviewError("");
+    setPlan(undefined);
+    try {
+      setPlan(await request<GenerationPreview>("/api/operations/generate/preview", { office_id: office, start, end }));
+    } catch (error) {
+      setPreviewError(messageOf(error));
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  async function generateWorks() {
+    if (!plan?.count) return;
+    setGenerating(true);
+    try { await generate(plan.token); } finally { setGenerating(false); setPlan(undefined); }
   }
 
   return <section className="card operations-section operations-templates" aria-labelledby="templates-title">
@@ -108,9 +132,20 @@ function Templates({ templates, placeholder, office, start, mutate, generate }: 
       ].join(" · ")}</p>
     </li>)}</ul>
     <button id="generate-works" className="button button-subtle operations-generate" type="button"
-      disabled={!canTemplate || generating || !templates.some((item) => item.active !== false)} onClick={() => void generateWorks()}>
-      Создать работы за выбранный период
+      disabled={!canTemplate || generating || !templates.some((item) => item.active !== false)} onClick={() => void review()}>
+      Проверить работы за выбранный период
     </button>
+    {previewError && <p role="alert">{previewError}</p>}
+    {plan && <section aria-label="Предпросмотр повторяющихся работ">
+      <p role="status">{plan.count ? `Будет создано работ: ${plan.count}.` : "За выбранный период новых работ нет."}</p>
+      {plan.count > 0 && <>
+        <ul>{plan.works.map(work => <li key={work.template_id + "/" + work.planned_day}>
+          {work.title} · {localTime(work.planned_at, zone, true)} — {localTime(work.due_at, zone, true)}
+        </li>)}</ul>
+        <button type="button" className="button button-primary" disabled={generating} onClick={() => void generateWorks()}>Подтвердить создание</button>{" "}
+      </>}
+      <button type="button" className="button button-subtle" disabled={generating} onClick={() => setPlan(undefined)}>Закрыть список</button>
+    </section>}
     {canTemplate && <details ref={details} className="operations-add-template">
       <summary>Добавить шаблон</summary>
       <form id="template-form" onSubmit={(event) => void submit(event)}>
@@ -406,11 +441,11 @@ function Operations() {
     await refresh(filterValue.current, office?.timezone, { id });
   }
 
-  async function generate() {
+  async function generate(token: string) {
     const range = { office_id, start, end };
     if (!office_id || !valid(range)) return;
     await mutate<{ count?: number; created_count?: number; created?: unknown[]; works?: unknown[] }>(
-      "/api/operations/generate", range, (data) => {
+      "/api/operations/generate", { ...range, token }, (data) => {
         const count = data.count ?? data.created_count ?? data.created?.length ?? data.works?.length ?? 0;
         return count ? `Создано работ: ${count}.` : "Новых работ за выбранный период нет.";
       },
@@ -469,7 +504,7 @@ function Operations() {
     <p className="operations-message" id="operations-message" role="status" hidden={!message} data-error={message?.error}>{message?.text}</p>
     {editor && <WorkEditor editor={editor} office={office_id} mutate={mutate} close={closeEditor} />}
     <nav className="operations-periods" aria-label="Разделы работ">{([["calendar", "Календарь"], ["list", "Список"], ["templates", "Повторяющиеся"], ["acceptance", "Ожидают приёмки"], ["effect", "Проверка эффекта"]] as [WorkView, string][]).map(([key, label]) => <button key={key} type="button" className="button button-subtle" aria-pressed={view === key} onClick={() => setView(key)}>{label}</button>)}</nav>
-    {view === "templates" ? office_id ? <Templates key={office_id} templates={calendar?.templates ?? []} placeholder={templatePlaceholder} office={office_id} start={start} mutate={mutate} generate={generate} /> : <p>Выберите отделение, чтобы открыть его шаблоны.</p> :
+    {view === "templates" ? office_id ? <Templates key={JSON.stringify([office_id, start, end])} templates={calendar?.templates ?? []} placeholder={templatePlaceholder} office={office_id} start={start} end={end} zone={office?.timezone ?? moscow} mutate={mutate} generate={generate} /> : <p>Выберите отделение, чтобы открыть его шаблоны.</p> :
       <WorkListing calendar={calendar} busy={loading} placeholder={workPlaceholder} mutate={mutate} onComplete={complete} view={view} offices={offices ?? []} />}
   </div>;
 }

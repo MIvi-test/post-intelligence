@@ -1580,6 +1580,7 @@ paths:
                 office_id: {type: string}
                 start: {type: string, format: date}
                 end: {type: string, format: date}
+                token: {type: string, description: Токен проверенного списка работ}
               required:
                 - office_id
                 - start
@@ -1594,8 +1595,40 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/operations/generate/preview:
+    post:
+      tags: [Эксплуатация]
+      operationId: previewGeneratedWork
+      summary: Получить список новых работ по шаблонам
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                office_id: {type: string}
+                start: {type: string, format: date}
+                end: {type: string, format: date}
+              required: [office_id, start, end]
+      responses:
+        '200':
+          description: Список новых работ без изменений календаря
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [works, count, token]
+                properties:
+                  works: {type: array, items: {type: object}}
+                  count: {type: integer, minimum: 0}
+                  token: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /api/operations/notifications:
     get:
       tags:

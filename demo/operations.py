@@ -4,6 +4,7 @@ import json
 from calendar import monthrange
 from collections.abc import Mapping
 from datetime import date, datetime, time, timedelta, timezone
+from hashlib import sha256
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -549,42 +550,61 @@ class OperationsStore:
             (template_id,),
         )]
 
-    def generate(self, start, end, actor, *, office_id=None):
-        """Create work for local dates in [start, end). Repeat calls create no duplicates."""
+    def _generation_plan(self, start, end, office_id):
         start, end = _date(start, "start"), _date(end, "end")
         if start >= end:
             raise ValueError("end must be later than start")
-        actor = _text(actor, "actor")
-        created = []
-        with write_transaction(self.db):
-            now = self._now()
-            for template in self.list_templates(office_id=office_id, include_inactive=True):
-                revisions = self.template_history(template["id"])
-                for index, settings in enumerate(revisions):
-                    effective = _date(settings["effective_on"], "effective_on")
-                    cutoff = end
-                    if index + 1 < len(revisions):
-                        cutoff = min(end, _date(revisions[index + 1]["effective_on"], "effective_on"))
-                    if settings["active"] and effective < cutoff:
-                        created.extend(self._generate_revision(settings, max(start, effective), cutoff, actor, now))
-        return sorted(created, key=lambda item: (item["planned_at"], item["id"]))
+        plan = []
+        for template in self.list_templates(office_id=office_id, include_inactive=True):
+            revisions = self.template_history(template["id"])
+            seen = set()
+            for index, settings in enumerate(revisions):
+                effective = _date(settings["effective_on"], "effective_on")
+                cutoff = end
+                if index + 1 < len(revisions):
+                    cutoff = min(end, _date(revisions[index + 1]["effective_on"], "effective_on"))
+                if not settings["active"] or effective >= cutoff:
+                    continue
+                zone = ZoneInfo(settings["timezone"])
+                wall_time = time.fromisoformat(settings["time_of_day"])
+                for key, day in _occurrences(settings, max(start, effective), cutoff):
+                    if key in seen or day in seen:
+                        continue
+                    existing = self.db.execute(
+                        """SELECT 1 FROM operations_work WHERE template_id=%s
+                           AND (period_key=%s OR planned_day=%s) LIMIT 1""",
+                        (settings["id"], key, day.isoformat()),
+                    ).fetchone()
+                    if existing:
+                        continue
+                    seen.update((key, day))
+                    planned = datetime.combine(day, wall_time, zone).astimezone(timezone.utc)
+                    due = planned + timedelta(minutes=settings["duration_minutes"])
+                    plan.append({**_work_fields(settings), "planned_at": planned.isoformat(), "due_at": due.isoformat(),
+                                 "planned_day": day.isoformat(), "template_id": settings["id"],
+                                 "template_version": settings["version"], "period_key": key})
+        return sorted(plan, key=lambda row: (row["planned_at"], row["template_id"]))
 
-    def _generate_revision(self, settings, start, end, actor, now):
-        zone = ZoneInfo(settings["timezone"])
-        wall_time = time.fromisoformat(settings["time_of_day"])
-        for key, day in _occurrences(settings, start, end):
-            existing = self.db.execute(
-                """SELECT 1 FROM operations_work WHERE template_id=%s
-                   AND (period_key=%s OR planned_day=%s) LIMIT 1""",
-                (settings["id"], key, day.isoformat()),
-            ).fetchone()
-            if existing:
-                continue
-            # Convert to UTC once. On a fold this uses the earlier offset.
-            # During a spring-forward gap the occurrence advances by the offset change.
-            planned = datetime.combine(day, wall_time, zone).astimezone(timezone.utc)
-            due = planned + timedelta(minutes=settings["duration_minutes"])
-            yield self._with_due(self._insert_work(
-                _work_fields(settings), planned, due, actor, now, planned_day=day,
-                template_id=settings["id"], template_version=settings["version"], period_key=key,
-            ), now)
+    @staticmethod
+    def _generation_token(plan, start, end, office_id):
+        return sha256(json.dumps([str(start), str(end), office_id, plan], sort_keys=True).encode()).hexdigest()
+
+    def preview_generation(self, start, end, *, office_id):
+        with write_transaction(self.db):
+            plan = self._generation_plan(start, end, office_id)
+        return {"works": plan, "count": len(plan), "token": self._generation_token(plan, start, end, office_id)}
+
+    def generate(self, start, end, actor, *, office_id=None, token=None):
+        """Create work for local dates in [start, end). Repeat calls create no duplicates."""
+        actor = _text(actor, "actor")
+        with write_transaction(self.db):
+            plan = self._generation_plan(start, end, office_id)
+            if plan and token is not None and token != self._generation_token(plan, start, end, office_id):
+                raise WorkConflict("Расписание изменилось. Проверьте список работ повторно.")
+            now = self._now()
+            created = [self._with_due(self._insert_work(
+                _work_fields(row), datetime.fromisoformat(row["planned_at"]), datetime.fromisoformat(row["due_at"]),
+                actor, now, planned_day=date.fromisoformat(row["planned_day"]), template_id=row["template_id"],
+                template_version=row["template_version"], period_key=row["period_key"],
+            ), now) for row in plan]
+        return sorted(created, key=lambda item: (item["planned_at"], item["id"]))
