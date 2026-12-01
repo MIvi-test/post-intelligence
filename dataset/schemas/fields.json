@@ -6241,5 +6241,25 @@
         }
       }
     }
+  },
+  "import_schemas": {
+    "measures": [
+      "id",
+      "office_id",
+      "title",
+      "resource",
+      "capex_rub",
+      "annual_gross_savings_rub",
+      "annual_incremental_opex_rub",
+      "annual_net_savings_rub",
+      "overlap_key",
+      "mandatory"
+    ],
+    "readings": [
+      "meter_id",
+      "measured_at",
+      "value",
+      "unit"
+    ]
   }
 }

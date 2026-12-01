@@ -39,6 +39,17 @@ def check(archive, dictionary, mapping):
         errors.append("dictionary schema_version differs from mapping target_version")
     if inventory.get("source_version") != "1" or inventory.get("target_version") != "2":
         errors.append("mapping must identify source version 1 and target version 2")
+    import_schemas = fields.get("import_schemas")
+    if not isinstance(import_schemas, dict) or set(import_schemas) != {"measures", "readings"}:
+        errors.append("import_schemas must define measures and readings")
+    else:
+        for entity, columns in import_schemas.items():
+            definition = entities.get(entity, {})
+            known = definition.get("fields", {}) if isinstance(definition, dict) else {}
+            if (not isinstance(columns, list) or not columns
+                    or any(not isinstance(column, str) or column not in known for column in columns)
+                    or len(columns) != len(set(columns))):
+                errors.append(f"{entity}: import schema must contain unique known fields in order")
     headers = {}
     with zipfile.ZipFile(archive) as z:
         for info in z.infolist():

@@ -1,0 +1,5 @@
+meter_id,measured_at,value,unit
+V2-OPS-0010/electricity/meter,2025-07-31T21:00:00Z,32624.937643,kWh
+V2-OPS-0010/electricity/meter,2025-08-31T21:00:00Z,34140.236883,kWh
+V2-OPS-0010/electricity/meter,2026-07-31T21:00:00Z,50413.913720,kWh
+V2-OPS-0010/electricity/meter,2026-08-31T21:00:00Z,51932.292621,kWh
