@@ -67,6 +67,10 @@ function display(value: Value | undefined) {
     (fraction ? `,${fraction}` : "")
   );
 }
+function displayPayback(value: Value | undefined) {
+  if (value == null || !Number.isFinite(Number(value))) return "Нет оценки";
+  return new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(Number(value));
+}
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
   const data = await response.json();
@@ -473,10 +477,10 @@ function App() {
                     ? "Ручной набор допустим."
                     : result.status === "feasible" ? "Найден допустимый портфель." : "Оптимальный портфель рассчитан."}
               </p>
-              <p className="lab-details">
+              <details className="lab-details"><summary>Как рассчитано</summary><p>
                 Модель {result.model_version} · {result.optimization ? "Результат оптимизации" : "Проверено наборов"}{" "}
                 {result.optimization ? (result.optimization.optimal ? "Оптимум доказан" : `Допустимый план, верхняя оценка ${display(result.optimization.upper_bound_rub)} ₽`) : display(result.checked_combinations)}
-              </p>
+              </p></details>
               <div
                 className="table-wrap lab-table"
                 tabIndex={0}
@@ -493,7 +497,7 @@ function App() {
                     {metrics.map(([label, value]) => (
                       <tr key={label}>
                         <th scope="row">{label}</th>
-                        <td>{display(value)}</td>
+                        <td>{label === "Простая окупаемость, мес." ? displayPayback(value) : display(value)}</td>
                       </tr>
                     ))}
                   </tbody>
