@@ -352,15 +352,17 @@ class OfficeRegistry:
             return inserted
 
     @staticmethod
-    def _where(*, query, region_id, kind, include_archived, status, group_id=None, scope_id=None, scope_region=None, custom=None):
+    def _where(*, query, region_id, kind, include_archived, status, group_id=None, scope_id=None, scope_region=None, custom=None, working_only=False):
         conditions = []
         parameters = []
+        if working_only:
+            conditions.append("dataset_id IS NULL")
         if status is not None:
             if not isinstance(status, str) or status not in _STATUSES:
                 raise ValueError("Неизвестный статус отделения.")
             conditions.append("status = %s")
             parameters.append(status)
-        elif not include_archived:
+        if working_only or (status is None and not include_archived):
             conditions.append("status != 'archived'")
         for column, match in (
             ("region_id", region_id), ("kind", kind), ("id", scope_id), ("region_id", scope_region),
@@ -382,13 +384,13 @@ class OfficeRegistry:
 
     def list_offices(
         self, *, query="", region_id=None, group_id=None, kind=None, include_archived=False, status=None,
-        limit=300, offset=0, scope_id=None, scope_region=None, custom=None,
+        limit=300, offset=0, scope_id=None, scope_region=None, custom=None, working_only=False,
     ) -> list[dict]:
         if type(limit) is not int or type(offset) is not int or not 1 <= limit <= 500 or offset < 0:
             raise ValueError("Некорректные параметры страницы.")
         where, parameters = self._where(query=query, region_id=region_id, group_id=group_id, kind=kind,
                                         include_archived=include_archived, status=status,
-                                        scope_id=scope_id, scope_region=scope_region, custom=custom)
+                                        scope_id=scope_id, scope_region=scope_region, custom=custom, working_only=working_only)
         rows = self._db.execute(
             "SELECT * FROM registry_office" + where + " ORDER BY code_key, id LIMIT %s OFFSET %s",
             (*parameters, limit, offset),
@@ -397,11 +399,11 @@ class OfficeRegistry:
 
     def count_offices(
         self, *, query="", region_id=None, group_id=None, kind=None, include_archived=False, status=None,
-        scope_id=None, scope_region=None, custom=None,
+        scope_id=None, scope_region=None, custom=None, working_only=False,
     ) -> int:
         where, parameters = self._where(query=query, region_id=region_id, group_id=group_id, kind=kind,
                                         include_archived=include_archived, status=status,
-                                        scope_id=scope_id, scope_region=scope_region, custom=custom)
+                                        scope_id=scope_id, scope_region=scope_region, custom=custom, working_only=working_only)
         row = self._db.execute(
             "SELECT COUNT(*) AS total FROM registry_office" + where, parameters,
         ).fetchone()

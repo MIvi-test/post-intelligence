@@ -123,3 +123,20 @@ class OfficeRegistryTest(TestCase):
             with self.assertRaises(OfficeNotFound):
                 registry.get("not-found")
             self.assertEqual(len(registry.history("OPS-001")), 1)
+
+    def test_receipt_picker_lists_only_working_offices_in_scope(self):
+        with closing(OfficeRegistry(self.database)) as registry:
+            registry.create(OFFICE, "operator")
+            registry.create({**OFFICE, "id": "OPS-002", "code": "002"}, "operator")
+            registry.update("OPS-002", {"status": "archived"}, 1, "operator")
+            registry.seed([{**OFFICE, "id": "OPS-003", "code": "003"}], "fixture")
+            app = WebDemo.__new__(WebDemo)
+            app.registry = registry
+            query = {"working_only": ["1"], "include_archived": ["1"]}
+            self.assertEqual(app.registry_list(query)["total"], 1)
+            self.assertEqual([row["id"] for row in app.registry_list(query)["offices"]], ["OPS-001"])
+            token = REQUEST_ACTOR.set(Actor("employee", "employee", office_id="OPS-003"))
+            try:
+                self.assertEqual(app.registry_list(query), {"offices": [], "total": 0})
+            finally:
+                REQUEST_ACTOR.reset(token)

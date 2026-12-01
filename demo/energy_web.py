@@ -661,6 +661,7 @@ class WebDemo:
             "group_id": first("group_id") or None,
             "kind": first("kind") or None, "status": first("status") or None,
             "include_archived": first("include_archived") == "1",
+            "working_only": first("working_only") == "1",
             "custom": self.registry.custom_filter(key, value) if key else None,
             **scope,
         }

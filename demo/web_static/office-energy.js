@@ -70,8 +70,14 @@ function render(data) {
   receiptResource.replaceChildren(...Array.from(configured, (id) => new Option(resources[id], id)));
   if (configured.has(previousResource)) receiptResource.value = previousResource;
   updateReceiptUnit();
-  byId("receipt-section").hidden = !configured.size;
-  byId("receipt-tool").hidden = !data.can_import && !data.can_approve;
+  const receiptSection = byId("receipt-comparison");
+  receiptSection.hidden = !configured.size;
+  const receiptTool = byId("receipt-tool");
+  receiptTool.hidden = !data.can_import && !data.can_approve;
+  if (location.hash === "#receipt-comparison" && !receiptSection.hidden && !receiptTool.hidden) {
+    receiptTool.open = true;
+    receiptSection.scrollIntoView();
+  }
   byId("receipt-confirmation").hidden = !data.can_approve;
   receiptForm.elements.confirmed.disabled = !data.can_approve;
   byId("receipt-save").hidden = !data.can_approve;
