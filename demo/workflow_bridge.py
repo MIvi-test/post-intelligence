@@ -14,8 +14,11 @@ from backend.resources.repository import ResourceStore, utc_text
 from backend.resources.service import register_tariff
 
 
-def archive_rows(archive: DemoArchive, table: str):
-    yield from archive.rows(table)
+def archive_rows(archive: DemoArchive, table: str, *, filters=None):
+    if filters is None:
+        yield from archive.rows(table)
+    else:
+        yield from archive.rows(table, filters=filters)
 
 
 def period_bounds(office: Office, start: date, end: date) -> tuple[datetime, datetime]:
