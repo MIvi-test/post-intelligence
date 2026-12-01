@@ -23,17 +23,11 @@ def stage(database, path):
             raise ValueError("Слишком большой manifest.json.")
         manifest = json.loads(archive.read("manifest.json"))
         version = manifest.get("dataset_schema_version")
-        if version == 2:
-            validate_v2(path)
-        elif version == 1:
-            if sum(item.file_size for item in archive.infolist()) > 512 * 1024**2:
-                raise ValueError("Размер данных после распаковки превышает 512 МиБ.")
-        else:
+        if version not in (1, 2):
             raise ValueError("Неподдерживаемая версия архива.")
-    report = audit(path)
-    if any(table["unresolved_references"] for table in report["tables"].values()):
-        raise ValueError("Архив содержит неразрешённые ссылки.")
-    dataset_id = report["dataset_id"]
+        if version == 1 and sum(item.file_size for item in archive.infolist()) > 512 * 1024**2:
+            raise ValueError("Размер данных после распаковки превышает 512 МиБ.")
+    dataset_id = manifest["dataset_id"]
     with database.connect() as connection, write_transaction(connection):
         connection.execute("""
             CREATE TABLE IF NOT EXISTS staged_release (
@@ -60,6 +54,13 @@ def stage(database, path):
                 return {"dataset_id": dataset_id, "status": "unchanged"}
             connection.execute("DELETE FROM staged_fact WHERE dataset_id = %s", (dataset_id,))
             connection.execute("DELETE FROM staged_release WHERE dataset_id = %s", (dataset_id,))
+        if version == 2:
+            validate_v2(path)
+        report = audit(path)
+        if report["dataset_id"] != dataset_id or any(
+            table["unresolved_references"] for table in report["tables"].values()
+        ):
+            raise ValueError("Архив изменился или содержит неразрешённые ссылки.")
         connection.execute(
             "INSERT INTO staged_release (dataset_id, checksum, report, manifest) VALUES (%s, %s, %s, %s)",
             (dataset_id, checksum, Jsonb(report), Jsonb(manifest))

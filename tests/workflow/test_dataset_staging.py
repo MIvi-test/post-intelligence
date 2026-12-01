@@ -48,7 +48,7 @@ class DatasetStagingTests(TestCase):
     @staticmethod
     def write_archive(path, dataset_id, value="source"):
         with ZipFile(path, "w") as archive:
-            archive.writestr("manifest.json", json.dumps({"dataset_id": dataset_id}))
+            archive.writestr("manifest.json", json.dumps({"dataset_id": dataset_id, "dataset_schema_version": 1}))
             archive.writestr("fixture.csv", f"id,value\ntest,{value}\n")
 
     @staticmethod
