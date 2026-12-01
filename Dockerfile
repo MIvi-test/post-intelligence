@@ -19,6 +19,7 @@ RUN uv sync --locked --no-dev --no-install-project
 ENV PATH="/app/.venv/bin:$PATH"
 COPY backend ./backend
 COPY demo ./demo
+COPY docs/03_ENERGY_ANALYTICS.md docs/04_INFRASTRUCTURE_MAP.md docs/05_CRISIS_NAVIGATOR.md docs/06_SIMULATION_MATH.md docs/07_SAVINGS_PORTFOLIO.md ./docs/
 COPY scripts/audit_demo_archive.py scripts/stage_demo_archive.py scripts/validate_v2_archive.py ./scripts/
 COPY --from=frontend /ui/dist ./frontend/dist
 COPY dataset/pei-demo-2026q3-v1.zip ./dataset/pei-demo-2026q3-v1.zip

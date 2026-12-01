@@ -29,6 +29,42 @@ function references(facts: Evidence[]) {
   return { rows: [...groups.values()], byFact };
 }
 
+
+function ResearchText({ text, cite }: { text: string; cite: (key: string) => ReactNode }) {
+  const inline = (line: string) => line.split(/(\[\[[^\]]+\]\]|\*\*[^*]+\*\*|`[^`]+`)/).map((part, index) => {
+    const reference = /^\[\[([^\]]+)\]\]$/.exec(part);
+    if (reference) return <span key={index}>{cite(reference[1])}</span>;
+    if (part.startsWith("**") && part.endsWith("**")) return <strong key={index}>{part.slice(2, -2)}</strong>;
+    if (part.startsWith("`") && part.endsWith("`")) return <code key={index}>{part.slice(1, -1)}</code>;
+    return part;
+  });
+  return text.split(/\n{2,}/).filter(Boolean).map((block, index) => {
+    const lines = block.split("\n");
+    if (lines.length > 2 && lines.every((line) => line.trim().startsWith("|")) &&
+        /^\s*\|(?:\s*:?-{3,}:?\s*\|)+\s*$/.test(lines[1])) {
+      const cells = (line: string) => line.trim().replace(/^\||\|$/g, "").split("|").map((cell) => cell.trim());
+      return <div key={index} className="table-wrap">
+        <table>
+          <thead><tr>{cells(lines[0]).map((cell, column) => <th key={column} scope="col">{inline(cell)}</th>)}</tr></thead>
+          <tbody>{lines.slice(2).map((line, row) => <tr key={row}>
+            {cells(line).map((cell, column) => <td key={column}>{inline(cell)}</td>)}
+          </tr>)}</tbody>
+        </table>
+      </div>;
+    }
+    if (lines.length > 2 && lines[0].trim() === "$$" && lines.at(-1)?.trim() === "$$") {
+      return <pre key={index}><code>{inline(lines.slice(1, -1).join("\n"))}</code></pre>;
+    }
+    if (lines.every((line) => /^\s*[-*] /.test(line))) {
+      return <ul key={index}>{lines.map((line, row) => <li key={row}>{inline(line.replace(/^\s*[-*] /, ""))}</li>)}</ul>;
+    }
+    if (lines.length === 1 && /^#{1,4} /.test(block)) {
+      return <h3 key={index}>{inline(block.replace(/^#{1,4} /, ""))}</h3>;
+    }
+    return <p key={index} className="copilot-summary-paragraph">{inline(block)}</p>;
+  });
+}
+
 function Calculations({ facts, byFact, version, onSource }: {
   facts: Evidence[]; byFact: Map<string, Reference>; version: string; onSource: () => void;
 }) {
@@ -70,8 +106,8 @@ function Sources({ rows, brief }: { rows: Reference[]; brief?: boolean }) {
   </ul>;
 }
 
-export function CopilotAnswer({ entry, offices, onFollowUp, renderAction }: {
-  entry: Exchange; offices: Office[]; onFollowUp: (question: string) => void;
+export function CopilotAnswer({ entry, offices, onFollowUp, onRepeat, busy, renderAction }: {
+  entry: Exchange; offices: Office[]; onFollowUp: (question: string) => void; onRepeat: () => void; busy: boolean;
   renderAction: (recommendation: Recommendation, office: string, index: number) => ReactNode;
 }) {
   const [view, setView] = useState<View>("answer");
@@ -80,6 +116,8 @@ export function CopilotAnswer({ entry, offices, onFollowUp, renderAction }: {
   const { answer, question } = entry;
   const { rows: sources, byFact } = references(answer.facts);
   const highlighted = answer.highlights.flatMap((id) => answer.facts.find((fact) => fact.evidence_id === id) ?? []);
+  const comparison = (answer.chart ?? []).flatMap((key) => answer.facts.find((fact) => fact.evidence_id === key) ?? []);
+  const chartMax = Math.max(0, ...comparison.map((fact) => Number(fact.value)));
   const scope = answer.context?.parameters;
   const officeId = scope?.office_id;
   const office = offices.find(({ id }) => id === officeId)?.name ?? officeId;
@@ -89,8 +127,8 @@ export function CopilotAnswer({ entry, offices, onFollowUp, renderAction }: {
     typeof resource === "string" ? resources[resource as keyof typeof resources] : undefined,
     scope && showPeriod(scope),
   ].filter(Boolean).join(" · ");
-  const related = answer.context && Object.hasOwn(followUps, answer.context.topic)
-    ? followUps[answer.context.topic as keyof typeof followUps] : [];
+  const related = answer.related_questions ?? (answer.context && Object.hasOwn(followUps, answer.context.topic)
+    ? followUps[answer.context.topic as keyof typeof followUps] : []);
   const id = `reply-${entry.id}`;
   const openSources = () => {
     setView("sources");
@@ -100,8 +138,9 @@ export function CopilotAnswer({ entry, offices, onFollowUp, renderAction }: {
   function citations(...facts: string[]) {
     const results = [...new Set(facts.flatMap((fact) => byFact.get(fact) ?? []))];
     return results.map(({ number, source }) =>
-      <button key={number} type="button" className="copilot-citation" onClick={openSources}
-        aria-label={`Источник ${number} · ${source.label}`}>[{number}]</button>);
+      <a key={number} className="copilot-citation" href={source.href}
+        title={`${source.label} · ${showPeriod(source.period)}`}
+        aria-label={`Источник ${number} · ${source.label}`}>[{number}]</a>);
   }
 
   function moveTab(event: KeyboardEvent) {
@@ -116,7 +155,11 @@ export function CopilotAnswer({ entry, offices, onFollowUp, renderAction }: {
   }
 
   async function copyAnswer() {
-    const lines = [question, answer.summary,
+    const text = answer.summary.replace(/\[\[([^\]]+)\]\]/g, (_, fact) => {
+      const source = byFact.get(fact);
+      return source ? `[${source.number}]` : "";
+    });
+    const lines = [question, text,
       ...highlighted.map((fact) => `${fact.label} — ${showValue(fact.value, fact.unit)}`),
       ...answer.hypotheses.map((item) => item.text),
       ...answer.recommendations.map((item) => item.action),
@@ -158,7 +201,16 @@ export function CopilotAnswer({ entry, offices, onFollowUp, renderAction }: {
         </section>}
         <section className="copilot-section">
           <h2>Основной вывод</h2>
-          <p>{answer.summary}</p>
+          <ResearchText text={answer.summary} cite={citations} />
+          {chartMax > 0 && comparison.length === 2 && comparison[0].unit === comparison[1].unit &&
+            <figure className="copilot-comparison">
+              <figcaption>Сравнение периодов</figcaption>
+              {comparison.map((fact) => <div key={fact.evidence_id}>
+                <span>{fact.label} {citations(fact.evidence_id)}</span>
+                <span>{showValue(fact.value, fact.unit)}</span>
+                <meter aria-label={fact.label} min={0} max={chartMax} value={Number(fact.value)} />
+              </div>)}
+            </figure>}
           {highlighted.length > 0 && <dl className="copilot-key-facts">
             {highlighted.map((fact) => <div key={fact.evidence_id}>
               <dt>{fact.label} {citations(fact.evidence_id)}</dt>
@@ -188,6 +240,7 @@ export function CopilotAnswer({ entry, offices, onFollowUp, renderAction }: {
         </aside>}
         <div className="copilot-inline-actions">
           <button type="button" className="button button-subtle" onClick={() => void copyAnswer()}>Скопировать ответ</button>
+          <button type="button" className="button button-subtle" disabled={busy} onClick={onRepeat}>Повторить расчёт</button>
           <span className="copilot-muted" role="status">{copied}</span>
         </div>
         {related.length > 0 && <section className="copilot-section copilot-related">

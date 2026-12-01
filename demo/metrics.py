@@ -27,6 +27,7 @@ _OPERATIONS = {
     "/api/demo/simulation/monte-carlo": "simulation",
     "/api/demo/simulation/office": "simulation",
     "/api/copilot/answer": "copilot",
+    "/api/copilot/stream": "copilot",
 }
 
 
@@ -47,6 +48,22 @@ class Metrics:
         self.operation_duration = Histogram(
             "pei_operation_duration_seconds", "Time to response headers for application operations in seconds.",
             ("operation",), buckets=_BUCKETS, registry=self.registry,
+        )
+
+        self.copilot_duration = Histogram(
+            "pei_copilot_answer_seconds", "Time to complete an answer.", buckets=_BUCKETS, registry=self.registry,
+        )
+        self.copilot_first_block = Histogram(
+            "pei_copilot_first_block_seconds", "Time to first validated streaming block.",
+            buckets=_BUCKETS, registry=self.registry,
+        )
+        self.copilot_tool = Histogram(
+            "pei_copilot_tool_seconds", "Time spent in each scoped research tool.",
+            ("topic",), buckets=_BUCKETS, registry=self.registry,
+        )
+        self.copilot_outcome = Counter(
+            "pei_copilot_answers_total", "Research outcomes including fallback.",
+            ("mode", "reason"), registry=self.registry,
         )
 
     def serve(self, address, port):

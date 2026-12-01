@@ -1,12 +1,13 @@
 """ASGI entry point for the PEI application and its existing HTTP contract."""
 
-from decimal import DecimalException
+from decimal import Decimal, DecimalException
 from functools import lru_cache, partial
 from io import BytesIO
 from time import monotonic
 from uuid import uuid4
 from urllib.parse import parse_qs, urlencode, urlsplit
 import argparse
+from contextlib import asynccontextmanager
 import asyncio
 import csv
 import json
@@ -17,7 +18,7 @@ from pathlib import Path
 
 import anyio
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 import segno
 import uvicorn
@@ -26,8 +27,9 @@ from backend.analytics.archive import DemoArchive
 from backend.analytics.postgres_archive import PostgresArchiveSource
 from backend.database import Database, DatabaseError, IntegrityError
 from demo.access import AccountConflict, InvalidCredentials
-from demo.copilot import Copilot
+from demo.copilot import Copilot, LossRanking, TOPICS, may_use_model_planner, merge_evidence, related_questions, research_plan
 from demo.copilot_history import CopilotHistory
+from demo.copilot_knowledge import CopilotKnowledge
 from demo.copilot_model import CopilotModel
 from demo.energy_web import MAX_BODY, PUBLIC_PATHS, REQUEST_ACTOR, SESSION_COOKIE, STATIC_FILES, STATIC_ROOT, WebDemo
 from demo.energy_workflow import _encode
@@ -114,7 +116,27 @@ def _binary(body, media, attachment=None):
 
 
 def create_app(web, public_origin=None, *, metrics=None):
-    api = FastAPI(title="Post Energy Intelligence", docs_url=None, redoc_url=None, openapi_url=None)
+    @asynccontextmanager
+    async def lifespan(_):
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(warm_model)
+            tasks.start_soon(index_knowledge)
+            yield
+            tasks.cancel_scope.cancel()
+
+    async def index_knowledge():
+        await anyio.to_thread.run_sync(knowledge.index_vectors, abandon_on_cancel=True)
+
+    async def warm_model():
+        try:
+            model = await anyio.to_thread.run_sync(configured_model, abandon_on_cancel=True)
+            if model.url and model.provider == "ollama":
+                status = await anyio.to_thread.run_sync(model.warmup, abandon_on_cancel=True)
+                log.info("copilot_warmup result=%s", status or "ready")
+        except (DatabaseError, ValueError):
+            log.warning("copilot_warmup result=configuration_unavailable")
+
+    api = FastAPI(title="Post Energy Intelligence", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     # The domain uses one connection per store and mutable preview state.
     # Serialize domain calls on this instance, including each multi-store operation.
     guard = anyio.Lock()
@@ -122,7 +144,8 @@ def create_app(web, public_origin=None, *, metrics=None):
     financial_limiter = anyio.CapacityLimiter(1)
     financial_costs = lru_cache(maxsize=8)(partial(calculate_archive_costs, web.archive))
     financial_report = partial(build_financial_screen, web.archive, load_costs=financial_costs)
-    copilot = Copilot(web)
+    knowledge = CopilotKnowledge(web)
+    copilot = Copilot(web, knowledge)
     history = CopilotHistory(web)
     try:
         default_model = CopilotModel()
@@ -314,51 +337,215 @@ def create_app(web, public_origin=None, *, metrics=None):
         mode = payload.get("mode", "ai")
         if mode not in ("system", "ai"):
             raise ValueError("Выберите системный режим или ответ с ИИ.")
-        return copilot.answer(payload), history.identity(), configured_model() if mode == "ai" else None
+        plan = research_plan(payload)
+        keywords = knowledge.approved_keywords(payload["question"]) if may_use_model_planner(payload) else []
+        return plan, history.identity(), configured_model() if mode == "ai" else None, keywords
 
-    async def finish_copilot(request, body, turn):
-        answer, identity, language_model = turn
+    async def finish_copilot(request, body, turn, emit=None):
+        started = monotonic()
+        plan, identity, language_model, keywords = turn
+        if language_model and language_model.url and keywords:
+            if emit:
+                await emit("status", {"stage": "planning", "message": "Выбираем инструменты PEI"})
+            selected = await anyio.to_thread.run_sync(language_model.plan, keywords, abandon_on_cancel=True)
+            if selected:
+                plan = [(topic, plan[0][1]) for topic in selected]
+        answers = []
+        shared_office = copilot.shared_office(plan)
+        partial_errors = []
+        if emit:
+            await emit("status", {"stage": "research", "message": "Собираем данные PEI"})
+
+        results = [None] * len(plan)
+
+        async def run_tool(index, topic, question):
+            tool_start = monotonic()
+            label = TOPICS.get(topic) or "Подбор расчёта PEI"
+            if emit:
+                await emit("tool_started", {"id": index, "label": label})
+
+            def perform(_, payload):
+                if history.identity() != identity:
+                    raise PermissionError("Область доступа изменилась. Задайте вопрос заново.")
+                if topic:
+                    payload = {**payload, "topic": topic, "question": question}
+                    if shared_office and not payload.get("office_id"):
+                        payload["office_id"] = shared_office
+                return copilot.answer(payload)
+
+            async with guard:
+                result = await anyio.to_thread.run_sync(
+                    lambda: dispatch(request, perform, body, False, raw=True),
+                )
+            if isinstance(result, LossRanking):
+                try:
+                    result = await anyio.to_thread.run_sync(
+                        result.calculate, web.archive, financial_costs, limiter=financial_limiter,
+                    )
+                except (ValueError, OSError, DatabaseError):
+                    result = _reject(422, "Не удалось рассчитать рейтинг. Проверьте период и доступность архива.")
+                async with guard:
+                    scope = await anyio.to_thread.run_sync(
+                        lambda: dispatch(request, lambda _: history.identity(), None, False, raw=True),
+                    )
+                if scope != identity:
+                    result = _reject(403, "Область доступа изменилась. Задайте вопрос заново.")
+            seconds = monotonic() - tool_start
+            if metrics:
+                metrics.copilot_tool.labels(topic or "auto").observe(seconds)
+            log.info("copilot_tool topic=%s seconds=%.3f status=%s", topic or "auto", seconds,
+                     result.status_code if isinstance(result, Response) else "ok")
+            if emit:
+                outcome = ({"status": "unavailable"} if isinstance(result, Response)
+                           else {"status": "ok", "facts": len(result.data["facts"])})
+                await emit("tool_completed", {"id": index, **outcome})
+            results[index - 1] = (result, label)
+
+        sequential = "затем" in json.loads(body)["question"].casefold()
+        if sequential:
+            for index, (topic, question) in enumerate(plan, 1):
+                if index > 1 and monotonic() - started > 60:
+                    partial_errors.append("Оставшиеся расчёты пропущены из-за лимита времени исследования.")
+                    break
+                await run_tool(index, topic, question)
+                item = results[index - 1]
+                if isinstance(item[0], Response) and item[0].status_code in {401, 403}:
+                    return item[0]
+        else:
+            async with anyio.create_task_group() as tasks:
+                for index, (topic, question) in enumerate(plan, 1):
+                    tasks.start_soon(run_tool, index, topic, question)
+
+        for item in results:
+            if item is None:
+                continue
+            result, label = item
+            if isinstance(result, Response):
+                if result.status_code in {401, 403} or len(plan) == 1:
+                    return result
+                partial_errors.append(f"Не удалось получить данные: {label}.")
+            else:
+                answers.append(result)
+
+        if not answers:
+            return _reject(422, "Не удалось выполнить расчёты. Уточните отделение, ресурс или период.")
+        answer = merge_evidence(answers[0], answers[1:])
+        for message in partial_errors:
+            answer.missing(message)
+        facts = answer.data["facts"]
+        answer.data["research_topics"] = [reply.data["topic"] for reply in answers if reply.data["topic"]]
+        answer.data["related_questions"] = related_questions(answer)
+        comparison = [fact["evidence_id"] for fact in facts
+                      if fact["evidence_id"].endswith(("-charges-rub", "current", "reference"))
+                      and isinstance(fact["value"], (int, float, Decimal)) and fact["value"] >= 0]
+        if len(comparison) == 2:
+            answer.data["chart"] = comparison
+        if emit:
+            await emit("sources", [fact["source"] for fact in facts])
+            if "chart" in answer.data:
+                await emit("chart", {"evidence_ids": comparison})
         failure = None
         highlights = None
-        if language_model and answer.data["topic"] is None:
-            topic, failure = await anyio.to_thread.run_sync(language_model.choose_topic, answer.question)
-            if topic:
-                def retry():
-                    def answer_with_topic(_, payload):
-                        return copilot.answer({**payload, "topic": topic}), history.identity()
-                    return dispatch(request, answer_with_topic, body, False, raw=True)
-
-                async with guard:
-                    revised = await anyio.to_thread.run_sync(retry)
-                if isinstance(revised, Response):
-                    return revised
-                answer, revised_identity = revised
-                if revised_identity != identity:
-                    return _reject(403, "Область доступа изменилась. Задайте вопрос заново.")
-        if language_model and not failure:
-            generated, failure = await anyio.to_thread.run_sync(language_model.summarize, answer)
-            if generated:
-                answer.data["summary"], highlights = generated
-                answer.data.update(mode=language_model.provider, language_model=language_model.model)
-        answer.data["requested_mode"] = "ai" if language_model else "system"
-        if failure:
-            answer.data["fallback_reason"] = failure
-        facts = answer.data["facts"]
-        if highlights is None:
-            highlights = answer.focus if answer.focus is not None else [fact["evidence_id"] for fact in facts[:3]]
-        answer.data["highlights"] = highlights
-        log.info("copilot topic=%s mode=%s fallback=%s evidence_count=%s",
-                 answer.data["topic"] or "unknown", answer.data["mode"], failure or "-", len(facts))
+        streamed = []
+        streamed_ids = []
 
         def save_answer(_, payload):
             entry = history.save(payload, answer.data, expected_identity=identity)
             return {**answer.data, "history_id": entry["id"]}
 
-        async with guard:
-            return await anyio.to_thread.run_sync(dispatch, request, save_answer, body, False)
+        async def persist():
+            async with guard:
+                return await anyio.to_thread.run_sync(
+                    lambda: dispatch(request, save_answer, body, False, raw=emit is not None),
+                )
 
-    add("/api/copilot/answer", "POST", copilot_turn,
-        max_body=8192, after=finish_copilot)
+        def mark_partial(reason):
+            answer.data.update(partial=True, fallback_reason=reason)
+
+        if language_model:
+            if emit:
+                await emit("status", {"stage": "synthesis", "message": "Формируем ответ по найденным данным"})
+
+            async def block(paragraph, evidence_ids):
+                if metrics and not streamed:
+                    metrics.copilot_first_block.observe(monotonic() - started)
+                separator = "\n\n" if streamed else ""
+                streamed.append(paragraph)
+                streamed_ids.extend(evidence_ids)
+                await emit("delta", {"text": separator + paragraph})
+
+            def provider_delta(paragraph, evidence_ids):
+                anyio.from_thread.check_cancelled()
+                anyio.from_thread.run(block, paragraph, evidence_ids)
+
+            try:
+                generated, failure = await anyio.to_thread.run_sync(
+                    partial(language_model.summarize, answer, on_delta=provider_delta if emit else None),
+                    abandon_on_cancel=True,
+                )
+            except anyio.get_cancelled_exc_class():
+                if streamed:
+                    answer.data.update(summary="\n\n".join(streamed), mode=language_model.provider,
+                                       language_model=language_model.model, requested_mode="ai",
+                                       highlights=list(dict.fromkeys(streamed_ids)))
+                    mark_partial("interrupted")
+                    with anyio.move_on_after(3, shield=True):
+                        await persist()
+                raise
+            if generated:
+                answer.data["summary"], highlights = generated
+                answer.data.update(mode=language_model.provider, language_model=language_model.model)
+                if failure:
+                    mark_partial(failure)
+        answer.data["requested_mode"] = "ai" if language_model else "system"
+        if failure:
+            answer.data["fallback_reason"] = failure
+        if highlights is None:
+            highlights = answer.focus if answer.focus is not None else [fact["evidence_id"] for fact in facts[:3]]
+        answer.data["highlights"] = highlights
+        log.info("copilot_answer topic=%s mode=%s fallback=%s evidence_count=%d seconds=%.3f",
+                 answer.data["topic"] or "unknown", answer.data["mode"], failure or "-", len(facts), monotonic() - started)
+        if emit and not streamed:
+            if metrics:
+                metrics.copilot_first_block.observe(monotonic() - started)
+            await emit("delta", {"text": answer.data["summary"]})
+        result = await persist()
+        if metrics:
+            metrics.copilot_duration.observe(monotonic() - started)
+            metrics.copilot_outcome.labels(answer.data["mode"], failure or "none").inc()
+        return result
+
+    async def stream_copilot(request, body, turn):
+        async def events():
+            send, receive = anyio.create_memory_object_stream(16)
+
+            async def emit(event, data):
+                await send.send(f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=_encode)}\n\n")
+
+            async def research():
+                async with send:
+                    try:
+                        result = await finish_copilot(request, body, turn, emit)
+                        if isinstance(result, Response):
+                            data = json.loads(result.body)
+                            await emit("error", data)
+                        else:
+                            await emit("done", result)
+                    except (ValueError, OSError, DatabaseError):
+                        log.exception("copilot_stream_failed")
+                        await emit("error", {"error": "Исследование прервано. Повторите запрос."})
+
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(research)
+                async with receive:
+                    async for event in receive:
+                        yield event
+
+        return StreamingResponse(events(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    add("/api/copilot/answer", "POST", copilot_turn, max_body=8192, after=finish_copilot)
+    add("/api/copilot/stream", "POST", copilot_turn, max_body=8192, after=stream_copilot)
     model_probe_guard = anyio.Lock()
     model_probe_result = None
 
@@ -381,6 +568,12 @@ def create_app(web, public_origin=None, *, metrics=None):
     add("/api/copilot/model-settings", "POST", save_model_settings, max_body=2048)
     add("/api/copilot/model-settings/check", "POST", model_from_payload,
         max_body=2048, after=check_model_settings)
+    add("/api/copilot/weather", "GET", lambda r: {"days": copilot.weather_reference(
+        _param(r, "office_id"), _param(r, "start"), _param(r, "end"),
+    )})
+    add("/api/copilot/reference/{document}/{section}", "GET", lambda r: PlainTextResponse(
+        knowledge.passage(r.path_params["document"], int(r.path_params["section"])),
+    ))
     add("/api/copilot/history", "GET", lambda _: history.list())
     add("/api/copilot/history/clear", "POST", lambda _, __: history.clear(), max_body=1024)
 

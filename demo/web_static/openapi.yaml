@@ -46,7 +46,7 @@ paths:
       tags: [ИИ-помощник]
       operationId: getCopilotAnswer
       summary: Получить ответ по расчётам и данным в области текущей роли
-      requestBody:
+      requestBody: &CopilotRequest
         required: true
         content:
           application/json:
@@ -61,8 +61,11 @@ paths:
                   anyOf:
                     - {$ref: '#/components/schemas/CopilotContext'}
                     - {type: 'null'}
-                topic: {type: string, enum: [auto, attention, anomaly, portfolio, forecast, staffing, works], default: auto}
+                topic: {type: string, enum: [auto, attention, anomaly, portfolio, forecast, staffing, works, passport, charges, consumption, loss_ranking, knowledge, incidents, modernization, weather], default: auto}
                 office_id: {type: string, minLength: 1, maxLength: 100}
+                asset_id: {type: string, minLength: 1, maxLength: 100}
+                replacement_date: {type: string, format: date}
+                document: {type: string, enum: [analytics, map, crisis, simulation, portfolio]}
                 region_id: {type: string, description: Используется в подборке рисков.}
                 resource: {type: string, enum: [electricity, heat, water, gas]}
                 start: {type: string, format: date}
@@ -85,6 +88,21 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/copilot/stream:
+    post:
+      tags: [ИИ-помощник]
+      operationId: streamCopilotAnswer
+      summary: Получить этапы и проверенные фрагменты исследования
+      requestBody: *CopilotRequest
+      responses:
+        '200':
+          description: Поток status, tool_started, tool_completed, sources, delta, chart, error и done. Событие done содержит итоговый CopilotAnswer.
+          content:
+            text/event-stream:
+              schema: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /api/copilot/model-status:
     get:
       summary: Получить доступность модели без раскрытия адреса и ключа
@@ -2675,7 +2693,7 @@ components:
       additionalProperties: false
       required: [topic, parameters]
       properties:
-        topic: {type: string, enum: [attention, anomaly, portfolio, forecast, staffing, works]}
+        topic: {type: string, enum: [attention, anomaly, portfolio, forecast, staffing, works, passport, charges, consumption, loss_ranking, knowledge, incidents, modernization, weather]}
         parameters:
           type: object
           description: Канонические параметры темы. Используйте объект из предыдущего ответа.
@@ -2689,18 +2707,22 @@ components:
           anyOf:
             - {$ref: '#/components/schemas/CopilotContext'}
             - {type: 'null'}
-        topic: {enum: [attention, anomaly, portfolio, forecast, staffing, works, null]}
+        topic: {enum: [attention, anomaly, portfolio, forecast, staffing, works, passport, charges, consumption, loss_ranking, knowledge, incidents, modernization, weather, null]}
         summary: {type: string}
         mode: {type: string, enum: [template, ollama, openai], description: Фактический режим формирования ответа.}
         requested_mode: {type: string, enum: [system, ai]}
         fallback_reason:
           type: string
-          enum: [not_configured, no_evidence, busy, unauthorized, not_found, rate_limit, provider_error, timeout, unavailable, invalid_response]
+          enum: [not_configured, no_evidence, busy, unauthorized, not_found, rate_limit, provider_error, timeout, queue_timeout, unavailable, invalid_response, validation_partial, interrupted]
         model_version: {type: string}
         language_model: {type: string}
+        partial: {type: boolean}
+        chart: {type: array, items: {type: string}, description: Идентификаторы фактов для сравнения.}
+        research_topics: {type: array, items: {type: string}}
+        related_questions: {type: array, items: {type: string}}
         highlights:
           type: array
-          maxItems: 3
+          maxItems: 24
           items: {type: string}
         facts:
           type: array

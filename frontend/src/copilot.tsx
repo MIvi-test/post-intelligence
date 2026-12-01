@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { CopilotAnswer } from "./copilot-answer";
 import { CopilotModelSettings } from "./copilot-model-settings";
-import { answerMode, request, resources, showPeriod, topics, type Answer, type CopilotMode, type DialogueContext, type Exchange, type IncidentSignal, type Office, type Topic } from "./copilot-data";
+import { answerMode, request, research, resources, showPeriod, topics, type CopilotMode, type DialogueContext, type Exchange, type IncidentSignal, type Office, type Topic } from "./copilot-data";
 import "./copilot.css";
 
 const examples: { question: string; topic: Topic }[] = [
@@ -188,6 +188,7 @@ function App() {
     context: DialogueContext;
   } | null>(null);
   const [status, setStatus] = useState("");
+  const [draftAnswer, setDraftAnswer] = useState("");
   const [busy, setBusy] = useState(false);
   const [activeId, setActiveId] = useState<string>();
   const [historyQuery, setHistoryQuery] = useState("");
@@ -240,35 +241,39 @@ function App() {
     if (activeId) document.getElementById(`reply-${activeId}-title`)?.focus();
   }, [activeId]);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const message = question.trim();
-    if (!message || busy || historyLoading) return;
+    void ask(question.trim(), {
+      topic,
+      ...(lastContext ? { context: lastContext.context } : {}),
+      ...(officeId ? { office_id: officeId } : {}),
+      ...(officeDate ? { as_of: officeDate } : {}),
+      ...(start ? { start } : {}),
+      ...(end ? { end } : {}),
+      ...(resource ? { resource } : {}),
+      ...(budget ? { budget_rub: budget } : {}),
+      ...(horizon ? { horizon_months: Number(horizon) } : {}),
+      ...(arrival ? { arrival_rate: Number(arrival) } : {}),
+    });
+  }
+
+  async function ask(message: string, parameters: object) {
+    if (!message || pending.current || historyLoading) return;
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
+    setDraftAnswer("");
     setStatus(mode === "ai" ? "Подбираем данные для ответа с ИИ…" : "Подбираем данные и рассчитываем ответ…");
     try {
-      const answer = await request<Answer>(
-        "/api/copilot/answer",
+      const answer = await research(
+        { ...parameters, question: message, mode },
         controller.signal,
-        {
-          question: message,
-          topic,
-          mode,
-          ...(lastContext ? { context: lastContext.context } : {}),
-          ...(officeId ? { office_id: officeId } : {}),
-          ...(officeDate ? { as_of: officeDate } : {}),
-          ...(start ? { start } : {}),
-          ...(end ? { end } : {}),
-          ...(resource ? { resource } : {}),
-          ...(budget ? { budget_rub: budget } : {}),
-          ...(horizon ? { horizon_months: Number(horizon) } : {}),
-          ...(arrival ? { arrival_rate: Number(arrival) } : {}),
-        },
+        setStatus,
+        (text) => setDraftAnswer((previous) => previous + text),
       );
       if (pending.current !== controller) return;
       const entry = { id: answer.history_id ?? crypto.randomUUID(), question: message, answer };
+      setDraftAnswer("");
       setActiveId(entry.id);
       setEntries((current) => [entry, ...current].slice(0, 100));
       resetDraft();
@@ -348,7 +353,12 @@ function App() {
       </div>
     </header>
     <div className={`copilot-column ${active ? "copilot-conversation" : "copilot-start"}`}>
-      {active ? <CopilotAnswer key={active.id} entry={active} offices={offices}
+      {active ? <CopilotAnswer key={active.id} entry={active} offices={offices} busy={busy}
+        onRepeat={() => void ask(active.question, {
+          ...(active.answer.research_topics && active.answer.research_topics.length > 1
+            ? {topic: "auto"} : {topic: active.answer.context?.topic ?? "auto"}),
+          ...(active.answer.context ? {context: active.answer.context} : {}),
+        })}
         onFollowUp={(next) => { setQuestion(next); input.current?.focus(); }}
         renderAction={(recommendation, office, index) => window.peiCan("operations.create")
           ? <>
@@ -447,7 +457,7 @@ function App() {
                   />
                 </label>
               )}
-              {(topic === "auto" || topic === "anomaly" || topic === "works" || topic === "charges" || topic === "consumption") && (
+              {(topic === "auto" || topic === "anomaly" || topic === "works" || topic === "charges" || topic === "consumption" || topic === "loss_ranking" || topic === "weather") && (
                 <>
                   <label className="field">
                     Начало периода
@@ -469,7 +479,7 @@ function App() {
                   </label>
                 </>
               )}
-              {(topic === "auto" || topic === "anomaly" || topic === "charges" || topic === "consumption") && (
+              {(topic === "auto" || topic === "anomaly" || topic === "charges" || topic === "consumption" || topic === "loss_ranking") && (
                 <label className="field">
                   Ресурс
                   <select
@@ -538,6 +548,9 @@ function App() {
         <p className="copilot-muted">Ответы опираются на данные системы. Действия требуют подтверждения.</p>
       </form>
       {status && <p className="copilot-status" role="status">{status}</p>}
+      {draftAnswer && <p className="copilot-summary-paragraph" aria-live="polite">
+        {draftAnswer.replace(/\[\[[^\]]+\]\]/g, "")}
+      </p>}
 
       {!active && <section className="copilot-prompts" aria-label="Популярные вопросы">
         <h2 className="copilot-small-heading">Популярные вопросы</h2>
