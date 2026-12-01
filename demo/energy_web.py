@@ -39,7 +39,7 @@ from demo.geography import GeographyImport, address_candidates, known_coordinate
 from demo.operations import SCHEDULED, TRANSITIONS, OperationsStore
 from demo.receipt_comparison import ReceiptComparisons
 from demo.road_routing import RoadRouting
-from demo.savings_portfolio_data import portfolio_candidates, portfolio_evidence
+from demo.savings_portfolio_data import archive_portfolio_candidates, portfolio_evidence
 from demo.portfolio_import import import_measures, install_portfolio_columns
 from demo.savings_verification import SavingsVerification
 from demo.simulation_history import SimulationHistory
@@ -607,7 +607,7 @@ class WebDemo:
                 mandatory, annual_gross_savings_rub, annual_incremental_opex_rub, estimation_method, source_id
                 FROM portfolio_measure WHERE owner = %s AND office_id = ANY(%s) ORDER BY id""",
                 (self._simulation_owner(), list(scope))).fetchall()
-        return [*portfolio_candidates(scope), *rows]
+        return [*archive_portfolio_candidates(self.archive, scope), *rows]
 
     def savings_portfolio_options(self):
         offices = self.offices

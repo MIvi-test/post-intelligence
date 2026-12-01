@@ -1,6 +1,7 @@
 """Read-only adapter for the illustrative ECO-03 examples and archive LED evidence."""
 
 from collections.abc import Iterable
+from decimal import Decimal
 
 from backend.analytics.archive import DemoArchive
 from backend.savings.case_studies import CaseStudies
@@ -34,6 +35,21 @@ def portfolio_candidates(office_ids: Iterable[str]) -> list[dict]:
         for candidate_id, office_id, resource, title, capex, annual_savings in _CANDIDATES
         if office_id in scope
     ]
+
+
+def archive_portfolio_candidates(archive, office_ids):
+    scope = set(office_ids)
+    if not archive.has_table("portfolio_catalog"):
+        return portfolio_candidates(scope)
+    candidates = []
+    for row in archive_rows(archive, "portfolio_catalog"):
+        if row["office_id"] not in scope:
+            continue
+        gross = Decimal(row["annual_gross_savings_rub"])
+        opex = Decimal(row["annual_incremental_opex_rub"])
+        candidates.append({**row, "capex_rub": Decimal(row["capex_rub"]),
+                           "annual_net_savings_rub": gross - opex, "mandatory": row["mandatory"] == "true"})
+    return candidates
 
 
 def portfolio_evidence(archive: DemoArchive, office_ids: Iterable[str]) -> list[dict]:
