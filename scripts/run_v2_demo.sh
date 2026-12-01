@@ -15,8 +15,14 @@ case "${PEI_V2_RELEASE:-base}" in
         stage=pei_stage_v2_cold_wave
         workspace=pei_demo_v2_cold_wave
         ;;
+    resource-overruns)
+        release=pei-demo-2026q3-v2-overruns
+        project=pei-demo-v2-overruns
+        stage=pei_stage_v2_overruns
+        workspace=pei_demo_v2_overruns
+        ;;
     *)
-        printf '%s\n' 'PEI_V2_RELEASE: укажите base или cold-wave.' >&2
+        printf '%s\n' 'PEI_V2_RELEASE: укажите base, cold-wave или resource-overruns.' >&2
         exit 2
         ;;
 esac
@@ -28,6 +34,9 @@ export PEI_DB_SCHEMA="${PEI_DB_SCHEMA:-$workspace}"
 if [ ! -f "$PEI_ARCHIVE_HOST_FILE" ]; then
     if [ "$project" = pei-demo-v2-cold-wave ]; then
         python3 -B -m dataset.generator --cold-wave --output "$PEI_ARCHIVE_HOST_FILE" \
+            --truth-output "${PEI_V2_TRUTH_OUTPUT:-$PWD/dataset/$release.truth.json}"
+    elif [ "$project" = pei-demo-v2-overruns ]; then
+        python3 -B -m dataset.generator --resource-overruns --output "$PEI_ARCHIVE_HOST_FILE" \
             --truth-output "${PEI_V2_TRUTH_OUTPUT:-$PWD/dataset/$release.truth.json}"
     else
         python3 -B -m dataset.generator --output "$PEI_ARCHIVE_HOST_FILE"

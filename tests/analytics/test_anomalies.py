@@ -100,6 +100,8 @@ class AnomalyTests(TestCase):
                        manifest={"dataset_id": "synthetic"})
         archive.applicable.return_value = {"A"}
         archive.daily.return_value = history + current
+        archive.known_incident_dates.return_value = {}
+        archive.has_table.return_value = False
         app = Mock(archive=archive)
         app.registry.get.return_value = {"id": "A", "status": "active", "dataset_id": "synthetic"}
         app._work_range.return_value = (start, start + DAY)
@@ -107,4 +109,57 @@ class AnomalyTests(TestCase):
         self.assertEqual(result["analysis"]["warm_open_day_diagnostic"]["count"], 1)
         self.assertEqual(result["analysis"]["warm_open_day_diagnostic"]["interpretation"],
                          "descriptive_only_not_an_alert_or_cause")
-        self.assertEqual(result["analysis"]["episodes"], [])
+        self.assertEqual(result["analysis"]["episodes"][0]["evidence"], ["spike"])
+
+
+class ResourceAnomalyTests(TestCase):
+    def test_spike_drift_and_chronic_use_disjoint_days(self):
+        from backend.analytics.anomalies import resource_anomaly_policy
+
+        start = JANUARY + 40 * DAY
+        history = [sample(JANUARY + index * DAY, 9) for index in range(40)]
+        current = [sample(start + index * DAY, 9, increase=increase)
+                   for index, increase in enumerate([8, 0, *([1] * 10), 0, *([0] * 22)])]
+        peers = {row.day: D(7) for row in current[13:]}
+        result = analyze_anomalies(history + current, start, current[-1].day + DAY,
+                                   policy=resource_anomaly_policy("heat"), peer_expectations=peers)
+        losses = result["loss_categories"]
+        self.assertEqual([losses[k][0]["count"] for k in ("detected", "potential", "chronic")], [1, 10, 22])
+        self.assertEqual([losses[k][0]["estimated_cost_rub"] for k in ("detected", "potential", "chronic")],
+                         [D(24), D(30), D(198)])
+
+    def test_known_faults_are_excluded_from_fit_and_holdout(self):
+        from backend.analytics.anomalies import resource_anomaly_policy
+
+        start = JANUARY + 40 * DAY
+        exclusions = {JANUARY + index * DAY for index in (0, 38, 39)}
+        history = [sample(JANUARY + index * DAY, 9,
+                          increase=100 if JANUARY + index * DAY in exclusions else 0)
+                   for index in range(40)]
+        result = analyze_anomalies(history + [sample(start, 9)], start, start + DAY,
+                                   policy=resource_anomaly_policy("heat"), excluded_training_dates=exclusions)
+        self.assertEqual(result["training"]["available_count"], 37)
+        self.assertEqual(result["validation"]["mae"], 0)
+        self.assertEqual(result["days"][0]["expected"], 10)
+
+    def test_chronic_loss_has_peer_baseline_even_without_history(self):
+        from backend.analytics.anomalies import analyze_anomalies, resource_anomaly_policy
+
+        current = [sample(JANUARY + index * DAY, 9) for index in range(21)]
+        result = analyze_anomalies(current, JANUARY, JANUARY + 21 * DAY,
+                                   policy=resource_anomaly_policy("heat"),
+                                   peer_expectations={row.day: D(7) for row in current})
+        self.assertEqual(result["training"]["count"], 0)
+        chronic, = result["loss_categories"]["chronic"]
+        self.assertEqual(chronic["estimated_cost_rub"], D(189))
+
+    def test_spike_is_detected_after_a_recent_unlabelled_episode(self):
+        from backend.analytics.anomalies import resource_anomaly_policy
+
+        start = JANUARY + 40 * DAY
+        history = [sample(JANUARY + index * DAY, 9, increase=10 if index in (37, 38) else 0)
+                   for index in range(40)]
+        result = analyze_anomalies(history + [sample(start, 9, increase=8)], start, start + DAY,
+                                   policy=resource_anomaly_policy("heat"))
+        self.assertEqual(result["validation"]["upper_residual_p90"], D(10))
+        self.assertEqual(result["episodes"][0]["evidence"], ["spike"])

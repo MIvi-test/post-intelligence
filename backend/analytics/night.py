@@ -234,3 +234,7 @@ def detect_night_overuse(
                    "consecutive_days": consecutive_days},
         "limitations": ("Closed-hour comparison is a diagnostic signal; the cause requires verification.",),
     }
+
+
+def night_episode_dates(report: dict) -> set[date]:
+    return {day for episode in report["episodes"] for day in _dates(episode.start, episode.end_exclusive)}

@@ -109,3 +109,26 @@ class FinancialScreenTests(TestCase):
         self.assertIsNone(result["assessed_savings_rub"])
         self.assertEqual(result["assessed_savings_known_rub"], Decimal("-5"))
         self.assertEqual(result["unpriced_assessments"], 1)
+
+    def test_all_resources_aggregate_money_and_keep_units_in_details(self):
+        archive = Archive()
+        archive.resources = {"electricity": "kWh", "water": "m3"}
+        start = date(2024, 1, 1)
+        end = date(2024, 1, 2)
+
+        def costs(ids, resource, *_):
+            amount = Decimal(10 if resource == "electricity" else 20)
+            return {office_id: {
+                "applicable": True, "model_cost_rub": amount, "model_cost_known_rub": amount,
+                "comparable_days": 1, "eligible_days": 1, "expenses_rub": Decimal(100),
+                "episodes": [{"estimated_cost_rub": amount, "evidence": ["spike"]}],
+            } for office_id in ids}
+
+        report = build_financial_screen(archive, [{"id": "a", "region_id": "r"}], "all",
+                                        start, end, [], load_costs=costs)
+
+        self.assertEqual(report["summary"]["model_cost_rub"], Decimal(30))
+        self.assertEqual(report["summary"]["loss_share"], Decimal("0.15"))
+        self.assertEqual(report["distribution"]["regions"], {"r": Decimal(30)})
+        self.assertEqual({row["unit"] for row in report["offices"]}, {"m3", "kWh"})
+        self.assertIsNone(report["unit"])

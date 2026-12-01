@@ -1,8 +1,8 @@
 """Weather-adjusted daily baselines and potential overconsumption episodes."""
 
 from collections import defaultdict
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
+from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from statistics import median
@@ -10,7 +10,7 @@ from statistics import median
 from backend.analytics.model import Observation
 
 
-MODEL_VERSION = "daily-ridge-2"
+MODEL_VERSION = "daily-ridge-3"
 _ZERO = Decimal(0)
 _DAY = timedelta(days=1)
 _FEATURES = ("open_hours", "visitors", "hdd", "cdd")
@@ -44,6 +44,114 @@ class AnomalyPolicy:
             raise ValueError("min_history must be an integer of at least 10")
         if type(self.max_history_days) is not int or self.max_history_days < self.min_history:
             raise ValueError("max_history_days must be at least min_history")
+
+
+@dataclass(frozen=True)
+class ResourceAnomalyPolicy(AnomalyPolicy):
+    spike_threshold: Decimal = Decimal("0.40")
+    drift_threshold: Decimal = Decimal("0.06")
+    drift_days: int = 7
+    chronic_threshold: Decimal = Decimal("0.25")
+    chronic_days: int = 21
+
+    def __post_init__(self):
+        super().__post_init__()
+        if not all(value.is_finite() and value > 0 for value in (
+            self.spike_threshold, self.drift_threshold, self.chronic_threshold
+        )):
+            raise ValueError("resource thresholds must be finite and positive")
+        if min(self.drift_days, self.chronic_days) < 2:
+            raise ValueError("persistence requires at least two days")
+
+
+def resource_anomaly_policy(resource: str) -> ResourceAnomalyPolicy:
+    sustained, spike, drift, absolute = {
+        "electricity": ("0.20", "0.40", "0.06", "1.0"),
+        "water": ("0.18", "0.35", "0.05", "0.10"),
+        "sewer": ("0.18", "0.35", "0.05", "0.10"),
+        "heat": ("0.22", "0.45", "0.08", "0.005"),
+        "gas": ("0.22", "0.45", "0.08", "0.50"),
+    }.get(resource, ("0.25", "0.45", "0.08", "0.10"))
+    return ResourceAnomalyPolicy(relative_threshold=Decimal(sustained),
+                                 spike_threshold=Decimal(spike), drift_threshold=Decimal(drift),
+                                 absolute_threshold=Decimal(absolute))
+
+
+def _runs(days, condition):
+    pending = []
+    for day in days:
+        if condition(day):
+            pending.append(day)
+        elif pending:
+            yield pending
+            pending = []
+    if pending:
+        yield pending
+
+
+def _resource_episodes(days, scope, end, policy, validation, peer_expectations, night_dates):
+    """Allocate each day once, with episode evidence taking precedence."""
+    confirmed = {}
+    residual_limit = validation["upper_residual_p90"] or _ZERO
+    robust_limit = validation["upper_residual_robust"] or _ZERO
+    for run in _runs(days, lambda day: day["threshold_exceeded"]):
+        if len(run) >= policy.consecutive_days:
+            confirmed.update((day["day"], "sustained") for day in run)
+    for day in days:
+        if day["confidence"] != "validated_historical" or day["relative"] is None:
+            continue
+        if day["excess"] <= robust_limit or not _is_significant(
+            day["excess"], day["positive_residual_cost_rub"], policy
+        ):
+            continue
+        if day["day"] in night_dates:
+            confirmed[day["day"]] = "night_load"
+        elif day["relative"] >= policy.spike_threshold:
+            confirmed[day["day"]] = "spike"
+
+    reports = {"detected": [], "potential": [], "chronic": []}
+    for run in _runs(days, lambda day: day["day"] in confirmed):
+        episode = _episode(run, scope, end)
+        episode["evidence"] = sorted({confirmed[day["day"]] for day in run})
+        reports["detected"].append(episode)
+
+    drift_dates = set()
+    for run in _runs(days, lambda day: day["confidence"] == "validated_historical"
+                     and day["relative"] is not None and day["relative"] > 0
+                     and _is_significant(day["excess"], day["positive_residual_cost_rub"], policy)
+                     and day["day"] not in confirmed):
+        ewma = cusum = _ZERO
+        for day in run:
+            relative = day["relative"]
+            threshold = max(policy.drift_threshold, residual_limit / day["expected"])
+            ewma += Decimal("0.25") * (relative - ewma)
+            cusum = max(_ZERO, cusum + relative - threshold / 2)
+            if ewma >= threshold and cusum >= threshold * policy.drift_days / 2:
+                drift_dates.update(item["day"] for item in run)
+                break
+    for run in _runs(days, lambda day: day["day"] in drift_dates):
+        if len(run) >= policy.drift_days:
+            reports["potential"].append({**_episode(run, scope, end), "evidence": ["ewma_cusum"]})
+        else:
+            drift_dates.difference_update(day["day"] for day in run)
+
+    peer_days = []
+    for day in days:
+        expected = peer_expectations.get(day["day"])
+        if (day["day"] in confirmed or day["day"] in drift_dates or day["observed"] is None
+                or not _nonnegative(expected) or expected == 0):
+            peer_days.append(None)
+            continue
+        excess = day["observed"] - expected
+        if excess / expected < policy.chronic_threshold:
+            peer_days.append(None)
+            continue
+        cost = excess * day["unit_rate"] if day["unit_rate"] is not None else None
+        peer_days.append({**day, "expected": expected, "excess": excess, "positive_residual_cost_rub": cost})
+    for run in _runs(peer_days, bool):
+        if len(run) >= policy.chronic_days:
+            reports["chronic"].append({**_episode(run, scope, end), "evidence": ["comparable_peers"]})
+    return reports
 
 
 @dataclass(frozen=True)
@@ -149,12 +257,15 @@ def _fit(rows: list[Observation], fields: tuple[str, ...]) -> _Baseline:
 def _validate(model: _Baseline, rows: list[Observation]) -> dict:
     if not rows:
         return {"count": 0, "start": None, "end": None, "mae": None, "bias_actual_minus_expected": None,
-                "upper_residual_p90": None}
+                "upper_residual_p90": None, "upper_residual_robust": None}
     residuals = sorted(row.quantity - model.predict(row) for row in rows)
     upper = max(_ZERO, residuals[(9 * len(residuals) + 9) // 10 - 1])
+    center = median(residuals)
+    spread = median(abs(residual - center) for residual in residuals)
     return {"count": len(rows), "start": rows[0].day, "end": rows[-1].day + _DAY,
             "mae": _mean(abs(residual) for residual in residuals),
-            "bias_actual_minus_expected": _mean(residuals), "upper_residual_p90": upper}
+            "bias_actual_minus_expected": _mean(residuals), "upper_residual_p90": upper,
+            "upper_residual_robust": max(_ZERO, center + 4 * spread)}
 
 
 def _fallback(row: Observation, history: list[Observation], fields: tuple[str, ...]) -> Decimal | None:
@@ -209,7 +320,9 @@ def _episode(rows: list[dict], scope: tuple[str, str, str], report_end: date) ->
 
 
 def analyze_anomalies(
-    rows: Iterable[Observation], start: date, end: date, *, policy: AnomalyPolicy = AnomalyPolicy()
+    rows: Iterable[Observation], start: date, end: date, *, policy: AnomalyPolicy = AnomalyPolicy(),
+    excluded_training_dates: Iterable[date] = (), peer_expectations: Mapping[date, Decimal] | None = None,
+    night_evidence_dates: Iterable[date] = (),
 ) -> dict:
     """Score one office/resource/unit daily series over a half-open interval."""
     if start >= end:
@@ -225,8 +338,9 @@ def analyze_anomalies(
         raise ValueError("anomaly analysis requires one office, resource and unit")
     scope = next(iter(scopes), (None, None, None))
     fields = _FEATURES[:2] if scope[1] in ("water", "sewer") else _FEATURES
+    exclusions = set(excluded_training_dates)
     historical = [items[0] for day, items in sorted(by_day.items())
-                  if day < start and len(items) == 1 and _usable(items[0])]
+                  if day < start and day not in exclusions and len(items) == 1 and _usable(items[0])]
     complete = [row for row in historical if _feature_values(row, fields) is not None]
     if scope[1] == "electricity":
         weather_complete = [row for row in historical if _feature_values(row, _ELECTRIC_FEATURES) is not None]
@@ -267,14 +381,16 @@ def analyze_anomalies(
                     method = "comparable_day_median"
             if _usable(row):
                 observed = row.quantity
+        rate = row.unit_rate if row is not None and row.tariff_id and _nonnegative(row.unit_rate) else None
         if observed is not None and expected is not None:
             excess = observed - expected
             relative = excess / expected if expected > 0 else None
-            if row.tariff_id and _nonnegative(row.unit_rate):
-                cost = max(_ZERO, excess) * row.unit_rate
+            if rate is not None:
+                cost = max(_ZERO, excess) * rate
         scored = {
             "day": day, "observed": observed, "expected": expected, "excess": excess, "relative": relative,
             "positive_residual_cost_rub": cost, "baseline_method": method,
+            "unit_rate": rate,
             "tariff_id": row.tariff_id if row is not None else None,
             "quality": row.quality if row is not None else None,
             "confidence": (("validated_historical" if method != "comparable_day_median" else "low")
@@ -298,14 +414,17 @@ def analyze_anomalies(
     if len(pending) >= policy.consecutive_days:
         episodes.append(_episode(pending, scope, end))
 
+    loss_categories = (
+        _resource_episodes(days, scope, end, policy, validation, peer_expectations or {},
+                           set(night_evidence_dates))
+        if isinstance(policy, ResourceAnomalyPolicy) else {"detected": episodes, "potential": [], "chronic": []}
+    )
     return {
+        "loss_categories": loss_categories,
         "model_version": MODEL_VERSION, "office_id": scope[0], "resource": scope[1], "unit": scope[2],
         "status": ("available" if model is not None else
                    "low_confidence" if any(day["expected"] is not None for day in days) else "unavailable"),
-        "policy": {"relative_threshold": policy.relative_threshold,
-                   "absolute_threshold": policy.absolute_threshold, "cost_threshold": policy.cost_threshold,
-                   "consecutive_days": policy.consecutive_days, "min_history": policy.min_history,
-                   "max_history_days": policy.max_history_days},
+        "policy": asdict(policy),
         "period": {"start": start, "end": end},
         "training": {
             "available_count": len(historical), "count": len(training_rows),
@@ -314,7 +433,7 @@ def analyze_anomalies(
             "basis": "temperature_segments" if fields == _ELECTRIC_FEATURES else "degree_days" if "hdd" in fields else "activity",
             "coefficients": model.coefficients() if model is not None else None,
         },
-        "validation": validation, "days": days, "warnings": warnings, "episodes": episodes,
+        "validation": validation, "days": days, "warnings": warnings, "episodes": loss_categories["detected"],
         "warm_open_day_diagnostic": ({
             "count": len(warm_residuals),
             "observed": sum((actual for actual, _ in warm_residuals), _ZERO),
