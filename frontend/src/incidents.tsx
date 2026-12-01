@@ -2,8 +2,10 @@ import { useEffect, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { DispatchLayout } from "./dispatch-layout";
+import { SearchableSelect } from "./entity-search";
+import { officeCalendarDate } from "./resource-periods";
 
-type Office = { id: string; name: string; region_id: string; timezone: string };
+type Office = { id: string; name: string; region_id: string; region_name: string; group_id?: string; timezone: string };
 type Observation = {
   id?: string;
   data: {
@@ -144,7 +146,7 @@ function IncidentCard({ incident, office, canCreate, selected, onSelect, onCreat
     <p className="incident-details">
       {incident.period_start} — {incident.period_end} (конец не включён) · {workStates[incident.work_status ?? ""] || "Выезд ещё не создан"}
     </p>
-    <p>{incident.safety_priority ? "Аварийный приоритет · " : ""}{incident.due_at ? `Срок: ${new Date(incident.due_at).toLocaleString("ru-RU")} · ` : ""}Исполнитель: {incident.assignee || "не назначен"}</p>
+    <p>{incident.safety_priority ? "Аварийный приоритет · " : ""}{incident.due_at ? `Срок: ${new Date(incident.due_at).toLocaleString("ru-RU", {timeZone: office?.timezone ?? "UTC"})} · ` : ""}Исполнитель: {incident.assignee || "не назначен"}</p>
     <div className="incident-observations"><details>
       <summary>Наблюдения и гипотезы ({incident.observations.length})</summary>
       <ul>{incident.observations.map(({ id, data }, index) => {
@@ -171,13 +173,14 @@ function Incidents() {
   const [selected, setSelected] = useState<string[]>([]);
   const [canCreate, setCanCreate] = useState(false);
   const [status, setStatus] = useState("Загрузка…");
-  const [tab, setTab] = useState<Tab>(focusedIncident ? "open" : "signals");
+  const [tab, setTab] = useState<Tab>("open");
   const [search, setSearch] = useState("");
   const [officeFilter, setOfficeFilter] = useState(focusedOffice ?? "");
   const [resource, setResource] = useState("electricity");
-  const [regionFilter, setRegionFilter] = useState("");
-  const [resourceFilter, setResourceFilter] = useState("");
-  const [priorityFilter, setPriorityFilter] = useState("");
+  const [regionFilter, setRegionFilter] = useState([...new Set(query.getAll("region").filter(Boolean))]);
+  const [groupFilter, setGroupFilter] = useState(query.get("group") ?? "");
+  const [resourceFilter, setResourceFilter] = useState(query.get("resource") ?? "");
+  const [priorityFilter, setPriorityFilter] = useState(query.get("priority") === "urgent" ? "urgent" : "");
   const [workStatusFilter, setWorkStatusFilter] = useState("");
   const [dueFilter, setDueFilter] = useState("");
   const [assigneeFilter, setAssigneeFilter] = useState("");
@@ -192,8 +195,7 @@ function Incidents() {
       try {
         await window.peiSession;
         setCanCreate(window.peiCan("operations.create"));
-        const scope = focusedOffice ? "?" + new URLSearchParams({ office_id: focusedOffice }) : "";
-        const list = await request<IncidentList>("/api/incidents" + scope);
+        const list = await request<IncidentList>("/api/incidents");
         const focus = list.incidents.find((incident) => incident.id === focusedIncident);
         if (focus && (focus.work_status === "verified" || focus.work_status === "cancelled")) setTab("closed");
         setStartOffice(focus?.office_id ?? focusedOffice ?? list.offices[0]?.id ?? "");
@@ -241,19 +243,26 @@ function Incidents() {
   }
 
   const offices = new Map(data.offices.map((office) => [office.id, office]));
+  const regionOptions = [...new Map(data.offices.map((office) => [office.region_id, office.region_name || office.region_id]))]
+    .sort((left, right) => left[1].localeCompare(right[1], "ru"));
+  const groupOptions = [...new Set(data.offices.filter((office) => !regionFilter.length || regionFilter.includes(office.region_id))
+    .flatMap((office) => office.group_id ? [office.group_id] : []))].sort();
+  const dueBoundary = dueFilter ? new Date(dueFilter + "T00:00:00").getTime() : null;
+  const dueOrder = (item: Incident) => item.due_at ? new Date(item.due_at).getTime() : Number.MAX_SAFE_INTEGER;
   const closed = (item: Incident) => item.work_status === "verified" || item.work_status === "cancelled";
   const counts = { open: data.incidents.filter((item) => !closed(item)).length, dispatch: data.incidents.filter((item) => item.dispatchable).length, closed: data.incidents.filter(closed).length };
   const visible = data.incidents.filter((item) => {
     const matchesTab = tab === "closed" ? closed(item) : tab === "dispatch" ? item.dispatchable : !closed(item);
     return matchesTab && (!officeFilter || item.office_id === officeFilter) &&
-      (!regionFilter || offices.get(item.office_id)?.region_id === regionFilter) &&
+      (!regionFilter.length || regionFilter.includes(offices.get(item.office_id)?.region_id ?? "")) &&
+      (!groupFilter || offices.get(item.office_id)?.group_id === groupFilter) &&
       (!resourceFilter || item.resource === resourceFilter) &&
       (!priorityFilter || (priorityFilter === "urgent") === item.safety_priority) &&
       (!workStatusFilter || (workStatusFilter === "no_work" ? !item.work_status : item.work_status === workStatusFilter)) &&
-      (!dueFilter || (item.due_at != null && item.due_at.slice(0, 10) <= dueFilter)) &&
+      (dueBoundary === null || (item.due_at != null && officeCalendarDate(offices.get(item.office_id)?.timezone ?? "UTC", new Date(item.due_at)).getTime() <= dueBoundary)) &&
       (!assigneeFilter || (assigneeFilter === "unassigned" ? !item.assignee : `assignee:${item.assignee}` === assigneeFilter)) &&
       `${item.id} ${item.title} ${item.office_id} ${offices.get(item.office_id)?.name ?? ""} ${item.assignee ?? ""}`.toLowerCase().includes(search.toLowerCase());
-  }).sort((a, b) => Number(b.safety_priority) - Number(a.safety_priority) || (a.due_at ?? "9999").localeCompare(b.due_at ?? "9999"));
+  }).sort((a, b) => Number(b.safety_priority) - Number(a.safety_priority) || dueOrder(a) - dueOrder(b));
 
   async function diagnose(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -287,7 +296,10 @@ function Incidents() {
       </label>
       {tab !== "signals" && <>
         <label className="field">Поиск по объекту, ID или исполнителю<input value={search} onChange={(event) => setSearch(event.target.value)} /></label>
-        <label className="field">Регион<select value={regionFilter} onChange={(event) => setRegionFilter(event.target.value)}><option value="">Все регионы</option>{[...new Set(data.offices.map((office) => office.region_id).filter(Boolean))].sort().map((region) => <option key={region} value={region}>{region}</option>)}</select></label>
+        <SearchableSelect label="Регионы" multiple value={regionFilter}
+          options={[{ value: "", label: "Все регионы" }, ...regionOptions.map(([value, label]) => ({ value, label }))]}
+          onChange={(values) => { setRegionFilter(values); setGroupFilter(""); }} />
+        <label className="field">Группа<select value={groupFilter} onChange={(event) => setGroupFilter(event.target.value)}><option value="">Все группы</option>{groupOptions.map((group) => <option key={group} value={group}>{group}</option>)}</select></label>
         <label className="field">Ресурс<select value={resourceFilter} onChange={(event) => setResourceFilter(event.target.value)}><option value="">Все ресурсы</option><option value="electricity">Электричество</option><option value="heat">Тепло</option><option value="water">Вода</option><option value="gas">Газ</option></select></label>
         <label className="field">Приоритет<select value={priorityFilter} onChange={(event) => setPriorityFilter(event.target.value)}><option value="">Все приоритеты</option><option value="urgent">Аварийный</option><option value="normal">Обычный</option></select></label>
         <label className="field">Статус работы<select value={workStatusFilter} onChange={(event) => setWorkStatusFilter(event.target.value)}><option value="">Все статусы</option><option value="no_work">Работа не создана</option>{Object.entries(workStates).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
@@ -318,7 +330,7 @@ function Incidents() {
     </section>}
     <p id="incidents-status" className="lab-status" role="status">{status}</p>
     {tab !== "signals" && <div id="incidents-list">
-      {!visible.length && <p>В этой очереди нет записей с выбранными фильтрами. <button className="button button-subtle" onClick={() => { setOfficeFilter(""); setSearch(""); setRegionFilter(""); setResourceFilter(""); setPriorityFilter(""); setWorkStatusFilter(""); setDueFilter(""); setAssigneeFilter(""); }}>Сбросить фильтры</button> <button className="button button-subtle" onClick={() => setTab("signals")}>Открыть сигналы</button></p>}
+      {!visible.length && <p>В этой очереди нет записей с выбранными фильтрами. <button className="button button-subtle" onClick={() => { setOfficeFilter(""); setSearch(""); setRegionFilter([]); setGroupFilter(""); setResourceFilter(""); setPriorityFilter(""); setWorkStatusFilter(""); setDueFilter(""); setAssigneeFilter(""); }}>Сбросить фильтры</button> <button className="button button-subtle" onClick={() => setTab("signals")}>Открыть сигналы</button></p>}
       {visible.map((incident) => <IncidentCard key={incident.id} incident={incident}
         office={offices.get(incident.office_id)} canCreate={canCreate} selected={selected.includes(incident.id)}
         onSelect={select} onCreate={update} onError={setStatus} />)}

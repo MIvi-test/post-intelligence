@@ -910,7 +910,9 @@ class WebDemo:
         raise LookupError("Формат выгрузки недоступен.")
 
     def operations_offices(self):
-        offices = [{key: row[key] for key in ("id", "name", "region_id", "timezone")}
+        regions = {row["id"]: row["name"] for row in archive_rows(self.archive, "regions")} if self.archive.has_table("regions") else {}
+        offices = [{**{key: row.get(key) for key in ("id", "name", "region_id", "group_id", "timezone")},
+                    "region_name": regions.get(row["region_id"], row["region_id"])}
                    for row in self._scoped_offices("operations.read")]
         return {"dataset_id": self.archive.manifest["dataset_id"], "offices": offices}
 

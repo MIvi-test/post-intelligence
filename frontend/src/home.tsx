@@ -20,7 +20,7 @@ type Report = Consumption & {
   source: { archive_start: string; archive_end_exclusive: string };
   archive_estimate?: Consumption & { source: "synthetic_monthly_charges" };
 };
-type Incident = { id: string; title: string; office_id: string; work_status: string | null; safety_priority?: boolean };
+type Incident = { id: string; title: string; office_id: string; resource: string; work_status: string | null; safety_priority?: boolean };
 type Resource = keyof typeof resources;
 type ResourceFilter = Resource | "all";
 type Amount = { amount_rub: string | null; known_rub: string | null; covered: number; eligible: number };
@@ -217,11 +217,19 @@ function Home() {
   const rangeCovered = lastArchive && range.end <= lastArchive;
   const summary = useData<Summary>(officeQuery.data && role ? "/api/home/summary?" + summaryQuery : "");
   const financial = useData<Finance>(rangeCovered && role ? "/api/financial?" + financeQuery : "");
-  const regionOfficeIds = office ? new Set([office.id]) : group ? new Set(filtered.map(item => item.id))
-    : regionIds.length ? new Set(accessibleOffices.filter(inRegion).map((item) => item.id)) : null;
+  const regionOfficeIds = scopeOffice ? new Set([scopeOffice.id])
+    : group || regionIds.length ? new Set(accessibleOffices.filter(item => inRegion(item) && (!group || item.group_id === group)).map(item => item.id))
+    : null;
   const active = incidents.data?.incidents.filter((item) =>
     item.work_status !== "verified" && item.work_status !== "cancelled" &&
+    (resource === "all" || resource === item.resource) &&
     (!regionOfficeIds || regionOfficeIds.has(item.office_id)));
+  const incidentScope = new URLSearchParams();
+  for (const id of regionIds) incidentScope.append("region", id);
+  if (group) incidentScope.set("group", group);
+  if (scopeOffice) incidentScope.set("office_id", scopeOffice.id);
+  if (resource !== "all") incidentScope.set("resource", resource);
+  const incidentUrl = "/incidents?" + incidentScope;
   const critical = active?.filter(item => item.safety_priority === true);
   const selected = critical?.[0] ?? active?.[0];
   const issue = selected && incidents.data?.offices.find((item) => item.id === selected.office_id);
@@ -327,8 +335,8 @@ function Home() {
       <Metric label="Полнота начислений" value={summary.data?.current.eligible ? `${summary.data.current.covered}/${summary.data.current.eligible}` : "Нет данных"}
         note="Строки по ОПС, ресурсам и полным месяцам" href={chargesUrl} busy={summary.busy} />
       <Metric label="Потенциал экономии" value="Рассчитать" note="Выберите бюджет и горизонт в портфеле" href="/savings-portfolio" />
-      <Metric label="Открытые инциденты" value={active?.length ?? "—"} note="Состояние сейчас" href="/incidents" busy={incidents.busy} />
-      <Metric label="Критические выезды" value={critical?.length ?? "—"} note="С приоритетом безопасности" href="/incidents" busy={incidents.busy} />
+      <Metric label="Открытые инциденты" value={active?.length ?? "—"} note="Состояние сейчас" href={incidentUrl} busy={incidents.busy} />
+      <Metric label="Критические выезды" value={critical?.length ?? "—"} note="С приоритетом безопасности" href={incidentUrl + (incidentScope.size ? "&" : "") + "priority=urgent"} busy={incidents.busy} />
       <Metric label="Просроченные работы" value={summary.data?.overdue_works ?? "—"} note="По текущим срокам" href={"/operations" + officeParams} busy={summary.busy}
         tone={summary.data?.overdue_works ? "danger" : undefined} />
     </section>
@@ -336,7 +344,7 @@ function Home() {
     <section className="card home-attention" aria-labelledby="home-attention-title">
       <div className="home-section-heading">
         <h2 id="home-attention-title">Требует внимания</h2>
-        <a className="button button-subtle" href="/incidents">Все инциденты</a>
+        <a className="button button-subtle" href={incidentUrl}>Все инциденты</a>
       </div>
       {incidents.error ? <LoadError text={"Не удалось загрузить инциденты. " + incidents.error} retry={incidents.retry} />
         : incidents.busy ? <p role="status">Загружаем открытые инциденты…</p>
