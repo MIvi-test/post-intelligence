@@ -216,7 +216,8 @@ const initialResource = query.get("resource") ?? "electricity";
 const defaults: Filters = { resource: Object.hasOwn(resources, initialResource) ? initialResource as Filters["resource"] : "electricity",
   start: query.get("start") ?? "", end: query.get("end") ?? "" };
 type Charge = { amount_rub: Value; known_rub: Value; covered: number; eligible: number };
-type ChargeReport = { current: Charge & { by_resource: Record<string, Charge> }; office_count: number };
+type LedgerCharge = Charge & { tax_basis_conflict: boolean };
+type ChargeReport = { working_current?: (LedgerCharge & {by_resource: Record<string, LedgerCharge>}) | null; current: Charge & { by_resource: Record<string, Charge> }; office_count: number };
 
 function App() {
   const [filters, setFilters] = useState(defaults);
@@ -344,6 +345,20 @@ function App() {
         {chargeReport.current.amount_rub == null && <p>Полный итог недоступен. Показаны доступные начисления.</p>}
         <div className="table-wrap"><table><thead><tr><th>Ресурс</th><th>Сумма по доступным данным</th><th>Покрытие</th></tr></thead>
           <tbody>{Object.entries(chargeReport.current.by_resource).map(([name, amount]) => <tr key={name}><th scope="row">{resources[name as Filters["resource"]]}</th><td>{display(amount.known_rub, money)}</td><td>{amount.covered}/{amount.eligible}</td></tr>)}</tbody>
+        </table></div>
+      </section>}
+      {!busy && view === "charges" && chargeReport?.working_current && <section className="card lab-card">
+        <h2>Начисления рабочих ОПС</h2>
+        <p>Переменная часть по подтверждённым показаниям и тарифам.</p>
+        <p>{display(chargeReport.working_current.known_rub, money)} · {chargeReport.working_current.covered}/{chargeReport.working_current.eligible} пар ОПС и ресурс</p>
+        {chargeReport.working_current.tax_basis_conflict && <p>Итог недоступен из-за разной основы НДС.</p>}
+        <div className="table-wrap"><table>
+          <thead><tr><th scope="col">Ресурс</th><th scope="col">Известная сумма</th><th scope="col">Покрытие</th></tr></thead>
+          <tbody>{Object.entries(chargeReport.working_current.by_resource).map(([name, amount]) => <tr key={name}>
+            <th scope="row">{resources[name as Filters["resource"]]}</th>
+            <td>{amount.tax_basis_conflict ? "Разная основа НДС" : display(amount.known_rub, money)}</td>
+            <td>{amount.covered}/{amount.eligible}</td>
+          </tr>)}</tbody>
         </table></div>
       </section>}
       {!busy && view !== "charges" && report && (

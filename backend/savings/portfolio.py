@@ -6,7 +6,8 @@ from ortools.sat.python import cp_model
 
 
 MODEL_VERSION = "savings-portfolio/1"
-MAX_ITEMS = 12
+SMALL_ENUM_LIMIT = 12
+MAX_ITEMS = 200
 CENT = Decimal("0.01")
 
 
@@ -44,6 +45,37 @@ def _conflicts(items):
     return len({item["overlap_key"] for item in items}) != len(items)
 
 
+def _optimize_large(model, choices, optional, fixed, budget, months):
+    costs = [int(validate_amount(row["capex_rub"]) * 100) for row in optional]
+    gains = []
+    for row, cost in zip(optional, costs):
+        annual = Decimal(str(row["annual_net_savings_rub"]))
+        if (not annual.is_finite() or abs(annual) > 1_000_000_000
+                or annual != annual.quantize(CENT)):
+            raise ValueError("Экономия мероприятия должна быть указана с точностью до копеек.")
+        gains.append(int(annual * 100) * months - cost * 12)
+    fixed_cost, fixed_annual = _totals(fixed)
+    model.add(sum(cost * choice for cost, choice in zip(costs, choices)) <= int((budget - fixed_cost) * 100))
+    model.maximize(sum(gain * choice for gain, choice in zip(gains, choices)))
+    for choice in choices:
+        model.add_hint(choice, 0)
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = 3
+    solver.parameters.num_search_workers = 1
+    status = solver.solve(model)
+    if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE, cp_model.UNKNOWN):
+        raise RuntimeError("Не удалось решить задачу подбора портфеля.")
+    proven = status == cp_model.OPTIMAL
+    selected = fixed
+    if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        selected += tuple(row for row, choice in zip(optional, choices) if solver.value(choice))
+    # CP-SAT objective is in kopecks multiplied by 12, so no fractional-month rounding.
+    bound = (Decimal(str(solver.best_objective_bound)) if status != cp_model.UNKNOWN
+             else Decimal(sum(max(0, gain) for gain in gains)))
+    return selected, {"optimal": proven, "upper_bound_rub": fixed_annual * months / 12 - fixed_cost + bound / 1200,
+                      "solver_seconds": solver.wall_time}
+
+
 def plan_portfolio(candidates, payload):
     """Compare independent measures with savings net of CAPEX over the horizon."""
     budget = validate_amount(payload.get("budget_rub"))
@@ -69,6 +101,7 @@ def plan_portfolio(candidates, payload):
         warnings.append("Выбранные меры пересекаются по ОПС и ресурсу. Учитывайте их совместным расчётом.")
 
     checked = 0
+    optimization = None
     selected = ()
     if not warnings:
         optional = tuple(records[item_id] for item_id in sorted(considered - fixed_ids))
@@ -85,36 +118,40 @@ def plan_portfolio(candidates, payload):
             if len(variables) > 1:
                 model.add_at_most_one(variables)
 
-        class Selection(cp_model.CpSolverSolutionCallback):
-            def __init__(self):
-                super().__init__()
-                self.best = None
-                self.tie_break = None
-                self.items = ()
+        if len(optional) > SMALL_ENUM_LIMIT:
+            selected, optimization = _optimize_large(model, choices, optional, fixed, budget, months)
+            checked = None
+        else:
+            class Selection(cp_model.CpSolverSolutionCallback):
+                def __init__(self):
+                    super().__init__()
+                    self.best = None
+                    self.tie_break = None
+                    self.items = ()
 
-            def on_solution_callback(self):
-                indexes = tuple(index for index, choice in enumerate(choices) if self.value(choice))
-                items = fixed + tuple(optional[index] for index in indexes)
-                cost, annual = _totals(items)
-                if cost > budget:
-                    return
-                # Keep money and recurring fractions in Decimal; CP-SAT only enumerates
-                # compatible sets. The final key reproduces combinations() order exactly.
-                score = (annual * months - cost * 12, -cost)
-                tie_break = (len(indexes), indexes)
-                if self.best is None or score > self.best or (score == self.best and tie_break < self.tie_break):
-                    self.best, self.tie_break, self.items = score, tie_break, items
+                def on_solution_callback(self):
+                    indexes = tuple(index for index, choice in enumerate(choices) if self.value(choice))
+                    items = fixed + tuple(optional[index] for index in indexes)
+                    cost, annual = _totals(items)
+                    if cost > budget:
+                        return
+                    # Keep money and recurring fractions in Decimal; CP-SAT only enumerates
+                    # compatible sets. The final key reproduces combinations() order exactly.
+                    score = (annual * months - cost * 12, -cost)
+                    tie_break = (len(indexes), indexes)
+                    if self.best is None or score > self.best or (score == self.best and tie_break < self.tie_break):
+                        self.best, self.tie_break, self.items = score, tie_break, items
 
-        solver = cp_model.CpSolver()
-        solver.parameters.enumerate_all_solutions = True
-        solver.parameters.num_search_workers = 1
-        solutions = Selection()
-        status = solver.solve(model, solutions)
-        if status != cp_model.OPTIMAL:
-            raise RuntimeError("Не удалось полностью рассмотреть варианты портфеля.")
-        selected = solutions.items
-        # The public counter historically includes even overlapping and over-budget sets.
-        checked = 1 << len(optional)
+            solver = cp_model.CpSolver()
+            solver.parameters.enumerate_all_solutions = True
+            solver.parameters.num_search_workers = 1
+            solutions = Selection()
+            status = solver.solve(model, solutions)
+            if status != cp_model.OPTIMAL:
+                raise RuntimeError("Не удалось полностью рассмотреть варианты портфеля.")
+            selected = solutions.items
+            # The public counter historically includes even overlapping and over-budget sets.
+            checked = 1 << len(optional)
 
     selected_ids = {item["id"] for item in selected}
     selected_keys = {item["overlap_key"] for item in selected}
@@ -132,18 +169,20 @@ def plan_portfolio(candidates, payload):
             reason = "Пересекается с выбранной мерой по ОПС и ресурсу."
         elif item["capex_rub"] > remaining:
             reason = "Не помещается в остаток бюджета выбранного плана."
+        elif optimization and not optimization["optimal"]:
+            reason = "Не вошло в найденный план за отведённое время."
         else:
             reason = "Не улучшает чистый эффект выбранного плана."
         excluded.append({"id": item_id, "office_id": item["office_id"], "title": item["title"], "reason": reason})
 
     return {
-        "status": "infeasible" if warnings else "succeeded", "mode": mode, "model_version": MODEL_VERSION,
+        "status": "infeasible" if warnings else "feasible" if optimization and not optimization["optimal"] else "succeeded", "mode": mode, "model_version": MODEL_VERSION,
         "budget_rub": budget, "horizon_months": months, "capex_rub": capex if not warnings else None,
         "remaining_budget_rub": remaining if not warnings else None,
         "annual_net_savings_rub": annual if not warnings else None,
         "horizon_net_effect_rub": annual * months / 12 - capex if not warnings else None,
         "payback_months": capex * 12 / annual if annual > 0 else None,
         "selected": [{**item, "required": item["id"] in required} for item in selected],
-        "excluded": excluded, "warnings": warnings, "checked_combinations": checked,
+        "excluded": excluded, "warnings": warnings, "checked_combinations": checked, "optimization": optimization,
         "inputs": {"candidates": candidates, "candidate_ids": sorted(considered), "required_ids": sorted(required)},
     }

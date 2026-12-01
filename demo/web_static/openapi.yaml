@@ -2102,7 +2102,7 @@ paths:
         '200':
           description: Успешный ответ
           content:
-            application/json: {schema: {type: object, properties: {status: {type: string, enum: [succeeded, infeasible]},
+            application/json: {schema: {type: object, properties: {status: {type: string, enum: [succeeded, feasible, infeasible]},
                   selected: {type: array, items: {type: object}}, excluded: {type: array, items: {type: object}}, warnings: {
                     type: array, items: {type: string}}}}}
         '400': {$ref: '#/components/responses/BadRequest'}
@@ -2583,7 +2583,7 @@ components:
       type: object
       properties:
         pilot: {type: string, const: veliky-novgorod}
-        csv: {type: string, description: CSV в UTF-8 до 256 КиБ и 1000 строк.}
+        csv: {type: string, description: CSV в UTF-8 до 512 КиБ и 1200 строк.}
         source: {$ref: '#/components/schemas/GeographySource'}
         token: {type: string, pattern: '^[a-f0-9]{64}$'}
       oneOf:
