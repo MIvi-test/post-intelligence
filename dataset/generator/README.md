@@ -12,6 +12,10 @@
 
 Из корня репозитория:
 
+Одна команда для изолированного Compose-проекта — `./scripts/run_v2_demo.sh`.
+Можно указать сервисы, например `./scripts/run_v2_demo.sh web caddy`.
+Если нужен ручной запуск по шагам:
+
 ```sh
 python3 -B -m dataset.generator
 python3 -B -m scripts.validate_v2_archive dataset/pei-demo-2026q3-v2.zip
