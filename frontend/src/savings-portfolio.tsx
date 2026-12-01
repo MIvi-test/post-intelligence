@@ -308,7 +308,7 @@ function App() {
                 <label className="field">ОПС<select name="office_id" required>{options.offices.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
                 <label className="field">Ресурс<select name="resource">{Object.entries(resources).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select></label>
                 <label className="field">Вложения, ₽<input name="capex_rub" type="number" min="0" max="1000000000" step="0.01" required /></label>
-                <label className="field">Чистая экономия, ₽/год<input name="annual_net_savings_rub" type="number" min="0" max="1000000000" step="0.01" required /></label>
+                <label className="field">Чистая экономия, ₽/год<input name="annual_net_savings_rub" type="number" min="-1000000000" max="1000000000" step="0.01" required /><small>Отрицательное значение означает дополнительные расходы.</small></label>
                 <button className="button button-subtle" disabled={busy}>Сохранить мероприятие</button>
               </form></details>}
             <form onSubmit={submit}>

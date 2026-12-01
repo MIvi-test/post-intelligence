@@ -40,7 +40,7 @@ from demo.operations import SCHEDULED, TRANSITIONS, OperationsStore
 from demo.receipt_comparison import ReceiptComparisons
 from demo.road_routing import RoadRouting
 from demo.savings_portfolio_data import archive_portfolio_candidates, portfolio_evidence
-from demo.portfolio_import import import_measures, install_portfolio_columns
+from demo.portfolio_import import amount as portfolio_amount, import_measures, install_portfolio_columns
 from demo.savings_verification import SavingsVerification
 from demo.simulation_history import SimulationHistory
 from demo.simulation_office import OfficeSimulation, replay_office_run
@@ -631,7 +631,7 @@ class WebDemo:
                 VALUES (%s,%s,%s,%s,%s,%s) RETURNING 'user-' || id AS id,
                 office_id,title,resource,capex_rub,annual_net_savings_rub""",
                 (self._simulation_owner(), office, title.strip(), resource,
-                 validate_amount(payload.get("capex_rub")), validate_amount(payload.get("annual_net_savings_rub")))).fetchone()
+                 validate_amount(payload.get("capex_rub")), portfolio_amount(str(payload.get("annual_net_savings_rub")), signed=True))).fetchone()
 
     def preview_portfolio_import(self, payload):
         self._require("registry.update")
