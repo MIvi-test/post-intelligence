@@ -16,7 +16,8 @@ const fieldLabels = {
   code: "Код ОПС", name: "Название", region_id: "Регион", group_id: "Группа", type: "Тип",
   status: "Статус", address_label: "Адрес", area_m2: "Общая площадь", heated_area_m2: "Отапливаемая площадь",
   lat: "Широта", lon: "Долгота", floors: "Этажей", timezone: "Часовой пояс", schedule: "График работы",
-  responsible_role: "Роль ответственного", heating_type: "Тип отопления",
+  responsible_name: "ФИО ответственного", responsible_role: "Роль ответственного",
+  responsible_login: "Учётная запись ответственного", heating_type: "Тип отопления",
 };
 const pageSize = 20;
 const initial = new URLSearchParams(window.location.search).get("id");
@@ -458,6 +459,14 @@ function setEditor(office) {
   editing = office ? "update" : "create";
   const form = el("office-form");
   form.reset();
+  const responsible = form.elements.namedItem("responsible_login");
+  responsible.disabled = !office;
+  responsible.replaceChildren(new Option("Без учётной записи", ""));
+  if (office) {
+    const candidates = new Set(selected?.responsible_candidates ?? []);
+    if (office.responsible_login) candidates.add(office.responsible_login);
+    for (const login of candidates) addOption(responsible, login, login);
+  }
   const defaults = { region_id: "R01", timezone: "Europe/Moscow", status: "active", type: "urban_medium" };
   for (const key of Object.keys(fieldLabels)) {
     const value = office?.[key] ?? (key === "type" ? office?.kind : undefined) ?? (!office ? defaults[key] : "");

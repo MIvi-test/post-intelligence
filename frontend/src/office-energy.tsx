@@ -1,3 +1,4 @@
+import { useRegistryLabels } from "./registry-labels";
 import React, { useEffect, useRef, useState } from "react";
 import { displayCalendarDate } from "./resource-periods";
 import { createRoot } from "react-dom/client";
@@ -5,7 +6,7 @@ import { createRoot } from "react-dom/client";
 const params = new URLSearchParams(location.search);
 const officeId = params.get("office_id");
 const api = "/api/office-energy";
-const resources: Record<string, string> = {
+const defaultResources: Record<string, string> = {
   electricity: "Электричество",
   heat: "Тепло",
   water: "Вода",
@@ -166,16 +167,18 @@ function formValues(data: FormData): Record<string, FormDataEntryValue> {
   });
   return result;
 }
-function meterName(m: Meter) {
-  return `${resources[m.resource] || m.resource} · ${m.serial} · ${units[m.unit] || m.unit}${m.removed_at ? " · снят" : ""}`;
+function meterName(m: Meter, labels: Record<string, string>) {
+  return `${labels[m.resource] || m.resource} · ${m.serial} · ${units[m.unit] || m.unit}${m.removed_at ? " · снят" : ""}`;
 }
 function ResourceSelect({
   name,
+  labels,
   values,
   value,
   onChange,
 }: {
   name: string;
+  labels: Record<string, string>;
   values: string[];
   value?: string;
   onChange?: (value: string) => void;
@@ -187,9 +190,9 @@ function ResourceSelect({
       value={value}
       onChange={onChange ? (e) => onChange(e.target.value) : undefined}
     >
-      {values.map((v) => (
+      {[...Object.keys(labels).filter((code) => values.includes(code)), ...values.filter((code) => !Object.hasOwn(labels, code))].map((v) => (
         <option key={v} value={v}>
-          {resources[v] || v}
+          {labels[v] || v}
         </option>
       ))}
     </select>
@@ -197,10 +200,12 @@ function ResourceSelect({
 }
 function MeterSelect({
   meters,
+  labels,
   value,
   onChange,
 }: {
   meters: Meter[];
+  labels: Record<string, string>;
   value?: string;
   onChange?: (value: string) => void;
 }) {
@@ -213,7 +218,7 @@ function MeterSelect({
     >
       {meters.map((m) => (
         <option key={m.id} value={m.id}>
-          {meterName(m)}
+          {meterName(m, labels)}
         </option>
       ))}
     </select>
@@ -286,6 +291,7 @@ function Form({
   );
 }
 function App() {
+  const resources = useRegistryLabels("resource_names", defaultResources);
   const [ledger, setLedger] = useState<Ledger | null>(null),
     [message, setMessage] = useState(""),
     [batch, setBatch] = useState<Batch | null>(null),
@@ -535,7 +541,7 @@ function App() {
           >
             <label className="field">
               Ресурс
-              <ResourceSelect name="resource" values={available} />
+              <ResourceSelect labels={resources} name="resource" values={available} />
             </label>
             <label className="field">
               Серийный номер
@@ -567,6 +573,7 @@ function App() {
             <label className="field">
               Действующий счётчик
               <MeterSelect
+                labels={resources}
                 meters={ledger.meters.filter((m) => !m.removed_at)}
               />
             </label>
@@ -585,7 +592,7 @@ function App() {
           <Form onSubmit={(d) => submit("tariff", d, "Новый тариф сохранён.")}>
             <label className="field">
               Ресурс
-              <ResourceSelect name="resource" values={configured} />
+              <ResourceSelect labels={resources} name="resource" values={configured} />
             </label>
             <TariffFields />
             <div>
@@ -603,7 +610,7 @@ function App() {
             <ul>
               {ledger.meters.map((m) => (
                 <li key={m.id}>
-                  {meterName(m)} · {m.id}
+                  {meterName(m, resources)} · {m.id}
                 </li>
               ))}
             </ul>
@@ -644,6 +651,7 @@ function App() {
                   <label className="field">
                     Счётчик
                     <MeterSelect
+                      labels={resources}
                       meters={ledger.meters}
                       value={meterId}
                       onChange={(v) => {
@@ -935,6 +943,7 @@ function App() {
                   <label className="field">
                     Ресурс
                     <ResourceSelect
+                      labels={resources}
                       name="resource"
                       values={receiptResources}
                       value={receipt.resource}

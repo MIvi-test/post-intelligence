@@ -149,7 +149,8 @@ function WorkDetails({ id, title, loading, children }: {
   </details>;
 }
 
-export function WorkCard({ work, zone, mutate, onComplete }: {
+export function WorkCard({ work, zone, mutate, onComplete, labels = workTypes }: {
+  labels?: Record<string, string>;
   work: Work;
   zone: string;
   mutate: Mutation;
@@ -162,7 +163,7 @@ export function WorkCard({ work, zone, mutate, onComplete }: {
   return <article className="operations-work" id={`work-${work.id}`} tabIndex={-1}>
     <div className="operations-work-content">
       <h4 className="operations-summary">{work.title}</h4>
-      <p className="operations-hint">{[workTypes[work.work_type] || work.work_type, start, due && `Срок: ${due}`, work.assignee].filter(Boolean).join(" · ")}</p>
+      <p className="operations-hint">{[labels[work.work_type] || work.work_type, start, due && `Срок: ${due}`, work.assignee].filter(Boolean).join(" · ")}</p>
       {work.description && <p className="operations-work-description">{work.description}</p>}
     </div>
     <div className="operations-work-states">

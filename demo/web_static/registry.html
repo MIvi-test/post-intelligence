@@ -160,7 +160,9 @@
               <label class="field">Этажей<input name="floors" type="number" step="1" min="1"></label>
               <label class="field">Часовой пояс (поиск по IANA или городу)<input name="timezone" required maxlength="64" list="known-timezones"><datalist id="known-timezones"></datalist></label>
               <input name="schedule" type="hidden">
-              <label class="field">Роль ответственного<input name="responsible_role" maxlength="100"></label>
+              <label class="field">ФИО ответственного<input name="responsible_name" maxlength="180"></label>
+              <label class="field">Роль ответственного<input name="responsible_role" maxlength="120"></label>
+              <label class="field">Учётная запись ответственного<select name="responsible_login"></select></label>
               <label class="field">Тип отопления<input name="heating_type" maxlength="80" list="known-heating"><datalist id="known-heating"></datalist></label>
             </div>
             <fieldset>

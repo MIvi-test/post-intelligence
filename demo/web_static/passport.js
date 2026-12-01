@@ -31,7 +31,7 @@ async function loadPassport() {
   el("passport-registry").href = "/registry?" + new URLSearchParams({ id: office.id });
   const fields = [
     ["Код ОПС", office.code], ["Адрес", office.address_label], ["График", office.schedule],
-    ["Часовой пояс", office.timezone], ["Ответственный", office.responsible_role],
+    ["Часовой пояс", office.timezone], ["Ответственный", [office.responsible_name, office.responsible_login, office.responsible_role].filter(Boolean).join(" · ")],
   ];
   el("passport-fields").replaceChildren(...fields.flatMap(([title, value]) =>
     [element("dt", title), element("dd", value || "—")]));

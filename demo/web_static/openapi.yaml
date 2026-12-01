@@ -2964,6 +2964,8 @@ components:
         source_url: {type: string, description: HTTPS-ссылка на источник данных карточки}
         schedule: {type: string}
         responsible_role: {type: string}
+        responsible_name: {type: string, maxLength: 180}
+        responsible_login: {type: string, description: Логин ответственного из текущего ОПС или региона.}
         heating_type: {type: string}
         area_m2: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
         heated_area_m2: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
@@ -2985,6 +2987,10 @@ components:
       properties:
         office: {$ref: '#/components/schemas/Office'}
         history: {type: array, items: {type: object}}
+        responsible_candidates:
+          type: array
+          items: {type: string}
+          description: Учётные записи в области отделения или региона, доступны редактору карточки.
       required:
         - office
         - history
@@ -3029,6 +3035,7 @@ components:
         weekly_schedule: {$ref: '#/components/schemas/OfficeWeeklySchedule'}
         schedule_exceptions: {type: array, items: {$ref: '#/components/schemas/OfficeScheduleException'}}
         responsible_role: {type: string}
+        responsible_name: {type: string, maxLength: 180}
         heating_type: {type: string}
         area_m2: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
         heated_area_m2: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
@@ -3068,6 +3075,8 @@ components:
         weekly_schedule: {$ref: '#/components/schemas/OfficeWeeklySchedule'}
         schedule_exceptions: {type: array, items: {$ref: '#/components/schemas/OfficeScheduleException'}}
         responsible_role: {type: string}
+        responsible_name: {type: string, maxLength: 180}
+        responsible_login: {type: string, description: Логин ответственного или пустая строка для удаления привязки.}
         heating_type: {type: string}
         area_m2: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
         heated_area_m2: {anyOf: [{type: string}, {type: number}, {type: 'null'}]}
@@ -3171,7 +3180,7 @@ components:
       properties:
         id: {type: string}
         office_id: {type: string}
-        work_type: {type: string, enum: [cleaning, maintenance, verification, repair, inspection, diagnosis, modernization]}
+        work_type: {type: string, description: Код вида работы из справочника work_types.}
         title: {type: string}
         description: {anyOf: [{type: string}, {type: 'null'}]}
         asset_id: {anyOf: [{type: string}, {type: 'null'}]}
@@ -3209,7 +3218,7 @@ components:
       properties:
         request_id: {type: string, format: uuid, description: Ключ безопасного повтора создания у того же пользователя.}
         office_id: {type: string}
-        work_type: {type: string, enum: [cleaning, maintenance, verification, repair, inspection, diagnosis, modernization]}
+        work_type: {type: string, description: Код вида работы из справочника work_types.}
         title: {type: string}
         description: {anyOf: [{type: string}, {type: 'null'}]}
         asset_id: {anyOf: [{type: string}, {type: 'null'}]}
@@ -3248,7 +3257,7 @@ components:
       type: object
       properties:
         office_id: {type: string}
-        work_type: {type: string, enum: [cleaning, maintenance, verification, repair, inspection, diagnosis, modernization]}
+        work_type: {type: string, description: Код вида работы из справочника work_types.}
         title: {type: string}
         description: {anyOf: [{type: string}, {type: 'null'}]}
         asset_id: {anyOf: [{type: string}, {type: 'null'}]}

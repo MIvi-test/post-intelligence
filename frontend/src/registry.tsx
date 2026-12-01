@@ -1,3 +1,4 @@
+import { useRegistryLabels } from "./registry-labels";
 import React, { useEffect, useRef, useState } from "react";
 import { displayCalendarDate, previousCalendarPeriod } from "./resource-periods";
 import { createRoot } from "react-dom/client";
@@ -36,6 +37,8 @@ type Office = {
   weekly_schedule?: Interval[][] | null;
   schedule_exceptions?: Exception[];
   responsible_role?: string;
+  responsible_name?: string;
+  responsible_login?: string;
   heating_type?: string;
   lat?: number | null;
   lon?: number | null;
@@ -66,7 +69,7 @@ type Config = {
     option_order?: string[];
   }[];
 };
-type Detail = { office: Office; history: Office[]; photo_id: string | null };
+type Detail = { office: Office; history: Office[]; photo_id: string | null; responsible_candidates: string[] };
 const regions: Record<string, string> = {
   R01: "Московская область",
   R02: "Ленинградская область",
@@ -149,6 +152,8 @@ const fields: Record<string, string> = {
   timezone: "Часовой пояс",
   schedule: "График работы",
   responsible_role: "Роль ответственного",
+  responsible_name: "ФИО ответственного",
+  responsible_login: "Учётная запись ответственного",
   heating_type: "Тип отопления",
   lat: "Широта",
   lon: "Долгота",
@@ -172,7 +177,7 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
     );
   return data as T;
 }
-const comparisonResources = { electricity: "Электричество", heat: "Тепло", water: "Вода", gas: "Газ" };
+const defaultComparisonResources = { electricity: "Электричество", heat: "Тепло", water: "Вода", gas: "Газ" };
 const comparisonUnits: Record<string, string> = { kWh: "кВт·ч", Gcal: "Гкал", m3: "м³" };
 const comparisonNumber = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 4 });
 
@@ -190,6 +195,7 @@ type ComparisonResult = {
 };
 
 function OfficeComparison({ initialOffice }: { initialOffice?: string }) {
+  const comparisonResources = useRegistryLabels("resource_names", defaultComparisonResources);
   const [offices, setOffices] = useState<{ id: string; name: string; code: string }[]>([]);
   const [first, setFirst] = useState(initialOffice ?? "");
   const [second, setSecond] = useState("");
@@ -435,7 +441,7 @@ function assetDate(value: string | null) {
   return Number.isNaN(parsed.getTime()) ? value : assetDateFormat.format(parsed);
 }
 
-function PassportAssets({ office }: { office: Office }) {
+function PassportAssets({ office, names }: { office: Office; names: Record<string, string> }) {
   const [assets, setAssets] = useState<Asset[]>();
   const [failure, setFailure] = useState("");
   useEffect(() => {
@@ -457,7 +463,7 @@ function PassportAssets({ office }: { office: Office }) {
       <thead><tr>{["Тип", "Количество", "Установлено", "Срок службы, лет", "Состояние", "Критичность",
         "Последнее ТО", "Следующее ТО", "Замена"].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
       <tbody>{assets.map(item => <tr key={item.id}>
-        <th scope="row">{assetNames[item.type] ?? item.type}</th>
+        <th scope="row">{names[item.type] ?? item.type}</th>
         <td>{item.quantity ?? "—"}</td><td>{assetDate(item.installed_at)}</td><td>{item.life_years ?? "—"}</td>
         <td>{item.status ? assetStatus[item.status] ?? item.status : "—"}</td>
         <td>{assetCriticality[item.criticality] ?? (item.criticality || "—")}</td>
@@ -737,6 +743,7 @@ function App() {
         return { ...next, lat: original ? String(editedOffice.lat ?? "") : "",
           lon: original ? String(editedOffice.lon ?? "") : "",
           ...(key === "region_id" ? { group_id: original ? editedOffice.group_id ?? "" : "",
+            responsible_login: value === editedOffice?.region_id ? editedOffice.responsible_login ?? "" : "",
             ...(mode === "create" ? {timezone: config.regions.find((entry) => entry.id === value)?.timezone ?? legacyRegionTimezones[value] ?? current.timezone} : {}) } : {}) };
       });
       return;
@@ -852,8 +859,11 @@ function App() {
       .map((group) => [group.id, archiveGroups[group.id]])),
     ...configuredGroups,
   };
+  const equipmentNames = { ...assetNames, ...config.dictionaries.find((entry) => entry.key === "equipment_types")?.options };
+  const responsibleCandidates = editedOffice?.region_id === form.region_id ? selected?.responsible_candidates ?? [] : [];
   const selectOptions: Record<string, Record<string, string>> = {
     region_id: regionLabels, status: statuses, type: officeKinds, group_id: formGroups,
+    responsible_login: Object.fromEntries(responsibleCandidates.map((login) => [login, login])),
   };
   const cardValue = (key: string, row: Office) =>
     key === "group_id" && row.group_id ? groupLabels[row.group_id] ?? row.group_id
@@ -1226,7 +1236,7 @@ function App() {
               {passportSection === "meters" && (!office.dataset_id && office.status !== "archived"
                 ? <a className="button button-subtle" href={`/office-energy?${officeQuery}#meter-configuration`}>Открыть приборы и тарифы</a>
                 : <p>Рабочий журнал приборов и тарифов для этой карточки отсутствует.</p>)}
-              {passportSection === "assets" && <PassportAssets key={office.id} office={office} />}
+              {passportSection === "assets" && <PassportAssets key={office.id} office={office} names={equipmentNames} />}
               {passportSection === "operations" && <div className="registry-passport-links">
                 <a className="button button-subtle" href={`/operations?${officeQuery}`}>Календарь работ ОПС</a>
                 <a className="button button-subtle" href={`/incidents?${officeQuery}`}>Инциденты ОПС</a>
@@ -1309,18 +1319,19 @@ function App() {
           {mode && (
             <form onSubmit={save}>
               <div className="registry-edit-grid">
-                {Object.entries(fields).filter(([key]) => key !== "schedule").map(([key, label]) => (
+                {Object.entries(fields).filter(([key]) => key !== "schedule" && (key !== "responsible_login" || mode === "update")).map(([key, label]) => (
                   key === "timezone" ? <SearchableSelect key={key} label={label}
                     value={form.timezone} options={timezoneOptions} placeholder="Город, UTC-смещение или код IANA"
                     onChange={(value) => changeField(key, value)} /> : <label className="field" key={key}>
                     {label}
                     {selectOptions[key] ? (
                       <select
-                        required={key !== "group_id"}
+                        required={key !== "group_id" && key !== "responsible_login"}
                         value={form[key] || ""}
                         onChange={(e) => changeField(key, e.target.value)}
                       >
                         {key === "group_id" && <option value="">Без группы</option>}
+                        {key === "responsible_login" && <option value="">Без учётной записи</option>}
                         {form[key] && !selectOptions[key][form[key]] &&
                           <option value={form[key]}>{groupLabels[form[key]] ?? form[key]}</option>}
                         {Object.entries(selectOptions[key]).map(([k, v]) => (

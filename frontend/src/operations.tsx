@@ -5,6 +5,7 @@ import {
   RequestError, addDays, formFields, frequencies, localTime, messageOf, periodDates, request, statusNames, workTypes,
 } from "./operations-api";
 import { Badge, WorkCard, type Mutation } from "./operations-work";
+import { useRegistryLabels } from "./registry-labels";
 import { SearchableSelect } from "./entity-search";
 
 const moscow = "Europe/Moscow";
@@ -22,13 +23,13 @@ type Calendar = { works: Work[]; templates: Template[]; zone: string; status: st
 type FocusTarget = { id: string; open?: boolean };
 type Editor = { start: string; recommendation?: string; portfolioTitle?: string; portfolioContext?: string };
 
-function WorkType({ initial = "cleaning" }: { initial?: string }) {
+function WorkType({ initial = "cleaning", labels }: { initial?: string; labels: Record<string, string> }) {
   return <label className="field">Вид работы<select name="work_type" defaultValue={initial} required>
-    {Object.entries(workTypes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+    {Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
   </select></label>;
 }
 
-function WorkEditor({ editor, office, mutate, close }: { editor: Editor; office: string; mutate: Mutation; close: () => void }) {
+function WorkEditor({ editor, office, mutate, close, labels }: { labels: Record<string, string>; editor: Editor; office: string; mutate: Mutation; close: () => void }) {
   const title = useRef<HTMLHeadingElement>(null);
   const requestId = useRef<string>();
   const submitting = useRef(false);
@@ -55,7 +56,7 @@ function WorkEditor({ editor, office, mutate, close }: { editor: Editor; office:
     <form id="work-form" onSubmit={(event) => void submit(event)}>
       <fieldset disabled={busy} className="operations-editor-fields">
       <div className="operations-form-grid">
-        <WorkType initial={editor.portfolioTitle ? "modernization" : editor.recommendation ? "diagnosis" : "cleaning"} />
+        <WorkType labels={labels} initial={editor.portfolioTitle ? "modernization" : editor.recommendation ? "diagnosis" : "cleaning"} />
         <label className="field">Название<input name="title" maxLength={160} required defaultValue={editor.portfolioTitle ?? (editor.recommendation ? "Проверить ночную нагрузку" : "")} /></label>
         <label className="field">Начало<input name="planned_at" type="datetime-local" required defaultValue={editor.start + "T09:00"} /></label>
         <label className="field">Срок выполнения<input name="due_at" type="datetime-local" required defaultValue={editor.start + "T10:00"} /></label>
@@ -77,7 +78,8 @@ type GenerationPreview = {
   works: { title: string; planned_day: string; planned_at: string; due_at: string; template_id: string }[];
 };
 
-function Templates({ templates, placeholder, office, start, end, zone, mutate, generate }: {
+function Templates({ templates, placeholder, office, start, end, zone, mutate, generate, labels }: {
+  labels: Record<string, string>;
   templates: Template[];
   placeholder: string;
   office: string;
@@ -135,7 +137,7 @@ function Templates({ templates, placeholder, office, start, end, zone, mutate, g
     <ul id="templates-list" className="operations-template-list">{templates.map((template) => <li key={template.id}>
       <strong>{template.title}</strong>
       <p className="operations-hint">{[
-        workTypes[template.work_type] || template.work_type,
+        labels[template.work_type] || template.work_type,
         frequencies[template.frequency] || template.frequency,
         template.time_of_day.slice(0, 5),
         `${template.duration_minutes} мин`,
@@ -159,7 +161,7 @@ function Templates({ templates, placeholder, office, start, end, zone, mutate, g
     {canTemplate && <details ref={details} className="operations-add-template">
       <summary>Добавить шаблон</summary>
       <form id="template-form" onSubmit={(event) => void submit(event)}>
-        <WorkType />
+        <WorkType labels={labels} />
         <label className="field">Название<input name="title" maxLength={160} required /></label>
         <div className="operations-form-grid">
           <label className="field">Первая дата<input name="starts_on" type="date" defaultValue={start} required /></label>
@@ -216,7 +218,8 @@ function Inbox({ notices, zone, error, openWork, markRead }: {
 
 type WorkView = "calendar" | "list" | "templates" | "acceptance" | "effect";
 
-function WorkListing({ calendar, busy, placeholder, mutate, onComplete, view, offices }: {
+function WorkListing({ calendar, busy, placeholder, mutate, onComplete, view, offices, labels }: {
+  labels: Record<string, string>;
   calendar?: Calendar;
   busy: boolean;
   placeholder: string;
@@ -269,12 +272,13 @@ function WorkListing({ calendar, busy, placeholder, mutate, onComplete, view, of
     <div id="work-days" aria-busy={busy}>{Array.from(grouped).sort(([a], [b]) => a.localeCompare(b)).map(([day, items]) =>
       <section className="operations-day" id={`work-day-${day}`} key={day}>
         <h3>{dateHeading.format(new Date(day + "T12:00:00Z"))}</h3>
-        {items.map((work) => <div key={`${work.id}:${work.version}`}><p className="operations-hint">{offices.find((office) => office.id === work.office_id)?.name ?? work.office_id}</p><WorkCard work={work} zone={offices.find((office) => office.id === work.office_id)?.timezone ?? calendar?.zone ?? moscow} mutate={mutate} onComplete={onComplete} /></div>)}
+        {items.map((work) => <div key={`${work.id}:${work.version}`}><p className="operations-hint">{offices.find((office) => office.id === work.office_id)?.name ?? work.office_id}</p><WorkCard labels={labels} work={work} zone={offices.find((office) => office.id === work.office_id)?.timezone ?? calendar?.zone ?? moscow} mutate={mutate} onComplete={onComplete} /></div>)}
       </section>)}</div>
   </section>;
 }
 
 function Operations() {
+  const labels = useRegistryLabels("work_types", workTypes);
   const [offices, setOffices] = useState<Office[]>();
   const [filters, setFilters] = useState(initialFilters);
   const filterValue = useRef(initialFilters);
@@ -529,10 +533,10 @@ function Operations() {
       </div>
     </section>
     <p className="operations-message" id="operations-message" role="status" hidden={!message} data-error={message?.error}>{message?.text}</p>
-    {editor && <WorkEditor editor={editor} office={office_id} mutate={mutate} close={closeEditor} />}
+    {editor && <WorkEditor labels={labels} editor={editor} office={office_id} mutate={mutate} close={closeEditor} />}
     <nav className="operations-periods" aria-label="Разделы работ">{([["calendar", "Календарь"], ["list", "Список"], ["templates", "Повторяющиеся"], ["acceptance", "Ожидают приёмки"], ["effect", "Проверка эффекта"]] as [WorkView, string][]).map(([key, label]) => <button key={key} type="button" className="button button-subtle" aria-pressed={view === key} onClick={() => setView(key)}>{label}</button>)}</nav>
-    {view === "templates" ? office_id ? <Templates key={JSON.stringify([office_id, start, end])} templates={calendar?.templates ?? []} placeholder={templatePlaceholder} office={office_id} start={start} end={end} zone={office?.timezone ?? moscow} mutate={mutate} generate={generate} /> : <p>Выберите отделение, чтобы открыть его шаблоны.</p> :
-      <WorkListing calendar={calendar} busy={loading} placeholder={workPlaceholder} mutate={mutate} onComplete={complete} view={view} offices={offices ?? []} />}
+    {view === "templates" ? office_id ? <Templates labels={labels} key={JSON.stringify([office_id, start, end])} templates={calendar?.templates ?? []} placeholder={templatePlaceholder} office={office_id} start={start} end={end} zone={office?.timezone ?? moscow} mutate={mutate} generate={generate} /> : <p>Выберите отделение, чтобы открыть его шаблоны.</p> :
+      <WorkListing labels={labels} calendar={calendar} busy={loading} placeholder={workPlaceholder} mutate={mutate} onComplete={complete} view={view} offices={offices ?? []} />}
   </div>;
 }
 
