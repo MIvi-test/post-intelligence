@@ -607,6 +607,7 @@ function App() {
                       <th scope="col">Вложения, ₽</th>
                       <th scope="col">Чистая экономия, ₽/год</th>
                       <th scope="col">Статус</th>
+                      <th scope="col">Действие</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -618,11 +619,15 @@ function App() {
                           <td>{display(item.capex_rub)}</td>
                           <td>{display(item.annual_net_savings_rub)}</td>
                           <td>{item.required ? "Обязательное" : "Выбрано"}</td>
+                          <td><a href={`/operations?${new URLSearchParams({ office_id: item.office_id,
+                            portfolio_title: item.title,
+                            portfolio_context: `Мера портфеля ${item.id}; ресурс: ${resources[item.resource] ?? item.resource}; вложения: ${display(item.capex_rub)} ₽; ожидаемая чистая экономия: ${display(item.annual_net_savings_rub)} ₽/год (оценка).`,
+                          })}`}>Подготовить работу</a></td>
                         </tr>
                       ))
                     ) : (
                       <tr>
-                        <td colSpan={5}>Нет выбранных мероприятий.</td>
+                        <td colSpan={6}>Нет выбранных мероприятий.</td>
                       </tr>
                     )}
                   </tbody>

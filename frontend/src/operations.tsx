@@ -14,11 +14,13 @@ const linkedOffice = query.get("office_id");
 const linkedWork = query.get("work_id");
 const linkedDay = query.get("planned_day") ?? "";
 const recommendation = query.get("recommendation");
+const portfolioTitle = query.get("portfolio_title")?.trim();
+const portfolioContext = query.get("portfolio_context")?.trim();
 const dateHeading = new Intl.DateTimeFormat("ru-RU", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
 
 type Calendar = { works: Work[]; templates: Template[]; zone: string; status: string; start: string; end: string };
 type FocusTarget = { id: string; open?: boolean };
-type Editor = { start: string; recommendation?: string };
+type Editor = { start: string; recommendation?: string; portfolioTitle?: string; portfolioContext?: string };
 
 function WorkType({ initial = "cleaning" }: { initial?: string }) {
   return <label className="field">Вид работы<select name="work_type" defaultValue={initial} required>
@@ -46,12 +48,12 @@ function WorkEditor({ editor, office, mutate, close }: { editor: Editor; office:
     <h2 ref={title} id="editor-title" tabIndex={-1}>Новая работа</h2>
     <form id="work-form" onSubmit={(event) => void submit(event)}>
       <div className="operations-form-grid">
-        <WorkType initial={editor.recommendation ? "diagnosis" : "cleaning"} />
-        <label className="field">Название<input name="title" maxLength={160} required defaultValue={editor.recommendation ? "Проверить ночную нагрузку" : ""} /></label>
+        <WorkType initial={editor.portfolioTitle ? "modernization" : editor.recommendation ? "diagnosis" : "cleaning"} />
+        <label className="field">Название<input name="title" maxLength={160} required defaultValue={editor.portfolioTitle ?? (editor.recommendation ? "Проверить ночную нагрузку" : "")} /></label>
         <label className="field">Начало<input name="planned_at" type="datetime-local" required defaultValue={editor.start + "T09:00"} /></label>
         <label className="field">Срок выполнения<input name="due_at" type="datetime-local" required defaultValue={editor.start + "T10:00"} /></label>
         <label className="field">Исполнитель<input name="assignee" maxLength={120} /></label>
-        <label className="field">Описание<input name="description" maxLength={400} defaultValue={editor.recommendation ? `Рекомендация: ${editor.recommendation}` : ""} /></label>
+        <label className="field">Описание<input name="description" maxLength={400} defaultValue={editor.portfolioContext ?? (editor.recommendation ? `Рекомендация: ${editor.recommendation}` : "")} /></label>
       </div>
       <div className="operations-actions">
         <button className="button button-subtle" id="cancel-work" type="button" onClick={close}>Отмена</button>
@@ -367,8 +369,9 @@ function Operations() {
       const selection = { office_id: selected?.id ?? "", status: "", ...dates };
       change(selection);
       await refresh(selection, selected?.timezone, linked && linkedWork ? { id: linkedWork, open: true } : undefined);
-      if (linkedOffice === filterValue.current.office_id && recommendation && window.peiCan("operations.create")) {
-        setEditor({ start: filterValue.current.start, recommendation: recommendation.slice(0, 350) });
+      if (linkedOffice === filterValue.current.office_id && (portfolioTitle || recommendation) && window.peiCan("operations.create")) {
+        setEditor({ start: filterValue.current.start, recommendation: recommendation?.slice(0, 350),
+          portfolioTitle: portfolioTitle?.slice(0, 160), portfolioContext: portfolioContext?.slice(0, 400) });
       }
     }
 
