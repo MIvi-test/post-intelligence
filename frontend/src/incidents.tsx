@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { DispatchLayout } from "./dispatch-layout";
 
-type Office = { id: string; name: string; timezone: string };
+type Office = { id: string; name: string; region_id: string; timezone: string };
 type Observation = {
   id?: string;
   data: {
@@ -175,6 +175,12 @@ function Incidents() {
   const [search, setSearch] = useState("");
   const [officeFilter, setOfficeFilter] = useState(focusedOffice ?? "");
   const [resource, setResource] = useState("electricity");
+  const [regionFilter, setRegionFilter] = useState("");
+  const [resourceFilter, setResourceFilter] = useState("");
+  const [priorityFilter, setPriorityFilter] = useState("");
+  const [workStatusFilter, setWorkStatusFilter] = useState("");
+  const [dueFilter, setDueFilter] = useState("");
+  const [assigneeFilter, setAssigneeFilter] = useState("");
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [signals, setSignals] = useState<Signal[] | null>(null);
@@ -240,6 +246,12 @@ function Incidents() {
   const visible = data.incidents.filter((item) => {
     const matchesTab = tab === "closed" ? closed(item) : tab === "dispatch" ? item.dispatchable : !closed(item);
     return matchesTab && (!officeFilter || item.office_id === officeFilter) &&
+      (!regionFilter || offices.get(item.office_id)?.region_id === regionFilter) &&
+      (!resourceFilter || item.resource === resourceFilter) &&
+      (!priorityFilter || (priorityFilter === "urgent") === item.safety_priority) &&
+      (!workStatusFilter || (workStatusFilter === "no_work" ? !item.work_status : item.work_status === workStatusFilter)) &&
+      (!dueFilter || (item.due_at != null && item.due_at.slice(0, 10) <= dueFilter)) &&
+      (!assigneeFilter || (assigneeFilter === "unassigned" ? !item.assignee : `assignee:${item.assignee}` === assigneeFilter)) &&
       `${item.id} ${item.title} ${item.office_id} ${offices.get(item.office_id)?.name ?? ""} ${item.assignee ?? ""}`.toLowerCase().includes(search.toLowerCase());
   }).sort((a, b) => Number(b.safety_priority) - Number(a.safety_priority) || (a.due_at ?? "9999").localeCompare(b.due_at ?? "9999"));
 
@@ -273,7 +285,15 @@ function Incidents() {
           <option value="">Все доступные отделения</option>{data.offices.map((office) => <option key={office.id} value={office.id}>{office.name}</option>)}
         </select>
       </label>
-      {tab !== "signals" && <label className="field">Поиск по объекту, ID или исполнителю<input value={search} onChange={(event) => setSearch(event.target.value)} /></label>}
+      {tab !== "signals" && <>
+        <label className="field">Поиск по объекту, ID или исполнителю<input value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+        <label className="field">Регион<select value={regionFilter} onChange={(event) => setRegionFilter(event.target.value)}><option value="">Все регионы</option>{[...new Set(data.offices.map((office) => office.region_id).filter(Boolean))].sort().map((region) => <option key={region} value={region}>{region}</option>)}</select></label>
+        <label className="field">Ресурс<select value={resourceFilter} onChange={(event) => setResourceFilter(event.target.value)}><option value="">Все ресурсы</option><option value="electricity">Электричество</option><option value="heat">Тепло</option><option value="water">Вода</option><option value="gas">Газ</option></select></label>
+        <label className="field">Приоритет<select value={priorityFilter} onChange={(event) => setPriorityFilter(event.target.value)}><option value="">Все приоритеты</option><option value="urgent">Аварийный</option><option value="normal">Обычный</option></select></label>
+        <label className="field">Статус работы<select value={workStatusFilter} onChange={(event) => setWorkStatusFilter(event.target.value)}><option value="">Все статусы</option><option value="no_work">Работа не создана</option>{Object.entries(workStates).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+        <label className="field">Срок до включительно<input type="date" value={dueFilter} onChange={(event) => setDueFilter(event.target.value)} /></label>
+        <label className="field">Исполнитель<select value={assigneeFilter} onChange={(event) => setAssigneeFilter(event.target.value)}><option value="">Все исполнители</option><option value="unassigned">Не назначен</option>{[...new Set(data.incidents.map((item) => item.assignee).filter((value): value is string => Boolean(value)))].sort().map((value) => <option key={value} value={`assignee:${value}`}>{value}</option>)}</select></label>
+      </>}
       {tab === "signals" && <form className="lab-form" onSubmit={diagnose}>
         <label className="field">Ресурс<select disabled={busy} value={resource} onChange={(event) => { setResource(event.target.value); setSignals(null); setSignalStatus("Рассчитайте диагностику для выбранного ресурса."); }}><option value="electricity">Электричество</option><option value="heat">Тепло</option><option value="water">Вода</option><option value="gas">Газ</option></select></label>
         <label className="field">Начало<input disabled={busy} type="date" value={start} onChange={(event) => { setStart(event.target.value); setSignals(null); setSignalStatus("Рассчитайте диагностику для выбранного периода."); }} required /></label>
@@ -298,7 +318,7 @@ function Incidents() {
     </section>}
     <p id="incidents-status" className="lab-status" role="status">{status}</p>
     {tab !== "signals" && <div id="incidents-list">
-      {!visible.length && <p>В этой очереди нет записей с выбранными фильтрами. <button className="button button-subtle" onClick={() => { setOfficeFilter(""); setSearch(""); }}>Сбросить фильтры</button> <button className="button button-subtle" onClick={() => setTab("signals")}>Открыть сигналы</button></p>}
+      {!visible.length && <p>В этой очереди нет записей с выбранными фильтрами. <button className="button button-subtle" onClick={() => { setOfficeFilter(""); setSearch(""); setRegionFilter(""); setResourceFilter(""); setPriorityFilter(""); setWorkStatusFilter(""); setDueFilter(""); setAssigneeFilter(""); }}>Сбросить фильтры</button> <button className="button button-subtle" onClick={() => setTab("signals")}>Открыть сигналы</button></p>}
       {visible.map((incident) => <IncidentCard key={incident.id} incident={incident}
         office={offices.get(incident.office_id)} canCreate={canCreate} selected={selected.includes(incident.id)}
         onSelect={select} onCreate={update} onError={setStatus} />)}
