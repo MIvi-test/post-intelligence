@@ -131,6 +131,7 @@ export function InfrastructureGeography({
           key={`${resetKey}:${mapAttempt}`}
           offices={points}
           viewportOffices={offices}
+          modelCoordinates={scope === "archive"}
           active={active}
           selected={selected}
           route={route}

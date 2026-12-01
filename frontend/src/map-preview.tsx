@@ -61,7 +61,10 @@ export function OfficeMapPreview({ officeId, office }: { officeId: string; offic
     {!visible ? null : !office && loaded?.error ? <p role="status">{loaded.error}</p> : !preview ? <p role="status">Загружаем отделение…</p>
       : preview.lat == null || preview.lon == null ? <p>У отделения нет координат.</p> : <>
         {preview.dataset_id && <p>Модельные координаты демоархива.</p>}
-        <LoadableGeographicMap offices={[{ ...preview, lat: Number(preview.lat), lon: Number(preview.lon) }]} />
+        <LoadableGeographicMap
+          offices={[{ ...preview, lat: Number(preview.lat), lon: Number(preview.lon) }]}
+          modelCoordinates={Boolean(preview.dataset_id)}
+        />
         <p><a href={url}>Открыть карту инфраструктуры</a></p>
       </>}
   </details>;

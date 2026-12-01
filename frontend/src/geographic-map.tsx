@@ -11,7 +11,7 @@ import { emptyGeometry, geographicStyle, mapDataUrl } from "./geographic-style";
 
 setWorkerUrl(workerUrl);
 const protocol = new Protocol();
-for (const archive of ["world.pmtiles", "novgorod.pmtiles"]) {
+for (const archive of ["world.pmtiles", "russia.pmtiles", "novgorod.pmtiles"]) {
   // Keep successful responses reusable without caching failed requests across retries.
   protocol.add(new PMTiles(mapDataUrl(archive), new ResolvedValueCache()));
 }
@@ -29,9 +29,13 @@ export type GeographicOffice = {
   href?: string;
   value?: number;
 };
+type GeographicRegion = GeographicOffice & { count: number };
 type MapProps = {
   offices: GeographicOffice[];
+  regions?: GeographicRegion[];
   viewportOffices?: GeographicOffice[];
+  heatPoints?: GeographicOffice[];
+  modelCoordinates?: boolean;
   active?: string;
   selected?: string[];
   route?: Coordinates[];
@@ -46,6 +50,9 @@ type MapProps = {
 };
 
 const cityCenter: Coordinates = [31.282, 58.523];
+const networkCenter: Coordinates = [62, 57];
+const noPoints: GeographicOffice[] = [];
+const noRegions: GeographicRegion[] = [];
 const noSelection: string[] = [];
 const color = "#166e71";
 const rootTheme = () => document.documentElement.dataset.theme === "dark";
@@ -55,7 +62,7 @@ const valid = ([lon, lat]: Coordinates) => Number.isFinite(lon) && Number.isFini
 const inCity = ({ lng, lat }: { lng: number; lat: number }) =>
   lng >= 31.211 && lng <= 31.355 && lat >= 58.477 && lat <= 58.597;
 
-function collection(points: GeographicOffice[], properties: (point: GeographicOffice) => GeoJSON.GeoJsonProperties): GeoJSON.FeatureCollection {
+function collection<T extends GeographicOffice>(points: T[], properties: (point: T) => GeoJSON.GeoJsonProperties): GeoJSON.FeatureCollection {
   return {
     type: "FeatureCollection",
     features: points.filter((point) => valid(coordinate(point))).map((point) => ({
@@ -66,17 +73,17 @@ function collection(points: GeographicOffice[], properties: (point: GeographicOf
   };
 }
 
-function fit(map: Map, positions: Coordinates[]) {
+function fit(map: Map, positions: Coordinates[], maxZoom: number, modelCoordinates: boolean) {
   if (!positions.length) {
-    map.jumpTo({ center: cityCenter, zoom: 12 });
+    map.jumpTo(modelCoordinates ? { center: networkCenter, zoom: 3 } : { center: cityCenter, zoom: 12 });
     return;
   }
   const bounds = new LngLatBounds();
   for (const point of positions) bounds.extend(point);
   if (bounds.getWest() === bounds.getEast() && bounds.getSouth() === bounds.getNorth()) {
-    map.jumpTo({ center: bounds.getCenter(), zoom: 16 });
+    map.jumpTo({ center: bounds.getCenter(), zoom: modelCoordinates ? maxZoom : 16 });
   } else {
-    map.fitBounds(bounds, { padding: 45, maxZoom: 15, duration: 0 });
+    map.fitBounds(bounds, { padding: modelCoordinates ? 58 : 45, maxZoom, duration: 0 });
   }
 }
 
@@ -102,11 +109,13 @@ function popupContent(point: GeographicOffice) {
 }
 
 export function GeographicMap({
-  offices, viewportOffices = offices, active, selected = noSelection, route, showRoute = true, showOffices = true, showHeat = false,
+  offices, regions = noRegions, viewportOffices = regions.length ? regions : offices, heatPoints = offices, modelCoordinates = false,
+  active, selected = noSelection, route, showRoute = true, showOffices = true, showHeat = false,
   overlays, onChoose, onUnavailable, onCoverageError, fullscreen = true,
 }: MapProps) {
   const frame = useRef<HTMLDivElement>(null);
   const container = useRef<HTMLDivElement>(null);
+  const startsWithModel = useRef(modelCoordinates);
   const mapRef = useRef<Map>();
   const popupRef = useRef<Popup>();
   const clicked = useRef<string>();
@@ -127,6 +136,7 @@ export function GeographicMap({
   current.current = { onChoose, onUnavailable, onCoverageError, officeLookup, crewLookup };
   const viewKey = JSON.stringify(viewportOffices.map(coordinate).filter(valid));
   const routeKey = JSON.stringify(route?.length && route.length > 1 && route.every(valid) ? route : []);
+  const maxFitZoom = modelCoordinates ? regions.length ? 7 : 10 : 15;
 
   useEffect(() => {
     const theme = new MutationObserver(() => setDark(rootTheme()));
@@ -145,7 +155,8 @@ export function GeographicMap({
       map = new Map({
         container: container.current,
         style: geographicStyle(rootTheme()),
-        center: cityCenter, zoom: 12, minZoom: 1, maxZoom: 20,
+        center: startsWithModel.current ? networkCenter : cityCenter, zoom: startsWithModel.current ? 3 : 12,
+        minZoom: 1, maxZoom: 20,
         maxPitch: 0, renderWorldCopies: false, cooperativeGestures: true, attributionControl: false,
         locale: {
           "NavigationControl.ZoomIn": "Приблизить",
@@ -188,6 +199,8 @@ export function GeographicMap({
         const message = "Городские тайлы Новгорода недоступны. Проверьте файл novgorod.pmtiles и поддержку HTTP Range.";
         setCoverageError(message);
         current.current.onCoverageError?.(message);
+      } else if (source === "russia" || detail.includes("/russia.pmtiles")) {
+        setCoverageError("Региональная подложка недоступна. Показаны обзорные границы и данные отделений.");
       } else if (detail.includes(".pbf")) {
         setCoverageError("Не удалось загрузить локальные подписи карты.");
       }
@@ -197,7 +210,7 @@ export function GeographicMap({
       setOutside(map.getZoom() >= 11 && !inCity(map.getCenter()));
     };
     map.on("moveend", checkCoverage);
-    const clickable = ["office-clusters", "office-points", "crew-points", "selection"];
+    const clickable = ["office-clusters", "office-points", "crew-points", "selection", "network-regions", "network-region-name"];
     map.on("mouseenter", clickable, () => { map.getCanvas().style.cursor = "pointer"; });
     map.on("mouseleave", clickable, () => { map.getCanvas().style.cursor = ""; });
     map.on("click", clickable, (event: MapLayerMouseEvent) => {
@@ -205,11 +218,16 @@ export function GeographicMap({
       if (!feature || feature.geometry.type !== "Point") return;
       const location = feature.geometry.coordinates as Coordinates;
       const props = feature.properties;
-      if (feature.layer.id === "office-clusters") {
-        const source = map.getSource<GeoJSONSource>("offices");
+      if (props.cluster_id != null) {
+        const source = map.getSource<GeoJSONSource>(feature.source);
         void source?.getClusterExpansionZoom(Number(props.cluster_id)).then((zoom) => {
           if (mapRef.current === map) map.easeTo({ center: location, zoom });
         }).catch(() => undefined);
+        return;
+      }
+      if (feature.source === "network-regions") {
+        popup.remove();
+        current.current.onChoose?.(props.region_id);
         return;
       }
       const isCrew = feature.layer.id === "crew-points";
@@ -246,8 +264,10 @@ export function GeographicMap({
     const map = mapRef.current;
     if (!ready || !map) return;
     const positions = JSON.parse(routeKey) as Coordinates[];
-    if (positions.length || !focusKey) fit(map, positions.length ? positions : JSON.parse(viewKey) as Coordinates[]);
-  }, [ready, viewKey, routeKey, focusKey]);
+    if (positions.length || !focusKey) {
+      fit(map, positions.length ? positions : JSON.parse(viewKey) as Coordinates[], maxFitZoom, modelCoordinates);
+    }
+  }, [ready, viewKey, routeKey, focusKey, maxFitZoom, modelCoordinates]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -270,16 +290,27 @@ export function GeographicMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!ready || !map) return;
-    const points = showOffices ? offices : [];
+    const points = showOffices ? offices : noPoints;
     map.getSource<GeoJSONSource>("offices")?.setData(collection(points, (point) => ({
       office_id: point.id, color: point.color ?? color,
     })));
+  }, [ready, offices, showOffices]);
+
+  useEffect(() => {
+    if (ready) mapRef.current?.getSource<GeoJSONSource>("network-regions")?.setData(collection(regions, (point) => ({
+      region_id: point.id, name: point.name, count: point.count, color: point.color ?? color,
+    })));
+  }, [ready, regions]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
     map.getSource<GeoJSONSource>("heat")?.setData(collection(
-      showHeat ? offices.filter(({ value }) => Number.isFinite(value) && Number(value) > 0) : [],
+      showHeat ? heatPoints.filter(({ value }) => Number.isFinite(value) && Number(value) > 0) : noPoints,
       (point) => ({ weight: Math.min(1, Number(point.value)) }),
     ));
     map.setLayoutProperty("loss-heat", "visibility", showHeat ? "visible" : "none");
-  }, [ready, offices, showOffices, showHeat]);
+  }, [ready, heatPoints, showHeat]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -303,20 +334,22 @@ export function GeographicMap({
     if (active && recentClick === active) return;
     popupRef.current?.remove();
     if (!focusKey || routeKey !== "[]") return;
-    map.jumpTo({ center: JSON.parse(focusKey) as Coordinates, zoom: Math.max(map.getZoom(), 16) });
-  }, [ready, active, focusKey, routeKey]);
+    const zoom = modelCoordinates ? Math.min(11, Math.max(map.getZoom(), 9)) : Math.max(map.getZoom(), 16);
+    map.jumpTo({ center: JSON.parse(focusKey) as Coordinates, zoom });
+  }, [ready, active, focusKey, routeKey, modelCoordinates]);
 
   useEffect(() => {
     const map = mapRef.current;
     if (!ready || !map) return;
-    map.setMaxPitch(buildings3d ? 60 : 0);
-    map.setPitch(buildings3d ? 48 : 0);
-    map.setLayoutProperty("buildings-3d", "visibility", buildings3d ? "visible" : "none");
-  }, [ready, buildings3d]);
+    const enabled = buildings3d && !modelCoordinates;
+    map.setMaxPitch(enabled ? 60 : 0);
+    map.setPitch(enabled ? 48 : 0);
+    map.setLayoutProperty("buildings-3d", "visibility", enabled ? "visible" : "none");
+  }, [ready, buildings3d, modelCoordinates]);
 
   return <div ref={frame} className="geographic-map-frame">
     <div ref={container} className="geographic-map" role="region" aria-label="Географическая карта" hidden={Boolean(failure)} />
-    {ready && !failure && <div className="geographic-tools">
+    {ready && !failure && !modelCoordinates && <div className="geographic-tools">
       <button type="button" className="button button-subtle" aria-pressed={buildings3d}
         onClick={() => {
           const map = mapRef.current;
