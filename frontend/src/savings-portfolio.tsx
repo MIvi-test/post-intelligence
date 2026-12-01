@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { PortfolioImport } from "./portfolio-import";
@@ -75,6 +75,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 const scenario = new URLSearchParams(location.search);
+const MAX_SELECTED = 200;
 
 function App() {
   const [options, setOptions] = useState<Options>();
@@ -93,6 +94,8 @@ function App() {
   const [status, setStatus] = useState("Загружается каталог мероприятий…");
   const [busy, setBusy] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [refreshingCatalog, setRefreshingCatalog] = useState(false);
+  const catalogVersion = useRef(0);
   const officeNames = new Map(options?.offices.map((office) => [office.id, `${office.name} ${office.code}`]) ?? []);
   const search = catalogSearch.trim().toLocaleLowerCase("ru-RU");
   const visibleCandidates = options?.candidates.filter((item) =>
@@ -117,7 +120,7 @@ function App() {
         ).map((office) => office.id));
         const scopedCandidates = data.candidates.filter((item) => scope.has(item.office_id) && (!resource || item.resource === resource));
         setIncluded(
-          scopedCandidates.slice(0, 200).map((item) => item.id),
+          scopedCandidates.slice(0, MAX_SELECTED).map((item) => item.id),
         );
         setStatus(`Каталог загружен · Набор данных ${data.dataset_id}${scopedCandidates.length > 200 ? ` · Для расчёта выбраны первые 200 из ${scopedCandidates.length} мероприятий; уточните выбор.` : ""}`);
       })
@@ -148,6 +151,7 @@ function App() {
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
+    const version = catalogVersion.current;
     setBusy(true);
     setResult(undefined);
     setStatus("Идёт расчёт…");
@@ -163,10 +167,12 @@ function App() {
           required_ids: required,
         }),
       });
-      setResult(data);
-      setStatus("Расчёт завершён.");
+      if (version === catalogVersion.current) {
+        setResult(data);
+        setStatus("Расчёт завершён.");
+      }
     } catch (error) {
-      setStatus(
+      if (version === catalogVersion.current) setStatus(
         error instanceof Error
           ? error.message
           : "Не удалось получить результат.",
@@ -257,7 +263,16 @@ function App() {
             <span className="source-pill">Демонстрационные данные</span>
           </section>
           <section className="card lab-card">
-            {options && <PortfolioImport datasetId={options.dataset_id} offices={options.offices} onComplete={() => { void request<Options>("/api/demo/savings-portfolio/options").then(data => {setOptions(data); setResult(undefined); setStatus("Каталог обновлён после импорта.");}); }} />}
+            {options && <PortfolioImport datasetId={options.dataset_id} offices={options.offices} onComplete={() => {
+              catalogVersion.current += 1;
+              setRefreshingCatalog(true);
+              setResult(undefined);
+              setStatus("Обновляем каталог после импорта…");
+              void request<Options>("/api/demo/savings-portfolio/options").then(data => {
+                setOptions(data);
+                setStatus("Каталог обновлён. Новые мероприятия добавлены в каталог; отметьте нужные для расчёта.");
+              }).catch(() => setStatus("Импорт сохранён, но обновить каталог не удалось. Обновите страницу.")).finally(() => setRefreshingCatalog(false));
+            }} />}
             <h2>Параметры портфеля</h2>
             <p className="lab-details">
               Оптимизация выбирает набор с максимальной экономией за горизонт за
@@ -279,8 +294,8 @@ function App() {
                   });
                   setResult(undefined);
                   setOptions({...options, candidates: [...options.candidates, saved]});
-                  setIncluded(current => current.length < 200 ? [...current, saved.id] : current);
-                  setStatus("Мероприятие сохранено в вашем каталоге."); form.reset();
+                  setIncluded(current => current.length < MAX_SELECTED ? [...current, saved.id] : current);
+                  setStatus(included.length < MAX_SELECTED ? "Мероприятие сохранено и выбрано для расчёта." : "Мероприятие сохранено. Чтобы добавить его в расчёт, сначала снимите выбор с другой позиции: предел — 200."); form.reset();
                 } catch (error) {
                   setStatus(error instanceof Error ? error.message : "Не удалось сохранить мероприятие.");
                 } finally { setBusy(false); }
@@ -359,7 +374,7 @@ function App() {
                   </label>
                   <button type="button" className="button button-subtle" onClick={() => { setCatalogSearch(""); setCatalogResource(""); }}>Сбросить фильтры</button>
                 </div>
-                {options && <p role="status">Показано {visibleCandidates.length} из {options.candidates.length}. Выбрано для расчёта: {included.length}, включая скрытые фильтром.</p>}
+                {options && <p role="status">Показано {visibleCandidates.length} из {options.candidates.length}. Выбрано для расчёта: {included.length} из {MAX_SELECTED} возможных, включая скрытые фильтром.</p>}
                 <div
                   className="table-wrap lab-table"
                   tabIndex={0}
@@ -391,6 +406,8 @@ function App() {
                                 type="checkbox"
                                 aria-label={`Учитывать — ${item.title}, ${item.office_id}`}
                                 checked={included.includes(item.id)}
+                                disabled={!included.includes(item.id) && included.length >= MAX_SELECTED}
+                                title={!included.includes(item.id) && included.length >= MAX_SELECTED ? "Снимите выбор с другой позиции: предел — 200" : undefined}
                                 onChange={(e) =>
                                   include(item.id, e.target.checked)
                                 }
@@ -430,7 +447,7 @@ function App() {
                   <button
                     className="button button-primary"
                     type="submit"
-                    disabled={!options?.candidates.length}
+                    disabled={!options?.candidates.length || refreshingCatalog}
                   >
                     Рассчитать портфель
                   </button>
