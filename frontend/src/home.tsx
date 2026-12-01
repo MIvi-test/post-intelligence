@@ -24,7 +24,7 @@ type Incident = { id: string; title: string; office_id: string; work_status: str
 type Resource = keyof typeof resources;
 type ResourceFilter = Resource | "all";
 type Amount = { amount_rub: string | null; known_rub: string | null; covered: number; eligible: number };
-type Summary = { office_count: number; archive_office_count: number; overdue_works: number; current: Amount; reference: Amount };
+type Summary = { office_count: number; archive_office_count: number; overdue_works: number; current: Amount; reference: Amount; working_current?: (Amount & {tax_basis_conflict: boolean}) | null };
 type Finance = { summary: { model_cost_rub: string | null; model_cost_known_rub: string | null; comparable_days: number; eligible_days: number;
   assessed_savings_rub: string | null; assessed_savings_known_rub: string | null; assessed_works: number } };
 type Preset = CalendarPreset | "archive";
@@ -311,6 +311,11 @@ function Home() {
       {!aggregated && <Metric label="Изменение расхода" value={relative == null ? "Нет сравнения" : `${Number(relative) > 0 ? "+" : ""}${numbers.format(Number(relative) * 100)} %`}
         note={relative == null ? "К тому же периоду прошлого года" : `${Number(relative) > 0 ? "Рост расхода" : Number(relative) < 0 ? "Снижение расхода" : "Без изменения"}${estimate ? " · модельные данные" : ""}`}
         tone={!estimate && relative ? Number(relative) > 0 ? "danger" : "success" : undefined} href={resourceUrl} busy={report.busy} />}
+      {summary.data?.working_current && <Metric label="Начисления рабочих ОПС"
+        value={summary.data.working_current.known_rub == null ? "Нет оценки" : money.format(Number(summary.data.working_current.known_rub))}
+        note={summary.data.working_current.tax_basis_conflict ? "Разная основа НДС" :
+          `${summary.data.working_current.amount_rub == null ? "Известная сумма · " : ""}${summary.data.working_current.covered}/${summary.data.working_current.eligible} пар ОПС и ресурс · переменная часть`}
+        href={scopeOffice && !office ? "/office-energy" + officeParams : "/registry"} busy={summary.busy} />}
       <Metric label="Избыточные расходы" value={episodeCost == null ? "Нет оценки" : money.format(Number(episodeCost))}
         note={`${resource === "all" ? "Электричество · " : ""}${financialSummary ? `${financialSummary.model_cost_rub == null ? "Частичная оценка · " : ""}${financialSummary.comparable_days}/${financialSummary.eligible_days} дней` : financial.error || "По эпизодам архива"}`}
         href={financeUrl} busy={financial.busy} />

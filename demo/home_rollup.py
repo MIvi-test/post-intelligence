@@ -40,3 +40,37 @@ def charge_rollup(archive, office_ids, resources, start, end):
                                  sum(name == resource for _, name in expected) * len(months))
                 for resource in sorted(resources)
             }}
+
+
+def working_charges(store, offices, resources, start, end):
+    """Report working ledger charges separately from synthetic archive amounts."""
+    from demo.office_energy import period_date
+    from backend.resources.service import charge_snapshot
+
+    if not offices:
+        return None
+    covered = eligible = 0
+    known = Decimal(0)
+    tax_bases = set()
+    for office in offices:
+        left, right = (period_date(day.isoformat(), office) for day in (start, end))
+        active = {entry.meter.resource for entry in store.meters(office["id"])
+                  if entry.include_in_total and entry.meter.resource in resources
+                  and entry.meter.installed_at < right
+                  and (entry.meter.removed_at is None or entry.meter.removed_at > left)}
+        if not active:
+            continue
+        eligible += len(active)
+        snapshot = charge_snapshot(store, office_id=office["id"], region_id=office["region_id"],
+                                   start=left, end=right, timezone_name=office["timezone"])
+        for row in snapshot["resources"]:
+            if row["resource"] not in active or row["variable_charge_rub"] is None:
+                continue
+            covered += 1
+            known += Decimal(row["variable_charge_rub"])
+            tax_bases.update(piece["vat_included"] for piece in row["pieces"])
+    comparable = len(tax_bases) == 1
+    return {"amount_rub": known if eligible and covered == eligible and comparable else None,
+            "known_rub": known if covered and comparable else None,
+            "covered": covered, "eligible": eligible,
+            "tax_basis_conflict": len(tax_bases) > 1}

@@ -29,7 +29,7 @@ from demo import meter_ocr, office_energy, receipt_ocr
 from demo.access import AuthStore
 from demo.automation import AutomationRules
 from demo.import_history import ImportHistory
-from demo.home_rollup import charge_rollup
+from demo.home_rollup import charge_rollup, working_charges
 from demo.incidents import IncidentService
 from demo.infrastructure_map import InfrastructureMap
 from demo.navigation import reference_case
@@ -574,6 +574,8 @@ class WebDemo:
                 "overdue_works": self.operations.count_overdue([point["id"] for point in points]),
                 "current": charge_rollup(self.archive, ids, resources, start, end),
                 "reference": charge_rollup(self.archive, ids, resources, prior_start, prior_end),
+                "working_current": working_charges(self.ledger, [row for row in points if row["dataset_id"] is None],
+                                                   resources, start, end),
                 "source": self.archive.evidence()}
 
     def financial_offices(self, query=None):

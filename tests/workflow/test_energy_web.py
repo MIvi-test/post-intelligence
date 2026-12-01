@@ -42,6 +42,31 @@ class WebImportTest(unittest.TestCase):
             self.assertEqual(result["source"]["data_origin"], "confirmed_ledger")
             self.assertEqual(result["analysis"]["days"][0]["observed"], 40)
 
+    def test_home_separates_working_ledger_charges_from_archive(self):
+        with DemoArchive(ARCHIVE) as archive:
+            app = WebDemo(archive)
+            self.addCleanup(app.close)
+            office = app.create_office({"code": "TEST-HOME", "name": "Рабочие начисления",
+                "region_id": "RU-NGR", "type": "postal_office"})["office"]
+            selection = {"office_id": office["id"], "resource": "electricity",
+                         "start": "2026-08-01", "end": "2026-09-01"}
+            query = {key: [value] for key, value in {**selection,
+                "reference_start": "2025-08-01", "reference_end": "2025-09-01"}.items()}
+            app.office_ledger({**selection, "serial": "MONTH-METER", "rate": "7.50",
+                               "installed_at": "2026-08-01", "tariff_start": "2026-08-01",
+                               "tariff_end": "2027-01-01", "vat_included": True}, "configure")
+            meter = app.office_ledger(selection)["meters"][0]["id"]
+            readings = [{"meter_id": meter, "measured_at": f"{day}T00:00",
+                         "value": value, "unit": "kWh"}
+                        for day, value in [("2026-08-01", "100"), ("2026-09-01", "140")]]
+            preview = app.office_ledger({**selection, "readings": readings}, "preview")
+            self.assertIsNone(app.home_summary(query)["working_current"]["amount_rub"])
+            app.office_ledger({**selection, "batch_id": preview["batch_id"]}, "confirm")
+            report = app.home_summary(query)
+            self.assertIsNone(report["current"]["amount_rub"])
+            self.assertEqual(report["working_current"]["amount_rub"], 300)
+            self.assertEqual(report["working_current"]["covered"], 1)
+
     def test_pilot_geography_preview_applies_once_and_preserves_provenance(self):
         with DemoArchive(ARCHIVE) as archive:
             app = WebDemo(archive)
