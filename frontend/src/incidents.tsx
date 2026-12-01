@@ -3,7 +3,8 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { DispatchLayout } from "./dispatch-layout";
 import { SearchableSelect } from "./entity-search";
-import { officeCalendarDate } from "./resource-periods";
+import { isCalendarDate, officeCalendarDate } from "./resource-periods";
+import { addDays } from "./operations-api";
 
 type Office = { id: string; name: string; region_id: string; region_name: string; group_id?: string; timezone: string };
 type Observation = {
@@ -54,6 +55,14 @@ const workStates: Record<string, string> = {
   rejected: "Отклонена", cancelled: "Отменена",
 };
 const numbers = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
+const calendarDate = new Intl.DateTimeFormat("ru-RU", { timeZone: "UTC" });
+
+function showPeriod(start: string, endExclusive: string) {
+  if (!isCalendarDate(start) || !isCalendarDate(endExclusive) || start >= endExclusive) return `${start} — ${endExclusive}`;
+  const last = addDays(endExclusive, -1);
+  const format = (day: string) => calendarDate.format(new Date(`${day}T12:00:00Z`));
+  return start === last ? format(start) : `${format(start)} — ${format(last)}`;
+}
 
 async function request<Result>(path: string, body?: Record<string, unknown>): Promise<Result> {
   const response = await fetch(path, body ? {
@@ -146,7 +155,7 @@ function IncidentCard({ incident, office, canCreate, selected, onSelect, onCreat
   return <article className="card lab-card" id={`incident-${incident.id}`}>
     <h2>{office?.name || incident.office_id} · {incident.title}</h2>
     <p className="incident-details">
-      {incident.period_start} — {incident.period_end} (конец не включён) · {workStates[incident.work_status ?? ""] || "Выезд ещё не создан"}
+      {showPeriod(incident.period_start, incident.period_end)} · {workStates[incident.work_status ?? ""] || "Выезд ещё не создан"}
     </p>
     <p>{incident.safety_priority ? "Аварийный приоритет · " : ""}{incident.due_at ? `Срок: ${new Date(incident.due_at).toLocaleString("ru-RU", {timeZone: office?.timezone ?? "UTC"})} · ` : ""}Исполнитель: {incident.assignee || "не назначен"}</p>
     <div className="incident-observations"><details>
@@ -155,7 +164,7 @@ function IncidentCard({ incident, office, canCreate, selected, onSelect, onCreat
         const assessment = data.residual_cost_rub == null ? "" : ` · ${numbers.format(Number(data.residual_cost_rub))} ₽ по тарифу`;
         const detail = `Факт ${numbers.format(Number(data.quantity))}, база ${numbers.format(Number(data.baseline))}, отклонение ${numbers.format(Number(data.excess))} ${data.unit}${assessment}`;
         return <li key={id ?? index}>
-          {data.start} — {data.end} · {detail} · {data.hypothesis} · {data.checks.join(". ")} · {data.dataset || "источник не указан"} · {data.model}
+          {showPeriod(data.start, data.end)} · {detail} · {data.hypothesis} · {data.checks.join(". ")} · {data.dataset || "источник не указан"} · {data.model}
         </li>;
       })}</ul>
     </details></div>
@@ -277,6 +286,9 @@ function Incidents() {
 
   async function diagnose(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!isCalendarDate(start) || !isCalendarDate(end) || start >= end) {
+      setSignals(null); setSignalStatus("Укажите корректные даты: конечная дата не может быть раньше начальной."); return;
+    }
     setBusy(true); setSignals(null); setSignalStatus("Рассчитываем сигналы…");
     try {
       const result = await request<{ analysis: { status: string }; recommendations: Signal[] }>("/api/demo/anomalies", { office_id: officeFilter, resource, start, end });
@@ -320,7 +332,7 @@ function Incidents() {
       {tab === "signals" && <form className="lab-form" onSubmit={diagnose}>
         <label className="field">Ресурс<select disabled={busy} value={resource} onChange={(event) => { setResource(event.target.value); setSignals(null); setSignalStatus("Рассчитайте диагностику для выбранного ресурса."); }}><option value="electricity">Электричество</option><option value="heat">Тепло</option><option value="water">Вода</option><option value="gas">Газ</option></select></label>
         <label className="field">Начало<input disabled={busy} type="date" value={start} onChange={(event) => { setStart(event.target.value); setSignals(null); setSignalStatus("Рассчитайте диагностику для выбранного периода."); }} required /></label>
-        <label className="field">Конец, не включается<input disabled={busy} type="date" value={end} onChange={(event) => { setEnd(event.target.value); setSignals(null); setSignalStatus("Рассчитайте диагностику для выбранного периода."); }} required /></label>
+        <label className="field">По дату включительно<input disabled={busy} type="date" value={end && isCalendarDate(end) ? addDays(end, -1) : ""} onChange={(event) => { setEnd(event.target.value && isCalendarDate(event.target.value) ? addDays(event.target.value, 1) : ""); setSignals(null); setSignalStatus("Рассчитайте диагностику для выбранного периода."); }} required /></label>
         <button className="button button-primary" disabled={busy || !officeFilter}>Рассчитать диагностику</button>
       </form>}
     </section>}
@@ -343,7 +355,7 @@ function Incidents() {
     </section>}
     {tab === "signals" && <section><p role="status">{signalStatus}</p>{signals?.map((signal) => {
       const linked = data.incidents.find((item) => item.observations.some(({ data: observation }) => observation.id === signal.id));
-      return <article className="card lab-card" key={signal.id}><h2>Суточный расход выше базы</h2><p>{signal.period.start} — {signal.period.end_exclusive} · факт {numbers.format(Number(signal.observation.quantity))}, база {numbers.format(Number(signal.observation.baseline))}, превышение {numbers.format(Number(signal.observation.excess))} {signal.unit}</p><p>{signal.hypothesis}</p><p>{signal.observation.residual_cost_rub == null ? "Стоимость отклонения неизвестна" : `Оценка отклонения: ${numbers.format(Number(signal.observation.residual_cost_rub))} ₽`}</p><p>{signal.action.summary}</p><ul>{signal.action.checks?.map((check) => <li key={check}>{check}</li>)}</ul>{linked ? <a href={"/incidents?" + new URLSearchParams({ id: linked.id })}>Открыть инцидент</a> : canCreate && <button className="button button-primary" disabled={busy} onClick={() => void register(signal)}>Зарегистрировать инцидент</button>} <a href={"/anomalies?" + new URLSearchParams({ office_id: officeFilter, resource, start, end })}>Открыть диагностику и источники</a></article>;
+      return <article className="card lab-card" key={signal.id}><h2>Суточный расход выше базы</h2><p>{showPeriod(signal.period.start, signal.period.end_exclusive)} · факт {numbers.format(Number(signal.observation.quantity))}, база {numbers.format(Number(signal.observation.baseline))}, превышение {numbers.format(Number(signal.observation.excess))} {signal.unit}</p><p>{signal.hypothesis}</p><p>{signal.observation.residual_cost_rub == null ? "Стоимость отклонения неизвестна" : `Оценка отклонения: ${numbers.format(Number(signal.observation.residual_cost_rub))} ₽`}</p><p>{signal.action.summary}</p><ul>{signal.action.checks?.map((check) => <li key={check}>{check}</li>)}</ul>{linked ? <a href={"/incidents?" + new URLSearchParams({ id: linked.id })}>Открыть инцидент</a> : canCreate && <button className="button button-primary" disabled={busy} onClick={() => void register(signal)}>Зарегистрировать инцидент</button>} <a href={"/anomalies?" + new URLSearchParams({ office_id: officeFilter, resource, start, end })}>Открыть диагностику и источники</a></article>;
     })}</section>}
     {tab === "dispatch" && <section className="card lab-card" aria-label="Подбор маршрута">
       <form id="dispatch" className="lab-form" onSubmit={dispatch}>
