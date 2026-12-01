@@ -88,7 +88,10 @@ class InfrastructureArchive:
             unit, effective = risk_unit_and_count(row)
             result.append({"id": row["id"], "type": row["type"], "quantity": _number(row.get("quantity")),
                            "risk_unit": unit, "q_effective": effective,
-                           "criticality": row["criticality"],
+                           "criticality": row["criticality"], "status": row.get("status") or None,
+                           "last_service_at": row.get("last_service_at") or None,
+                           "next_service_at": row.get("next_service_at") or None,
+                           "replacement_cost_rub": _number(row.get("replacement_cost_rub")),
                            "installed_at": installed.isoformat() if installed else None,
                            "age_years": (as_of - installed).days / DAYS_PER_YEAR if installed else None,
                            "life_years": _number(row["lifetime_years"], positive=True)})

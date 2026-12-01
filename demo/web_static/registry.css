@@ -1,4 +1,4 @@
-.registry-layout { display: grid; grid-template-columns: minmax(0, 1.22fr) minmax(18rem, 1fr); align-items: start; gap: 1.1rem; }
+.registry-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
 .registry-listing, .registry-card { padding: 1.2rem; }
 .registry-header { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; margin-bottom: 1rem; }
 .registry-header h2 { overflow-wrap: anywhere; }
@@ -39,9 +39,6 @@
 .registry-edit-grid { display: grid; gap: .72rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .registry-card-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .55rem; margin-top: .95rem; }
 .registry-history [data-action="archive"] { color: var(--error); }
-@media (max-width: 75rem) {
-  .registry-layout { grid-template-columns: 1fr; }
-}
 @media (max-width: 32rem) {
   .registry-header { flex-wrap: wrap; }
   .registry-listing, .registry-card { padding: .85rem; }
@@ -80,3 +77,7 @@
 .registry-settings-dialog::backdrop { background: rgb(0 0 0 / 50%); }
 .registry-settings-dialog form { display: grid; gap: .8rem; }
 .registry-dialog-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.registry-passport-links, .registry-passport-sections { display: flex; flex-wrap: wrap; gap: .55rem; margin-block: 0 .9rem; }
+.registry-passport-sections { border-bottom: 1px solid var(--border); padding-block-end: .75rem; }
+.registry-passport-sections [aria-pressed="true"] { background: var(--purple-tint); color: var(--purple-dark); }
+.registry-header .registry-card-actions { margin-top: 0; }

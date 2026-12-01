@@ -1,3 +1,4 @@
+import { assetNames as names } from "./asset-names";
 import { GroupForecast } from "./group-forecast";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
@@ -29,25 +30,6 @@ type Result = {
   history_run?: { id: string };
 };
 
-const names: Record<string, string> = {
-  lighting: "Освещение",
-  pc: "Компьютер",
-  pos: "Касса",
-  scanner: "Сканер",
-  convector: "Конвектор",
-  hvac: "Кондиционер",
-  printer: "Принтер",
-  scales: "Весы",
-  network: "Сетевое оборудование",
-  ups: "ИБП",
-  security: "Охранное оборудование",
-  kettle: "Чайник",
-  gas_boiler: "Газовый котёл",
-  heat_exchanger: "Теплообменник",
-  fan: "Вентилятор",
-  water_heater: "Водонагреватель",
-  pump: "Насос",
-};
 const format = (value: number | null | undefined, digits = 4) =>
   value == null
     ? "н/д"

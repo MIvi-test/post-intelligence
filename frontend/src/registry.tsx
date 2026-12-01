@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { SearchableSelect } from "./entity-search";
+import { assetNames } from "./asset-names";
 import { ScheduleEditor, emptyWeek, type Interval, type Exception } from "./registry-schedule";
 
 declare global {
@@ -260,6 +261,70 @@ function initialFilters() {
   };
 }
 
+const passportSections = {
+  overview: "Обзор", consumption: "Учёт и квитанции", meters: "Приборы и тарифы",
+  assets: "Оборудование", operations: "Работы и инциденты", finance: "Финансы", history: "История",
+};
+type PassportSection = keyof typeof passportSections;
+type Asset = {
+  id: string; type: string; quantity: number | null; installed_at: string | null;
+  life_years: number | null; criticality: string; status: string | null;
+  last_service_at: string | null; next_service_at: string | null; replacement_cost_rub: number | null;
+};
+const assetCriticality: Record<string, string> = { low: "Низкая", medium: "Средняя", high: "Высокая" };
+const assetStatus: Record<string, string> = {
+  active: "Действующее", in_service: "В эксплуатации", failed: "Неисправно", retired: "Списано",
+};
+const assetCost = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
+
+const assetDateFormat = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeZone: "UTC" });
+function assetDate(value: string | null) {
+  if (!value) return "—";
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : assetDateFormat.format(parsed);
+}
+
+function PassportAssets({ office }: { office: Office }) {
+  const [assets, setAssets] = useState<Asset[]>();
+  const [failure, setFailure] = useState("");
+  useEffect(() => {
+    if (!office.dataset_id || office.status === "archived") return;
+    let active = true;
+    const params = new URLSearchParams({ office_id: office.id });
+    request<{ assets: Asset[] }>("/api/demo/infrastructure-map/office?" + params)
+      .then(result => { if (active) setAssets(result.assets); })
+      .catch(error => { if (active) setFailure((error as Error).message); });
+    return () => { active = false; };
+  }, [office.id, office.dataset_id, office.status]);
+  if (!office.dataset_id || office.status === "archived") return <p>Доступный снимок оборудования отсутствует.</p>;
+  if (failure) return <p role="alert">{failure}</p>;
+  if (!assets) return <p role="status">Загружаем оборудование…</p>;
+  if (!assets.length) return <p>На дату снимка оборудования нет.</p>;
+  return <section aria-label="Оборудование отделения">
+    <p>Снимок демонстрационного архива · {assets.length} позиций</p>
+    <div className="registry-table-wrap"><table className="registry-table">
+      <thead><tr>{["Тип", "Количество", "Установлено", "Срок службы, лет", "Состояние", "Критичность",
+        "Последнее ТО", "Следующее ТО", "Замена"].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+      <tbody>{assets.map(item => <tr key={item.id}>
+        <th scope="row">{assetNames[item.type] ?? item.type}</th>
+        <td>{item.quantity ?? "—"}</td><td>{assetDate(item.installed_at)}</td><td>{item.life_years ?? "—"}</td>
+        <td>{item.status ? assetStatus[item.status] ?? item.status : "—"}</td>
+        <td>{assetCriticality[item.criticality] ?? (item.criticality || "—")}</td>
+        <td>{assetDate(item.last_service_at)}</td><td>{assetDate(item.next_service_at)}</td>
+        <td>{item.replacement_cost_rub == null ? "—" : assetCost.format(item.replacement_cost_rub)}</td>
+      </tr>)}</tbody>
+    </table></div>
+    <p><a className="button button-subtle" href={"/simulation/office?" + new URLSearchParams({ office_id: office.id })}>Прогноз отказов</a></p>
+  </section>;
+}
+
+function replacePassportSelection(officeId?: string) {
+  const url = new URL(location.href);
+  if (officeId) url.searchParams.set("id", officeId);
+  else url.searchParams.delete("id");
+  history.replaceState(history.state, "", url);
+}
+
 function App() {
   const [config, setConfig] = useState<Config>({
       fields: [],
@@ -278,6 +343,8 @@ function App() {
     ),
     [total, setTotal] = useState(0),
     [selected, setSelected] = useState<Detail | null>(null),
+    [passportSection, setPassportSection] = useState<PassportSection>("overview"),
+    [originalDraft, setOriginalDraft] = useState(""),
     [mode, setMode] = useState<"create" | "update" | null>(null),
     [form, setForm] = useState<Record<string, string>>({}),
     [weekly, setWeekly] = useState<Interval[][] | null>(null),
@@ -295,7 +362,19 @@ function App() {
       update: false,
       configure: false,
     });
+  const dirty = Boolean(mode && JSON.stringify([form, weekly, exceptions, custom]) !== originalDraft);
+  useEffect(() => {
+    if (!dirty) return;
+    const handleUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", handleUnload);
+    return () => window.removeEventListener("beforeunload", handleUnload);
+  }, [dirty]);
   const detailRequest = useRef(0);
+  const cardHeading = useRef<HTMLHeadingElement>(null);
+  const activeOffice = selected?.office.id;
+  useEffect(() => {
+    if (mode || activeOffice) cardHeading.current?.focus();
+  }, [mode, activeOffice]);
   useEffect(() => {
     let active = true;
     (async () => {
@@ -362,6 +441,8 @@ function App() {
       .then((d) => {
         if (version === detailRequest.current) {
           setSelected(d);
+          replacePassportSelection(d.office.id);
+          setPassportSection("overview");
           setMode(null);
         }
       })
@@ -412,22 +493,18 @@ function App() {
       values[k] = v == null ? "" : String(v);
     });
     values.source_url = office?.source_url ?? "";
+    const week = office ? office.weekly_schedule ?? null : emptyWeek();
+    const specialDays = office?.schedule_exceptions ?? [];
+    const customValues = Object.fromEntries(config.fields.filter(field => !field.archived)
+      .map(field => [field.key, String((office ? office.custom_fields?.[field.key] : field.default) ?? "")]));
+    setOriginalDraft(JSON.stringify([values, week, specialDays, customValues]));
     setForm(values);
-    setWeekly(office ? office.weekly_schedule ?? null : emptyWeek());
-    setExceptions(office?.schedule_exceptions ?? []);
+    setWeekly(week);
+    setExceptions(specialDays);
     setCoordinates(null);
     setCoordinateStatus("");
     setManualCoordinates(false);
-    setCustom(
-      Object.fromEntries(
-        config.fields
-          .filter((f) => !f.archived)
-          .map((f) => [
-            f.key,
-            String((office ? office.custom_fields?.[f.key] : f.default) ?? ""),
-          ]),
-      ),
-    );
+    setCustom(customValues);
     setMode(office ? "update" : "create");
     setCardMessage("");
   };
@@ -558,6 +635,8 @@ function App() {
       );
       if (version !== detailRequest.current) return;
       setSelected(d);
+      replacePassportSelection(d.office.id);
+      setPassportSection("overview");
       setMode(null);
       setPage(0);
       if (d.office.status === "archived" && applied.status !== "archived") {
@@ -607,6 +686,8 @@ function App() {
   const activeFields = config.fields.filter((f) => !f.archived),
     filterField = activeFields.find((f) => f.key === filters.field),
     office = selected?.office;
+  const showingList = !office && !mode;
+  const officeQuery = office ? new URLSearchParams({ office_id: office.id }) : undefined;
   return (
     <>
       <section className="page-header">
@@ -614,13 +695,13 @@ function App() {
           <h1>Отделения связи</h1>
           <p>Карточки отделений и история изменений.</p>
         </div>
-        {permissions.create && (
+        {showingList && permissions.create && (
           <button className="button button-primary" onClick={() => edit()}>
             Добавить отделение
           </button>
         )}
       </section>
-      {permissions.configure && (
+      {showingList && permissions.configure && (
         <p>
           <a className="button button-subtle" href="/registry/settings">
             Настройка полей и справочников
@@ -633,7 +714,7 @@ function App() {
         </p>
       )}
       <div className="registry-layout">
-        <section className="card registry-listing">
+        {showingList && <section className="card registry-listing">
           <header className="registry-header">
             <h2>Реестр</h2>
             <span className="registry-count" role="status">
@@ -810,11 +891,10 @@ function App() {
                 </thead>
                 <tbody>
                   {rows.map((o) => (
-                    <tr key={o.id} data-active={office?.id === o.id}>
+                    <tr key={o.id}>
                       <td>
                         <button
                           className="registry-office-link"
-                          aria-pressed={office?.id === o.id}
                           onClick={() => openOffice(o.id)}
                         >
                           {o.name}
@@ -862,11 +942,12 @@ function App() {
               </button>
             </nav>
           )}
-        </section>
-        <section className="card registry-card" id="office-card">
+          {cardMessage && <p className="registry-message" role="alert">{cardMessage}</p>}
+        </section>}
+        {!showingList && <section className="card registry-card" id="office-card">
           <header className="registry-header">
             <div>
-              <h2>
+              <h2 ref={cardHeading} tabIndex={-1}>
                 {mode === "create"
                   ? "Новое отделение"
                   : mode === "update"
@@ -879,25 +960,39 @@ function App() {
                 </p>
               )}
             </div>
-            {office && !mode && permissions.update && (
-              <button
+            {office && !mode && <div className="registry-card-actions">
+              <button type="button" className="button button-subtle" onClick={() => {
+                detailRequest.current++;
+                setSelected(null);
+                replacePassportSelection();
+                setCardMessage("");
+              }}>К списку ОПС</button>
+              {permissions.update && <button
                 className="button button-subtle"
                 onClick={() => edit(office)}
               >
                 Редактировать
-              </button>
-            )}
+              </button>}
+            </div>}
           </header>
           {cardMessage && (
             <p className="registry-message" role="status">
               {cardMessage}
             </p>
           )}
-          {!office && !mode && (
-            <p className="registry-empty">Выберите отделение из списка.</p>
-          )}
-          {office && !mode && (
-            <>
+          {office && !mode && <>
+              <div className="registry-passport-links">
+                <a className="button button-subtle" href={`/copilot?${officeQuery}`}>Спросить помощника</a>
+                <a className="button button-subtle" href={`/passport?${officeQuery}`}>QR-паспорт</a>
+                {office.status !== "archived" && (office.dataset_id || (office.lat != null && office.lon != null)) &&
+                  <a className="button button-subtle" href={`/infrastructure-map?${officeQuery}`}>На карте</a>}
+              </div>
+              <nav className="registry-passport-sections" aria-label="Разделы паспорта">
+                {(Object.entries(passportSections) as [PassportSection, string][]).map(([key, label]) =>
+                  <button type="button" className="button button-subtle" key={key}
+                    aria-pressed={passportSection === key} onClick={() => setPassportSection(key)}>{label}</button>)}
+              </nav>
+              {passportSection === "overview" && <>
               <dl className="registry-fields">
                 {Object.entries(fields)
                   .filter(([k]) => !["name", "code"].includes(k))
@@ -930,38 +1025,24 @@ function App() {
                   ))}
               </dl>
               <p>{statusHelp[office.status]}</p>
-              <a
-                className="button button-subtle"
-                href={`/copilot?${new URLSearchParams({ office_id: office.id })}`}
-              >
-                Спросить помощника
-              </a>{" "}
-              {!office.dataset_id && office.status !== "archived" && (
-                <>
-                  <a className="button button-subtle" href={`/office-energy?${new URLSearchParams({ office_id: office.id })}`}>
-                    Учёт ресурсов
-                  </a>{" "}
-                  <a className="button button-subtle" href={`/office-energy?${new URLSearchParams({ office_id: office.id })}#receipt-comparison`}>
-                    Расходы по квитанциям
-                  </a>
-                </>
-              )}{" "}
-              {office.dataset_id && (
-                <a
-                  className="button button-subtle"
-                  href={`/resources?${new URLSearchParams({ office_id: office.id })}`}
-                >
-                  Потребление и расходы
-                </a>
-              )}{" "}
-              <a
-                className="button button-subtle"
-                href={`/passport?${new URLSearchParams({ office_id: office.id })}`}
-              >
-                QR-паспорт
-              </a>
-              <details className="registry-history">
-                <summary>История изменений</summary>
+              </>}
+              {passportSection === "consumption" && (office.dataset_id
+                ? <a className="button button-subtle" href={`/resources?${officeQuery}`}>Потребление и расходы</a>
+                : office.status !== "archived" ? <a className="button button-subtle" href={`/office-energy?${officeQuery}#receipt-comparison`}>Учёт и сравнение квитанций</a>
+                : <p>ОПС архивировано. История карточки доступна в паспорте.</p>)}
+              {passportSection === "meters" && (!office.dataset_id && office.status !== "archived"
+                ? <a className="button button-subtle" href={`/office-energy?${officeQuery}#meter-configuration`}>Открыть приборы и тарифы</a>
+                : <p>Рабочий журнал приборов и тарифов для этой карточки отсутствует.</p>)}
+              {passportSection === "assets" && <PassportAssets key={office.id} office={office} />}
+              {passportSection === "operations" && <div className="registry-passport-links">
+                <a className="button button-subtle" href={`/operations?${officeQuery}`}>Календарь работ ОПС</a>
+                <a className="button button-subtle" href={`/incidents?${officeQuery}`}>Инциденты ОПС</a>
+              </div>}
+              {passportSection === "finance" && <div className="registry-passport-links">
+                <a className="button button-subtle" href={`/financial?${officeQuery}&view=charges`}>Начисления ОПС</a>
+                <a className="button button-subtle" href={`/financial?${officeQuery}&view=savings`}>Подтверждённая экономия</a>
+              </div>}
+              {passportSection === "history" && <section className="registry-history" aria-label="История изменений">
                 <ol>
                   {[...selected!.history]
                     .sort((a, b) => b.version - a.version)
@@ -1030,9 +1111,8 @@ function App() {
                       </li>
                     ))}
                 </ol>
-              </details>
-            </>
-          )}
+              </section>}
+            </>}
           {mode && (
             <form onSubmit={save}>
               <div className="registry-edit-grid">
@@ -1157,6 +1237,7 @@ function App() {
                   type="button"
                   className="button button-subtle"
                   onClick={() => {
+                    if (dirty && !window.confirm("Закрыть форму без сохранения изменений?")) return;
                     detailRequest.current++;
                     setMode(null);
                     setCardMessage("");
@@ -1170,7 +1251,7 @@ function App() {
               </div>
             </form>
           )}
-        </section>
+        </section>}
       </div>
     </>
   );

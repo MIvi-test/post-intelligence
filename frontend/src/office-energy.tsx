@@ -345,8 +345,9 @@ function App() {
       setMessage("Для отделения ещё требуется настроить счётчик и тариф.");
   }, [ledger]);
   useEffect(() => {
-    if (ledger && location.hash === "#receipt-comparison") {
-      document.getElementById("receipt-comparison")?.scrollIntoView();
+    const target = location.hash.slice(1);
+    if (ledger && (target === "receipt-comparison" || target === "meter-configuration")) {
+      document.getElementById(target)?.scrollIntoView();
     }
   }, [ledger]);
   async function loadReceipts() {
@@ -519,7 +520,7 @@ function App() {
         {message}
       </p>
       {ledger && available.length > 0 && ledger.can_configure && (
-        <section className="card registry-card">
+        <section className="card registry-card" id="meter-configuration">
           <h2>Счётчик и тариф</h2>
           <Form
             onSubmit={(d) =>
