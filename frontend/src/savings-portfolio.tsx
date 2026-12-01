@@ -30,7 +30,7 @@ type Evidence = {
 };
 type Options = {
   dataset_id: string;
-  offices: {id: string; name: string; code: string; resources: string[]}[];
+  offices: {id: string; name: string; code: string; region_id: string; group_id?: string | null; resources: string[]}[];
   candidates: Candidate[];
   evidence: Evidence[];
 };
@@ -107,12 +107,19 @@ function App() {
       .then((data) => {
         setOptions(data);
         const linkedOffice = scenario.get("office_id");
+        const regions = scenario.getAll("region");
+        const group = scenario.get("group");
+        const resource = scenario.get("resource");
+        const scope = new Set(data.offices.filter((office) =>
+          (!linkedOffice || office.id === linkedOffice) &&
+          (!regions.length || regions.includes(office.region_id)) &&
+          (!group || office.group_id === group),
+        ).map((office) => office.id));
+        const scopedCandidates = data.candidates.filter((item) => scope.has(item.office_id) && (!resource || item.resource === resource));
         setIncluded(
-          data.candidates
-            .filter((item) => !linkedOffice || item.office_id === linkedOffice)
-            .slice(0, 200).map((item) => item.id),
+          scopedCandidates.slice(0, 200).map((item) => item.id),
         );
-        setStatus(`Каталог загружен · Набор данных ${data.dataset_id}`);
+        setStatus(`Каталог загружен · Набор данных ${data.dataset_id}${scopedCandidates.length > 200 ? ` · Для расчёта выбраны первые 200 из ${scopedCandidates.length} мероприятий; уточните выбор.` : ""}`);
       })
       .catch((error) => {
         if (!controller.signal.aborted) {
@@ -338,7 +345,7 @@ function App() {
                 <h3 className="lab-subheading" id="catalog-title">
                   Каталог мероприятий
                 </h3>
-                {scenario.get("office_id") && <p>При переходе с карточки или главной для расчёта предварительно выбраны мероприятия отделения {officeNames.get(scenario.get("office_id")!) ?? scenario.get("office_id")}. Можно изменить выбор вручную.</p>}
+                {(scenario.has("office_id") || scenario.has("region") || scenario.has("group") || scenario.has("resource")) && <p>При переходе для расчёта предварительно выбраны мероприятия в переданной области и по выбранному ресурсу. Можно изменить выбор вручную.</p>}
                 <div className="lab-form">
                   <label className="field">Поиск мероприятия или отделения
                     <input type="search" value={catalogSearch} onChange={(event) => setCatalogSearch(event.target.value)} placeholder="Название, код или ОПС" />

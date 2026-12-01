@@ -243,7 +243,12 @@ function Home() {
   const issue = selected && incidents.data?.offices.find((item) => item.id === selected.office_id);
   const resourceUrl = office && resource !== "all" ? "/resources?" + resourceParams : chargesUrl;
   const officeParams = scopeOffice ? "?" + new URLSearchParams({ office_id: scopeOffice.id }) : "";
-  const portfolioUrl = "/savings-portfolio" + officeParams;
+  const portfolioScope = new URLSearchParams();
+  for (const id of regionIds) portfolioScope.append("region", id);
+  if (group) portfolioScope.set("group", group);
+  if (scopeOffice) portfolioScope.set("office_id", scopeOffice.id);
+  if (resource !== "all") portfolioScope.set("resource", resource);
+  const portfolioUrl = "/savings-portfolio" + (portfolioScope.size ? `?${portfolioScope}` : "");
   const readingsUrl = office ? "/resources?" + resourceParams + "&view=import#reading-import" : scopeOffice ? "/office-energy" + officeParams : "";
   const estimate = report.data?.current?.quantity == null && report.data?.reference?.quantity == null
     ? report.data?.archive_estimate : undefined;
