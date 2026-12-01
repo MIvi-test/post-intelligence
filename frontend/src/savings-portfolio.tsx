@@ -94,6 +94,7 @@ function App() {
   const [required, setRequired] = useState<string[]>([]);
   const [catalogSearch, setCatalogSearch] = useState("");
   const [catalogResource, setCatalogResource] = useState("");
+  const [catalogSort, setCatalogSort] = useState("name");
   const [result, setResult] = useState<Result>();
   const [status, setStatus] = useState("Загружается каталог мероприятий…");
   const [busy, setBusy] = useState(false);
@@ -105,7 +106,21 @@ function App() {
   const visibleCandidates = options?.candidates.filter((item) =>
     (!catalogResource || item.resource === catalogResource) &&
     (!search || `${item.title} ${item.office_id} ${officeNames.get(item.office_id) ?? ""}`.toLocaleLowerCase("ru-RU").includes(search)),
-  ) ?? [];
+  ).sort((a, b) => {
+    function sortValue(item: Candidate): number | null {
+      const capex = item.capex_rub == null ? NaN : Number(item.capex_rub);
+      const annual = item.annual_net_savings_rub == null ? NaN : Number(item.annual_net_savings_rub);
+      const value = catalogSort === "capex" ? capex : catalogSort === "savings" ? annual : annual > 0 ? capex * 12 / annual : NaN;
+      return Number.isFinite(value) ? value : null;
+    }
+    if (catalogSort !== "name") {
+      const left = sortValue(a), right = sortValue(b);
+      if (left === null || right === null) {
+        if (left !== right) return left === null ? 1 : -1;
+      } else if (left !== right) return catalogSort === "savings" ? right - left : left - right;
+    }
+    return a.title.localeCompare(b.title, "ru") || a.id.localeCompare(b.id);
+  }) ?? [];
   useEffect(() => {
     const controller = new AbortController();
     request<Options>("/api/demo/savings-portfolio/options", {
@@ -376,6 +391,14 @@ function App() {
                         <option key={resource} value={resource}>{resources[resource] ?? resource}</option>)}
                     </select>
                   </label>
+                  <label className="field">Сортировка
+                    <select value={catalogSort} onChange={(event) => setCatalogSort(event.target.value)}>
+                      <option value="name">По названию</option>
+                      <option value="capex">Вложения: сначала меньше</option>
+                      <option value="savings">Экономия: сначала больше</option>
+                      <option value="payback">Окупаемость: сначала быстрее</option>
+                    </select>
+                  </label>
                   <button type="button" className="button button-subtle" onClick={() => { setCatalogSearch(""); setCatalogResource(""); }}>Сбросить фильтры</button>
                 </div>
                 {options && <p role="status">Показано {visibleCandidates.length} из {options.candidates.length}. Выбрано для расчёта: {included.length} из {MAX_SELECTED} возможных, включая скрытые фильтром.</p>}
@@ -392,6 +415,7 @@ function App() {
                         <th scope="col">Ресурс</th>
                         <th scope="col">Вложения, ₽</th>
                         <th scope="col">Чистая экономия, ₽/год</th>
+                        <th scope="col">Окупаемость, мес.</th>
                         <th scope="col">Учитывать</th>
                         <th scope="col">Обязательное</th>
                       </tr>
@@ -405,6 +429,7 @@ function App() {
                             <td>{resources[item.resource] ?? item.resource}</td>
                             <td>{display(item.capex_rub)}</td>
                             <td>{display(item.annual_net_savings_rub)}</td>
+                            <td>{item.capex_rub != null && item.annual_net_savings_rub != null && Number(item.annual_net_savings_rub) > 0 ? displayPayback(Number(item.capex_rub) * 12 / Number(item.annual_net_savings_rub)) : "Нет оценки"}</td>
                             <td>
                               <input
                                 type="checkbox"
@@ -437,7 +462,7 @@ function App() {
                         ))
                       ) : (
                         <tr>
-                          <td colSpan={7}>
+                          <td colSpan={8}>
                             {options
                               ? options.candidates.length ? "Нет мероприятий по выбранным фильтрам." : "Нет доступных мероприятий."
                               : "Загрузка…"}
