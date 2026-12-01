@@ -10,7 +10,7 @@ from statistics import median
 from backend.analytics.model import Observation
 
 
-MODEL_VERSION = "daily-ridge-3"
+MODEL_VERSION = "daily-ridge-4"
 _ZERO = Decimal(0)
 _DAY = timedelta(days=1)
 _FEATURES = ("open_hours", "visitors", "hdd", "cdd")
@@ -50,6 +50,7 @@ class AnomalyPolicy:
 class ResourceAnomalyPolicy(AnomalyPolicy):
     spike_threshold: Decimal = Decimal("0.40")
     drift_threshold: Decimal = Decimal("0.06")
+    drift_absolute_threshold: Decimal = Decimal("0.02")
     drift_days: int = 7
     chronic_threshold: Decimal = Decimal("0.25")
     chronic_days: int = 21
@@ -57,7 +58,7 @@ class ResourceAnomalyPolicy(AnomalyPolicy):
     def __post_init__(self):
         super().__post_init__()
         if not all(value.is_finite() and value > 0 for value in (
-            self.spike_threshold, self.drift_threshold, self.chronic_threshold
+            self.spike_threshold, self.drift_threshold, self.drift_absolute_threshold, self.chronic_threshold
         )):
             raise ValueError("resource thresholds must be finite and positive")
         if min(self.drift_days, self.chronic_days) < 2:
@@ -65,16 +66,17 @@ class ResourceAnomalyPolicy(AnomalyPolicy):
 
 
 def resource_anomaly_policy(resource: str) -> ResourceAnomalyPolicy:
-    sustained, spike, drift, absolute = {
-        "electricity": ("0.20", "0.40", "0.06", "1.0"),
-        "water": ("0.18", "0.35", "0.05", "0.10"),
-        "sewer": ("0.18", "0.35", "0.05", "0.10"),
-        "heat": ("0.22", "0.45", "0.08", "0.005"),
-        "gas": ("0.22", "0.45", "0.08", "0.50"),
-    }.get(resource, ("0.25", "0.45", "0.08", "0.10"))
+    sustained, spike, drift, absolute, drift_absolute = {
+        "electricity": ("0.16", "0.35", "0.045", "1.0", "0.30"),
+        "water": ("0.14", "0.30", "0.035", "0.06", "0.015"),
+        "sewer": ("0.14", "0.30", "0.035", "0.06", "0.015"),
+        "heat": ("0.18", "0.40", "0.06", "0.005", "0.001"),
+        "gas": ("0.18", "0.40", "0.06", "0.50", "0.15"),
+    }.get(resource, ("0.25", "0.45", "0.08", "0.10", "0.02"))
     return ResourceAnomalyPolicy(relative_threshold=Decimal(sustained),
                                  spike_threshold=Decimal(spike), drift_threshold=Decimal(drift),
-                                 absolute_threshold=Decimal(absolute))
+                                 absolute_threshold=Decimal(absolute),
+                                 drift_absolute_threshold=Decimal(drift_absolute))
 
 
 def _runs(days, condition):
@@ -118,7 +120,7 @@ def _resource_episodes(days, scope, end, policy, validation, peer_expectations, 
     drift_dates = set()
     for run in _runs(days, lambda day: day["confidence"] == "validated_historical"
                      and day["relative"] is not None and day["relative"] > 0
-                     and _is_significant(day["excess"], day["positive_residual_cost_rub"], policy)
+                     and day["excess"] >= policy.drift_absolute_threshold
                      and day["day"] not in confirmed):
         ewma = cusum = _ZERO
         for day in run:
