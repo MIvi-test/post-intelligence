@@ -23,6 +23,7 @@ import segno
 import uvicorn
 
 from backend.analytics.archive import DemoArchive
+from backend.analytics.postgres_archive import PostgresArchiveSource
 from backend.database import Database, DatabaseError, IntegrityError
 from demo.access import AccountConflict, InvalidCredentials
 from demo.copilot import Copilot
@@ -501,6 +502,8 @@ def main():
                         help="private Prometheus port (0 disables metrics)")
     parser.add_argument("--public-origin", default=os.environ.get("PEI_PUBLIC_ORIGIN"))
     parser.add_argument("--archive", type=Path, default=Path("dataset/pei-demo-2026q3-v1.zip"))
+    parser.add_argument("--archive-db-schema", default=os.environ.get("PEI_ARCHIVE_DB_SCHEMA"))
+    parser.add_argument("--archive-dataset-id", default=os.environ.get("PEI_ARCHIVE_DATASET_ID"))
     parser.add_argument("--db-schema", help="PostgreSQL schema (default PEI_DB_SCHEMA or pei_demo)")
     parser.add_argument("--demo-users", action="store_true", help="seed five accounts and require local login")
     args = parser.parse_args()
@@ -531,7 +534,12 @@ def main():
         elif args.bind != "127.0.0.1":
             raise ValueError("Для внешней привязки укажите --public-origin.")
         database = Database(schema=args.db_schema)
-        with DemoArchive(args.archive) as archive:
+        if bool(args.archive_db_schema) != bool(args.archive_dataset_id):
+            raise ValueError("Для PostgreSQL-архива укажите схему и идентификатор набора.")
+        source = (PostgresArchiveSource(Database(dsn=database.dsn, schema=args.archive_db_schema),
+                                        args.archive_dataset_id) if args.archive_db_schema else None)
+        archive_reader = DemoArchive(source=source) if source is not None else DemoArchive(args.archive)
+        with archive_reader as archive:
             web = WebDemo(archive, database, demo_users=demo_users, public=public,
                           admin_password=os.environ.get("PEI_BOOTSTRAP_ADMIN_PASSWORD"))
             metrics_server = None

@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import json
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -19,6 +20,7 @@ def stage(database, path):
     with ZipFile(path) as archive:
         if sum(item.file_size for item in archive.infolist()) > 512 * 1024**2:
             raise ValueError("Размер данных после распаковки превышает 512 МиБ.")
+        manifest = json.loads(archive.read("manifest.json"))
     report = audit(path)
     if report["schema_version"] != 1:
         raise ValueError("Этот загрузчик принимает только архив схемы v1.")
@@ -36,28 +38,42 @@ def stage(database, path):
                 PRIMARY KEY (dataset_id, table_name, row_id)
             )
         """)
+        connection.execute("ALTER TABLE staged_release ADD COLUMN IF NOT EXISTS manifest jsonb")
+        connection.execute("ALTER TABLE staged_fact ADD COLUMN IF NOT EXISTS row_number bigint")
         prior = connection.execute(
-            "SELECT checksum FROM staged_release WHERE dataset_id = %s", (dataset_id,)
+            "SELECT checksum, manifest FROM staged_release WHERE dataset_id = %s", (dataset_id,)
         ).fetchone()
         if prior:
             if prior["checksum"] != checksum:
                 raise ValueError("Такой dataset_id уже загружен с другой контрольной суммой.")
-            return {"dataset_id": dataset_id, "status": "unchanged"}
+            if prior["manifest"] is not None:
+                return {"dataset_id": dataset_id, "status": "unchanged"}
+            connection.execute("DELETE FROM staged_fact WHERE dataset_id = %s", (dataset_id,))
+            connection.execute("DELETE FROM staged_release WHERE dataset_id = %s", (dataset_id,))
         connection.execute(
-            "INSERT INTO staged_release VALUES (%s, %s, %s)", (dataset_id, checksum, Jsonb(report))
+            "INSERT INTO staged_release (dataset_id, checksum, report, manifest) VALUES (%s, %s, %s, %s)",
+            (dataset_id, checksum, Jsonb(report), Jsonb(manifest))
         )
         with ZipFile(path) as archive, connection.cursor() as cursor, cursor.copy(
-            "COPY staged_fact (dataset_id, table_name, row_id, payload) FROM STDIN"
+            "COPY staged_fact (dataset_id, table_name, row_id, payload, row_number) FROM STDIN"
         ) as writer:
             for name in report["tables"]:
                 # Evaluation labels and malformed raw fixtures have no place in serving data.
                 if name in {"ground_truth.csv", "raw_readings.csv"}:
                     continue
-                for row in rows(archive, name):
-                    writer.write_row((dataset_id, name, row["id"], Jsonb(row)))
+                for number, row in enumerate(rows(archive, name), 1):
+                    writer.write_row((dataset_id, name, row["id"], Jsonb(row), number))
         with path.open("rb") as source:
             if hashlib.file_digest(source, "sha256").hexdigest() != checksum:
                 raise ValueError("Архив изменился во время загрузки.")
+        connection.execute("""CREATE INDEX IF NOT EXISTS staged_fact_source_order
+            ON staged_fact (dataset_id, table_name, row_number)""")
+        connection.execute("""CREATE INDEX IF NOT EXISTS staged_fact_office_resource
+            ON staged_fact (dataset_id, table_name, (payload->>'office_id'), (payload->>'resource'))
+            WHERE payload ? 'office_id'""")
+        connection.execute("""CREATE INDEX IF NOT EXISTS staged_fact_resource
+            ON staged_fact (dataset_id, table_name, (payload->>'resource'))
+            WHERE payload ? 'resource'""")
     return {"dataset_id": dataset_id, "status": "staged"}
 
 
