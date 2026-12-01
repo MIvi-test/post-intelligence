@@ -102,7 +102,7 @@ class ReceiptComparisons:
             (office_id,),
         ).fetchall()
 
-    def save(self, office, payload, actor):
+    def save(self, office, payload, actor, *, archive_snapshot=None):
         request_id = payload.get("request_id")
         if not isinstance(request_id, str) or not re.fullmatch(r"[a-f0-9]{32}", request_id):
             raise ValueError("Неверный идентификатор запроса сверки.")
@@ -118,11 +118,17 @@ class ReceiptComparisons:
                 if previous != inputs:
                     raise ReceiptConflict("Этот запрос уже использован для другой сверки.")
                 return prior
-            snapshot = calculate(self.ledger, office, inputs)
+            if archive_snapshot is None:
+                snapshot = calculate(self.ledger, office, inputs)
+            else:
+                snapshot = archive_snapshot(inputs)
+                snapshot = {**snapshot, "id": self.ledger.save_calculation(snapshot)}
             charge = next((row for row in snapshot["resources"] if row["resource"] == inputs["resource"]), None)
             if charge is None:
                 raise ValueError("Сначала настройте прибор выбранного ресурса.")
             result = _comparison(inputs, charge)
+            if archive_snapshot is not None:
+                result["source"] = snapshot["source"]
             return self.ledger.db.execute(
                 f"""INSERT INTO receipt_comparison (office_id, request_id, calculation_id, actor, inputs, comparison)
                     VALUES (%s, %s, %s, %s, %s::jsonb, %s::jsonb) RETURNING {_RESULT_COLUMNS}""",

@@ -48,7 +48,7 @@ from demo.simulation_office import OfficeSimulation, replay_office_run
 from demo.work_evidence import completion_checklist, prepare_completion
 from demo.workflow_bridge import archive_rows
 from demo.workflow_hourly import RegistrySchedule, prepare_hourly, report_hourly, run_hourly
-from demo.workflow_monthly import monthly_archive_estimate, prepare_monthly, report_monthly, run_monthly
+from demo.workflow_monthly import archive_receipt_snapshot, monthly_archive_estimate, prepare_monthly, report_monthly, run_monthly
 
 
 MAX_FILE = 6 * 1024 * 1024
@@ -804,12 +804,15 @@ class WebDemo:
             raise ValueError("Выберите отделение в реестре.")
         office = self.registry.get(office_id)
         self._require("energy.read", office)
-        if office_id in self.archive.offices or office["status"] == "archived":
-            raise ValueError("Постоянный учёт доступен для новых отделений вне архива.")
+        archive_office = self.archive.offices.get(office_id)
+        if office["status"] == "archived":
+            raise ValueError("Выберите отделение, которое не находится в архиве реестра.")
+        if archive_office is not None and command not in ("status", "receipt-ocr", "receipt-compare", "receipt-history"):
+            raise ValueError("Для архива внесите показания на странице «Потребление и расходы».")
 
         actor = REQUEST_ACTOR.get()
         scope = {"office_id": office_id, "region_id": office["region_id"]}
-        manager = actor is None or actor.can("energy.ledger.write", **scope)
+        manager = actor is None or (archive_office is None and actor.can("energy.ledger.write", **scope))
         can_configure = actor is None or actor.can("registry.update", **scope)
         if command in ("configure", "replace", "tariff"):
             self._require("registry.update", office)
@@ -830,7 +833,17 @@ class WebDemo:
         elif command == "receipt-compare":
             if not manager:
                 self._require("energy.approve", office)
-            return {"receipt": self.receipts.save(office, payload, self._actor_name())}
+            if archive_office is None:
+                return {"receipt": self.receipts.save(office, payload, self._actor_name())}
+
+            def snapshot(inputs):
+                return archive_receipt_snapshot(
+                    self.archive, archive_office, inputs["resource"],
+                    date.fromisoformat(inputs["start"]), date.fromisoformat(inputs["end"]),
+                    database=self.database,
+                )
+
+            return {"receipt": self.receipts.save(office, payload, self._actor_name(), archive_snapshot=snapshot)}
         elif command == "receipt-history":
             return {"receipts": self.receipts.list_for_office(office_id)}
         elif command == "preview":
@@ -858,6 +871,14 @@ class WebDemo:
             return {**receipt, "issues": receipt["issues"][:100], "rows": receipt["rows"][:30]}
         elif command == "calculate":
             return office_energy.calculate(self.ledger, office, payload)
+
+        if archive_office is not None:
+            return {"name": office["name"], "timezone": archive_office.timezone, "meters": [], "tariffs": [],
+                    "archive_receipt": True,
+                    "receipt_resources": [resource for resource in sorted(MONTHLY_RESOURCES)
+                                          if (office_id, resource) in self.archive.applicability],
+                    "can_configure": False, "can_import": manager or "energy.import" in actor.permissions,
+                    "can_approve": manager or "energy.approve" in actor.permissions}
 
         return {"name": office["name"], "timezone": office["timezone"],
                 "meters": [{"id": entry.meter.id, "serial": entry.serial, "resource": entry.meter.resource,

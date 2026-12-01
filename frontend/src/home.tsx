@@ -414,10 +414,10 @@ function Home() {
           `${summary.data.working_current.amount_rub == null ? "Известная сумма · " : ""}${summary.data.working_current.covered}/${summary.data.working_current.eligible} пар ОПС и ресурс · переменная часть`}
         href={scopeOffice && !office ? "/office-energy" + officeParams : "/registry"} busy={summary.busy} />}
       <Metric label="Потери по обнаруженным эпизодам" value={episodeCost == null ? "Нет оценки" : money.format(Number(episodeCost))}
-        note={`${financialSummary ? `${financialSummary.model_cost_rub == null ? "Частичная оценка · " : ""}${financialSummary.comparable_days}/${financialSummary.eligible_days} дней` : financial.error || "По эпизодам архива"}`}
+        note={`${financialSummary ? `${financialSummary.model_cost_rub == null ? "Частичная оценка · " : ""}${financialSummary.comparable_days}/${financialSummary.eligible_days} ОПС-дней по ресурсам` : financial.error || "Модельная оценка по показаниям"}`}
         href={financeUrl} busy={financial.busy} />
-      <Metric label="Подтверждённая экономия" value={financialSummary?.assessed_works === 0 ? "Нет подтверждённых оценок" : financialSummary?.assessed_savings_rub == null ? "Нет полного итога" : money.format(Number(financialSummary.assessed_savings_rub))}
-        note={`${financialSummary ? `${financialSummary.assessed_works} подтверждённых оценок` : "По проверенным работам"}`}
+      <Metric label="Подтверждённая экономия" value={financialSummary?.assessed_works === 0 ? "Нет подтверждённых работ" : financialSummary?.assessed_savings_rub == null ? "Нет полного итога" : money.format(Number(financialSummary.assessed_savings_rub))}
+        note={`${financialSummary ? `${financialSummary.assessed_works} проверенных работ` : "По проверенным работам"}`}
         tone={Number(financialSummary?.assessed_savings_rub) > 0 ? "success" : Number(financialSummary?.assessed_savings_rub) < 0 ? "danger" : undefined}
         href={financeUrl + "&view=savings"} busy={financial.busy} />
       <Metric label="Доступные отделения" value={summary.data?.office_count ?? "—"} note={scopeName} href="/registry" busy={summary.busy} />

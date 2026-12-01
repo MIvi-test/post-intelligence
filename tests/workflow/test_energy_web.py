@@ -436,3 +436,39 @@ class WebImportTest(unittest.TestCase):
                     self.assertIn("xl/workbook.xml", archive_file.namelist())
             finally:
                 app.close()
+
+    def test_admin_can_import_and_office_manager_can_save_archive_receipt(self):
+        from demo.access import Actor
+        from demo.energy_web import REQUEST_ACTOR
+
+        with DemoArchive(ARCHIVE) as archive:
+            app = WebDemo(archive)
+            self.addCleanup(app.close)
+            selection = {**MONTHLY, "office_id": "DEMO-OPS-0001", "resource": "electricity"}
+            token = REQUEST_ACTOR.set(Actor("admin", "admin"))
+            try:
+                status = app.office_ledger(selection)
+                self.assertEqual(status["receipt_resources"], ["electricity", "gas"])
+                self.assertTrue(status["can_import"])
+                self.assertFalse(status["can_approve"])
+                self.assertFalse(status["can_configure"])
+                options = app.reading_options({key: [value] for key, value in selection.items()})
+                self.assertTrue(options["meters"])
+                preview = app.preview(selection)
+                self.assertTrue(preview["rows"])
+                payload = {**selection, "amount_basis": "total", "quantity": "200",
+                           "amount_rub": "2000", "confirmed": True, "request_id": "b" * 32}
+                with self.assertRaises(PermissionError):
+                    app.office_ledger(payload, "receipt-compare")
+                manager = REQUEST_ACTOR.set(Actor("manager", "office_manager", office_id=selection["office_id"]))
+                try:
+                    result = app.office_ledger(payload, "receipt-compare")["receipt"]
+                    comparison = result["comparison"]
+                    self.assertEqual(comparison["source"]["dataset_id"], "pei-demo-2026q3-v1")
+                    self.assertEqual(comparison["variable_charge_rub"], "1923.14")
+                    self.assertEqual(app.office_ledger(payload, "receipt-compare")["receipt"], result)
+                    self.assertEqual(app.ledger.meters(selection["office_id"]), [])
+                finally:
+                    REQUEST_ACTOR.reset(manager)
+            finally:
+                REQUEST_ACTOR.reset(token)

@@ -1238,13 +1238,19 @@ function App() {
         <div className="section-heading import-heading">
           <div>
             <h2>Импорт показаний</h2>
-            <p>{selection.mode === "hourly"
+            <p>{ready && !permissions.import
+              ? "Для загрузки показаний требуется право на импорт."
+              : selection.mode === "hourly"
               ? "Почасовые данные можно загрузить файлом. Для ручного ввода выберите месячный режим."
               : multiMonthImport
               ? "Для импорта выберите по одному полному месяцу в каждом периоде."
               : "Проверьте строки перед подтверждением расчёта."}</p>
           </div>
           <div className="actions">
+            {selection.office_id && permissions.import && <a className="button button-subtle"
+              href={`/office-energy?${new URLSearchParams({ office_id: selection.office_id, resource, start: selection.start, end: selection.end, from: "resources" })}#receipt-comparison`}>
+              Загрузить фото квитанции
+            </a>}
             {selection.mode === "monthly" ? (
               <button
                 type="button"

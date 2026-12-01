@@ -1,7 +1,9 @@
 "use strict";
 
 const byId = (id) => document.getElementById(id);
-const officeId = new URLSearchParams(location.search).get("office_id");
+const params = new URLSearchParams(location.search);
+const officeId = params.get("office_id");
+const receiptUnits = {electricity: "kWh", heat: "Gcal", water: "m3", gas: "m3"};
 const api = "/api/office-energy";
 const formatter = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 6 });
 const resources = { electricity: "Электричество", heat: "Тепло", water: "Вода", gas: "Газ" };
@@ -66,23 +68,26 @@ function render(data) {
     localDate(tariff.start, data.timezone) + " — " + localDate(tariff.end, data.timezone) + " · " +
     formatter.format(Number(tariff.rate)) + " ₽/" + units[tariff.unit] + " · версия " + tariff.version));
   const receiptResource = receiptForm.elements.resource;
-  const previousResource = receiptResource.value;
-  receiptResource.replaceChildren(...Array.from(configured, (id) => new Option(resources[id], id)));
-  if (configured.has(previousResource)) receiptResource.value = previousResource;
+  const previousResource = receiptResource.value || params.get("resource");
+  const receiptResources = data.receipt_resources ?? [...configured];
+  receiptResource.replaceChildren(...receiptResources.map((id) => new Option(resources[id], id)));
+  if (receiptResources.includes(previousResource)) receiptResource.value = previousResource;
   updateReceiptUnit();
   const receiptSection = byId("receipt-comparison");
-  receiptSection.hidden = !configured.size;
+  receiptSection.hidden = !receiptResources.length;
+  byId("receipt-archive-source").hidden = !data.archive_receipt;
   const receiptTool = byId("receipt-tool");
   receiptTool.hidden = !data.can_import && !data.can_approve;
   if (location.hash === "#receipt-comparison" && !receiptSection.hidden && !receiptTool.hidden) {
     receiptTool.open = true;
     receiptSection.scrollIntoView();
   }
+  byId("receipt-approval-note").hidden = data.can_approve;
   byId("receipt-confirmation").hidden = !data.can_approve;
   receiptForm.elements.confirmed.disabled = !data.can_approve;
   byId("receipt-save").hidden = !data.can_approve;
-  if (configured.size) loadReceiptHistory();
-  if (!configured.size && !data.can_configure) message("Для отделения ещё требуется настроить счётчик и тариф.");
+  if (receiptResources.length) loadReceiptHistory();
+  if (!receiptResources.length && !data.can_configure) message("Для отделения ещё требуется настроить счётчик и тариф.");
 }
 
 function showBatch(result) {
@@ -130,8 +135,9 @@ function readUpload(file, maxMb = 6) {
 }
 
 function updateReceiptUnit() {
-  const meter = ledger?.meters.find((entry) => entry.resource === receiptForm.elements.resource.value);
-  byId("receipt-unit").textContent = units[meter?.unit] || "";
+  const resource = receiptForm.elements.resource.value;
+  const meter = ledger?.meters.find((entry) => entry.resource === resource);
+  byId("receipt-unit").textContent = units[meter?.unit ?? receiptUnits[resource]] || "";
 }
 
 function resetReceiptConfirmation() {
@@ -187,7 +193,8 @@ receiptPhoto.addEventListener("change", async () => {
   const file = receiptPhoto.files[0];
   const canvas = byId("receipt-preview");
   resetReceiptConfirmation();
-  for (const name of ["start", "end", "quantity", "amount_rub", "amount_basis"]) receiptForm.elements[name].value = "";
+  for (const name of ["start", "end"]) receiptForm.elements[name].value = params.get(name) || "";
+  for (const name of ["quantity", "amount_rub", "amount_basis"]) receiptForm.elements[name].value = "";
   receiptSource = "manual";
   canvas.hidden = true;
   receiptRecognize.disabled = !file;
@@ -226,14 +233,16 @@ receiptRecognize.addEventListener("click", async () => {
     }
     resetReceiptConfirmation();
     for (const name of ["start", "end", "quantity", "amount_rub", "amount_basis"]) {
-      receiptForm.elements[name].value = candidates[name] ?? "";
+      if (candidates[name] != null || (name !== "start" && name !== "end")) {
+        receiptForm.elements[name].value = candidates[name] ?? "";
+      }
     }
     receiptSource = Object.values(candidates).some((value) => value !== null) ? "ocr" : "manual";
     const warnings = [];
     if (missing.length) warnings.push("Введите вручную " + missing.join(", ") + ".");
     if (candidates.unit) {
-      const resourcesForUnit = [...new Set(ledger.meters.filter((meter) => meter.unit === candidates.unit)
-        .map((meter) => meter.resource))];
+      const availableReceiptResources = ledger.receipt_resources ?? [...new Set(ledger.meters.map((meter) => meter.resource))];
+      const resourcesForUnit = availableReceiptResources.filter((resource) => receiptUnits[resource] === candidates.unit);
       if (resourcesForUnit.length === 1) receiptForm.elements.resource.value = resourcesForUnit[0];
       else warnings.push("Проверьте ресурс. В квитанции распознана единица " + (units[candidates.unit] || candidates.unit) + ".");
       updateReceiptUnit();
@@ -387,6 +396,8 @@ onSubmit("calculate", async (data) => {
 });
 
 if (officeId) {
+  receiptForm.elements.start.value = params.get("start") || "";
+  receiptForm.elements.end.value = params.get("end") || "";
   byId("registry-link").href = "/registry?" + new URLSearchParams({ id: officeId });
   request(api + "?" + new URLSearchParams({ office_id: officeId })).then(render).catch((error) => message(error.message));
 } else {
