@@ -1,7 +1,8 @@
 """Read-only, office-scoped data for the geographic infrastructure map."""
 
 from collections import Counter, defaultdict
-from datetime import datetime, time, timedelta, timezone
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, timezone
 
 from backend.resources.service import charge_snapshot
 from demo.live_diagnosis import diagnose
@@ -13,6 +14,16 @@ from demo.workflow_bridge import archive_rows
 OPERATIONS_LAYERS = {"incidents", "overdue", "crews"}
 RESOURCE_LAYERS = {"energy", "overuse", "losses"}
 LAYERS = OPERATIONS_LAYERS | RESOURCE_LAYERS | {"risk", "weather"}
+
+
+@dataclass
+class ArchiveResourceLayer:
+    day: date
+    result: dict
+
+    def calculate(self, web):
+        self.result["note"] = _archive_layer(web, (), self.day, self.result, {})
+        return _serialize(self.result)
 
 
 def _option(query, name, default, options):
@@ -163,8 +174,17 @@ def _registry_layer(web, offices, now, result):
     return None
 
 
+def _serialize(result):
+    for key in ("start", "end_exclusive"):
+        if result[key] is not None:
+            result[key] = result[key].isoformat()
+    result["values"] = {office_id: float(value) if value is not None else None
+                        for office_id, value in result["values"].items()}
+    return result
+
+
 def infrastructure_layers(web, query):
-    """Return one metric per visible map point, preserving missing observations."""
+    """Resolve the caller's scope and prepare expensive read-only archive calculations."""
     mode = _option(query, "mode", "registry", {"archive", "registry"})
     layer = _option(query, "layer", "energy", LAYERS)
     resource = _option(query, "resource", "electricity", RESOURCE_UNITS)
@@ -177,7 +197,8 @@ def infrastructure_layers(web, query):
     if mode == "archive":
         day = web.infrastructure_map.source.validate_date(dates[0])
         end = min(web.archive.end, day + timedelta(days=1))
-        offices = [row for row in web.offices if not regions or row["region_id"] in regions]
+        offices = [row for row in web._scoped_offices(action) if row["id"] in web.archive.offices
+                   and (not regions or row["region_id"] in regions)]
     else:
         now = web.operations.clock()
         day = now.date()
@@ -196,11 +217,8 @@ def infrastructure_layers(web, query):
               "start": start if layer in RESOURCE_LAYERS else None,
               "end_exclusive": end if layer in RESOURCE_LAYERS else None,
               "values": {office["id"]: None for office in offices}, "crews": []}
+    if mode == "archive" and layer in RESOURCE_LAYERS:
+        return ArchiveResourceLayer(day, result)
     result["note"] = (_archive_layer(web, offices, day, result, scope) if mode == "archive"
                       else _registry_layer(web, offices, now, result))
-    for key in ("start", "end_exclusive"):
-        if result[key] is not None:
-            result[key] = result[key].isoformat()
-    result["values"] = {office_id: float(value) if value is not None else None
-                        for office_id, value in result["values"].items()}
-    return result
+    return _serialize(result)

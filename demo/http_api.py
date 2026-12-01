@@ -33,7 +33,7 @@ from demo.energy_web import MAX_BODY, PUBLIC_PATHS, REQUEST_ACTOR, SESSION_COOKI
 from demo.energy_workflow import _encode
 from demo.financial_screen import build_financial_screen, calculate_archive_costs
 from demo.geography import ADDITIONAL_PATH, PILOT_PATH
-from demo.map_layers import infrastructure_layers
+from demo.map_layers import ArchiveResourceLayer, infrastructure_layers
 from demo.metrics import Metrics
 from demo.office_registry import OfficeConflict
 from demo.operations import WorkConflict
@@ -118,6 +118,7 @@ def create_app(web, public_origin=None, *, metrics=None):
     # The domain uses one connection per store and mutable preview state.
     # Serialize domain calls on this instance, including each multi-store operation.
     guard = anyio.Lock()
+    map_layer_limiter = anyio.CapacityLimiter(1)
     financial_limiter = anyio.CapacityLimiter(1)
     financial_costs = lru_cache(maxsize=8)(partial(calculate_archive_costs, web.archive))
     financial_report = partial(build_financial_screen, web.archive, load_costs=financial_costs)
@@ -511,6 +512,26 @@ def create_app(web, public_origin=None, *, metrics=None):
         return _binary(web.sample(request.path_params["token"]).encode(),
                        "text/csv; charset=utf-8", "example-readings.csv")
 
+    async def finish_map_layer(request, _, layer):
+        if not isinstance(layer, ArchiveResourceLayer):
+            return _json(layer)
+        try:
+            result = await anyio.to_thread.run_sync(layer.calculate, web, limiter=map_layer_limiter)
+        except (TypeError, ValueError, OSError, csv.Error, DecimalException, OverflowError) as error:
+            return _reject(400, str(error))
+        except DatabaseError:
+            return _json(_NOT_READY, 503)
+
+        def recheck(r):
+            current = infrastructure_layers(web, _query(r))
+            if current.result["values"].keys() != result["values"].keys():
+                raise PermissionError("Область доступа изменилась. Обновите карту.")
+            return result
+
+        async with guard:
+            return await anyio.to_thread.run_sync(dispatch, request, recheck, None, False)
+
+    add("/api/map/layers", "GET", lambda r: infrastructure_layers(web, _query(r)), after=finish_map_layer)
     add("/api/session", "GET", lambda _: web.session(), public=True)
     for path, handler in {
         "/api/office-passport": lambda r: web.office_passport(_param(r, "office_id")),
@@ -526,7 +547,6 @@ def create_app(web, public_origin=None, *, metrics=None):
         "/api/demo/infrastructure-map/overuse": lambda r: web.infrastructure_overuse(_query(r)),
         "/api/demo/infrastructure-map/office": lambda r: web.infrastructure_office(_query(r)),
         "/api/map/road-offices": lambda _: web.road_offices(),
-        "/api/map/layers": lambda r: infrastructure_layers(web, _query(r)),
         "/api/demo/savings-portfolio/options": lambda _: web.savings_portfolio_options(),
         "/api/operations/offices": lambda _: web.operations_offices(),
         "/api/incidents": lambda r: web.incidents.list(_query(r)),

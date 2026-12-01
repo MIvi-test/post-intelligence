@@ -108,18 +108,18 @@ export function InfrastructureGeography({
   return <>
     <div className="map-layer-controls" aria-label="Слои географической карты">
       <label className="field">Аналитический слой
-        <select value={layer} onChange={(event) => setLayer(event.target.value as Layer)}>
+        <select aria-label="Аналитический слой" value={layer} onChange={(event) => setLayer(event.target.value as Layer)}>
           {Object.entries(layers).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select>
       </label>
       {["energy", "overuse", "losses"].includes(layer) && <label className="field">Ресурс
-        <select value={resource} onChange={(event) => setResource(event.target.value)}>
+        <select aria-label="Ресурс" value={resource} onChange={(event) => setResource(event.target.value)}>
           <option value="electricity">Электроэнергия</option><option value="heat">Тепло</option>
           <option value="water">Вода</option><option value="gas">Газ</option>
         </select>
       </label>}
       {layer === "risk" && <label className="field">Минимальный риск
-        <select value={riskMin} onChange={(event) => setRiskMin(event.target.value)}>
+        <select aria-label="Минимальный риск" value={riskMin} onChange={(event) => setRiskMin(event.target.value)}>
           <option value="">Любой</option><option value="10">10%</option><option value="25">25%</option><option value="50">50%</option>
         </select>
       </label>}
