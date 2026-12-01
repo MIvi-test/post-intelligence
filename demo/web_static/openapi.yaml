@@ -55,6 +55,7 @@ paths:
               required: [question]
               properties:
                 question: {type: string, minLength: 1, maxLength: 400}
+                mode: {type: string, enum: [system, ai], default: ai, description: "В системном режиме сервер не обращается к провайдеру."}
                 context:
                   description: Контекст предыдущего ответа. Новые параметры и область доступа проверяются при каждом запросе.
                   anyOf:
@@ -87,7 +88,7 @@ paths:
   /api/copilot/model-settings:
     get:
       tags: [ИИ-помощник]
-      summary: Получить настройки и доступные модели Ollama
+      summary: Получить настройки и доступные модели провайдера
       responses:
         '200':
           description: Настройки и список моделей
@@ -95,9 +96,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [endpoint, model, models, error]
+                required: [provider, endpoint, model, models, error]
                 properties:
                   endpoint: {type: string}
+                  provider: {type: string, enum: [ollama, openai]}
                   model: {type: string}
                   models: {type: array, items: {type: string}}
                   error: {type: string}
@@ -105,7 +107,7 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
     post:
       tags: [ИИ-помощник]
-      summary: Сохранить настройки модели Ollama
+      summary: Сохранить настройки модели провайдера
       requestBody:
         required: true
         content:
@@ -115,6 +117,7 @@ paths:
               required: [endpoint, model]
               properties:
                 endpoint: {type: string}
+                provider: {type: string, enum: [ollama, openai]}
                 model: {type: string}
       responses:
         '200':
@@ -125,6 +128,7 @@ paths:
                 type: object
                 properties:
                   endpoint: {type: string}
+                  provider: {type: string, enum: [ollama, openai]}
                   model: {type: string}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
@@ -132,7 +136,7 @@ paths:
   /api/copilot/model-settings/check:
     post:
       tags: [ИИ-помощник]
-      summary: Проверить наличие указанной модели в Ollama
+      summary: Проверить наличие указанной модели у провайдера
       requestBody:
         required: true
         content:
@@ -142,10 +146,11 @@ paths:
               required: [endpoint, model]
               properties:
                 endpoint: {type: string}
+                provider: {type: string, enum: [ollama, openai]}
                 model: {type: string}
       responses:
         '200':
-          description: Ollama вернул описание модели
+          description: Модель найдена у провайдера
           content:
             application/json:
               schema:
@@ -153,13 +158,14 @@ paths:
                 required: [endpoint, model]
                 properties:
                   endpoint: {type: string}
+                  provider: {type: string, enum: [ollama, openai]}
                   model: {type: string}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
         '502':
-          description: Модель отсутствует или Ollama недоступна
+          description: Модель отсутствует или провайдер недоступен
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -2532,7 +2538,11 @@ components:
             - {type: 'null'}
         topic: {enum: [attention, anomaly, portfolio, forecast, staffing, works, null]}
         summary: {type: string}
-        mode: {type: string, enum: [template, ollama]}
+        mode: {type: string, enum: [template, ollama, openai], description: Фактический режим формирования ответа.}
+        requested_mode: {type: string, enum: [system, ai]}
+        fallback_reason:
+          type: string
+          enum: [not_configured, no_evidence, busy, unauthorized, not_found, rate_limit, provider_error, timeout, unavailable, invalid_response]
         model_version: {type: string}
         language_model: {type: string}
         highlights:

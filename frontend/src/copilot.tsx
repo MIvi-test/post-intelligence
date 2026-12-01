@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { CopilotAnswer } from "./copilot-answer";
 import { CopilotModelSettings } from "./copilot-model-settings";
-import { answerMode, request, topics, type Answer, type DialogueContext, type Exchange, type Office, type Topic } from "./copilot-data";
+import { answerMode, request, topics, type Answer, type CopilotMode, type DialogueContext, type Exchange, type Office, type Topic } from "./copilot-data";
 import "./copilot.css";
 
 const examples: { question: string; topic: Topic }[] = [
@@ -39,10 +39,13 @@ function WorkDraft({ action, office, offices, listId }: {
     new FormData(form.current).forEach((value, key) => {
       data[key] = value;
     });
-    data.request_id = requestId.current ??= crypto.randomUUID();
     setBusy(true);
     setError("");
     try {
+      data.request_id = requestId.current ??= Array.from(
+        crypto.getRandomValues(new Uint8Array(16)),
+        (byte) => byte.toString(16).padStart(2, "0"),
+      ).join("");
       const result = await request<{
         work: { id: string; office_id: string; planned_day: string };
       }>("/api/operations/create", new AbortController().signal, data);
@@ -119,6 +122,7 @@ function initialTopic(): Topic {
 
 function App() {
   const [question, setQuestion] = useState("");
+  const [mode, setMode] = useState<CopilotMode>("ai");
   const [topic, setTopic] = useState<Topic>(initialTopic);
   const [officeId, setOfficeId] = useState(query.get("office_id") || "");
   const [officeSearch, setOfficeSearch] = useState("");
@@ -190,7 +194,7 @@ function App() {
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
-    setStatus("Подбираем данные и рассчитываем ответ…");
+    setStatus(mode === "ai" ? "Подбираем данные для ответа с ИИ…" : "Подбираем данные и рассчитываем ответ…");
     try {
       const answer = await request<Answer>(
         "/api/copilot/answer",
@@ -198,6 +202,7 @@ function App() {
         {
           question: message,
           topic,
+          mode,
           ...(lastContext ? { context: lastContext.context } : {}),
           ...(officeId ? { office_id: officeId } : {}),
           ...(officeDate ? { as_of: officeDate } : {}),
@@ -282,6 +287,7 @@ function App() {
     <header className="copilot-toolbar">
       <div><strong>ИИ-ассистент</strong> <span className="copilot-muted">{answerMode(active?.answer)}</span></div>
       <div className="copilot-inline-actions">
+        <CopilotModelSettings />
         <button className="button button-subtle" type="button" onClick={() => history.current?.showModal()}>История</button>
         <button className="button button-subtle" type="button" disabled={busy} onClick={() => {
           resetDraft(); setLastContext(null); setActiveId(undefined); setStatus(""); input.current?.focus();
@@ -292,7 +298,8 @@ function App() {
       {active ? <CopilotAnswer key={active.id} entry={active} offices={offices}
         onFollowUp={(next) => { setQuestion(next); input.current?.focus(); }}
         renderAction={(action, office, index) => window.peiCan("operations.create")
-          ? <WorkDraft action={action} office={office} offices={offices} listId={`work-offices-${active.id}-${index}`} /> : null} />
+          ? <WorkDraft action={action} office={office} offices={offices} listId={`work-offices-${active.id}-${index}`} />
+          : index === 0 && <small>Создать работу может руководитель отделения или служба эксплуатации.</small>} />
       : <header className="copilot-hero">
         <h1>Что нужно выяснить сегодня?</h1>
         <p>Поиск и анализ данных почтовой сети</p>
@@ -301,18 +308,24 @@ function App() {
         <label className="visually-hidden" htmlFor="copilot-question">Вопрос</label>
         <textarea id="copilot-question" ref={input} rows={2} maxLength={400} required disabled={busy}
           placeholder={active ? "Задайте уточняющий вопрос…" : "Спросите о расходах, отделениях или оборудовании…"}
-          value={question} onChange={(event) => setQuestion(event.target.value)} />
+          value={question} onChange={(event) => setQuestion(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              if (question.trim() && !busy && !historyLoading) event.currentTarget.form?.requestSubmit();
+            }
+          }} />
         <div className="copilot-inline-actions copilot-send">
-          <span className="copilot-mode">{answerMode(active?.answer)}</span>
-          {busy ? <button className="button button-subtle" type="button" onClick={cancel}>Отменить</button>
-            : <button className="button button-primary" type="submit" disabled={!question.trim() || historyLoading}>Отправить</button>}
-        </div>
-        <p className="copilot-muted">Ответы опираются на данные системы. Действия требуют подтверждения.</p>
-      </form>
-      <div className="copilot-inline-actions"><CopilotModelSettings /></div>
-      {status && <p className="copilot-status" role="status">{status}</p>}
+          <label className="field copilot-response-mode">
+            <span className="visually-hidden">Режим ответа</span>
+            <select value={mode} disabled={busy} onChange={(event) => setMode(event.target.value as CopilotMode)}>
+              <option value="system">Системный</option>
+              <option value="ai">С ИИ</option>
+            </select>
+          </label>
       <details className="copilot-filters">
-        <summary>Отделение, ресурс и период{lastContext ? ` · ${topics[lastContext.context.topic]}` : ""}</summary>
+        <summary>Контекст{lastContext ? ` · ${topics[lastContext.context.topic]}` : ""}</summary>
+        <div className="copilot-context-panel">
         <div className="copilot-fields">
           <label className="field">
             Тема
@@ -461,7 +474,15 @@ function App() {
           </details>
         )}
 
+        </div>
       </details>
+          {busy ? <button className="button button-subtle" type="button" onClick={cancel}>Отменить</button>
+            : <button className="button button-primary" type="submit" aria-label="Отправить" disabled={!question.trim() || historyLoading}><span aria-hidden="true">↑</span></button>}
+        </div>
+        <p className="copilot-muted">Ответы опираются на данные системы. Действия требуют подтверждения.</p>
+      </form>
+      {status && <p className="copilot-status" role="status">{status}</p>}
+
       {!active && <section className="copilot-prompts" aria-label="Популярные вопросы">
         <h2 className="copilot-small-heading">Популярные вопросы</h2>
         <div>{examples.map((example, index) => <button key={example.topic} type="button" disabled={busy} onClick={() => {

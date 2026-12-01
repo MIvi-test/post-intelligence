@@ -1,5 +1,5 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { answerMode, resources, showPeriod, showValue, topics, type Evidence, type Exchange, type Office } from "./copilot-data";
+import { answerMode, fallbackMessage, resources, showPeriod, showValue, topics, type Evidence, type Exchange, type Office } from "./copilot-data";
 
 const views = { answer: "Ответ", sources: "Источники", calculations: "Расчёты" };
 type View = keyof typeof views;
@@ -136,6 +136,7 @@ export function CopilotAnswer({ entry, offices, onFollowUp, renderAction }: {
         {answer.topic && <span>{topics[answer.topic]}</span>}
         {context && <span>{context}</span>}
       </p>
+      {answer.fallback_reason && <p className="copilot-muted">{fallbackMessage[answer.fallback_reason]}</p>}
     </header>
     <div className="copilot-tabs" role="tablist" aria-label="Разделы ответа" onKeyDown={moveTab}>
       {tabs.map((tab) => (

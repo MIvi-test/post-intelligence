@@ -15,6 +15,21 @@ export const resources = {
   gas: "Газ",
 };
 export type Topic = keyof typeof topics;
+export type CopilotMode = "system" | "ai";
+export type ModelProvider = "ollama" | "openai";
+
+export const fallbackMessage = {
+  not_configured: "Языковая модель не настроена.",
+  no_evidence: "Для ответа с ИИ недостаточно проверенных данных.",
+  busy: "Языковая модель обрабатывает другой запрос.",
+  unauthorized: "Провайдер отклонил авторизацию.",
+  not_found: "Модель или маршрут API отсутствует.",
+  rate_limit: "Провайдер ограничил частоту запросов.",
+  provider_error: "Провайдер вернул ошибку.",
+  timeout: "Языковая модель не ответила вовремя.",
+  unavailable: "Сервис языковой модели недоступен.",
+  invalid_response: "Ответ модели не прошёл проверку формата и ссылок на факты.",
+};
 export type DialogueContext = {
   topic: Exclude<Topic, "auto">;
   parameters: Record<string, string | number>;
@@ -53,7 +68,9 @@ export type Answer = {
   }[];
   missing_data: string[];
   model_version: string;
-  mode: "template" | "ollama";
+  mode: "template" | ModelProvider;
+  requested_mode?: CopilotMode;
+  fallback_reason?: keyof typeof fallbackMessage;
   language_model?: string;
   history_id?: string;
 };
@@ -95,9 +112,9 @@ export function showPeriod(period: Evidence["source"]["period"]) {
 }
 
 export function answerMode(answer?: Answer) {
-  return answer?.mode === "ollama" && answer.language_model
-    ? answer.language_model
-    : answer ? "Ответ по данным · без языковой модели" : "По данным системы";
+  if (answer?.fallback_reason) return "Системный ответ · резервный режим";
+  if (answer && answer.mode !== "template" && answer.language_model) return `ИИ · ${answer.language_model}`;
+  return answer ? "Системный ответ" : "По данным системы";
 }
 
 export async function request<T>(path: string, signal: AbortSignal, payload?: object): Promise<T> {
