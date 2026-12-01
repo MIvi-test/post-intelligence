@@ -4,10 +4,15 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
+from demo.copilot import _mentioned_office
 from demo.copilot_model import CopilotModel
 
 
 class CopilotProviderTests(TestCase):
+    def test_short_office_reference_uses_selected_dataset(self):
+        self.assertEqual(_mentioned_office("перерасход в опс 0019", "V2-OPS-"), "V2-OPS-0019")
+        self.assertEqual(_mentioned_office("перерасход в demo-ops-0019", "V2-OPS-"), "DEMO-OPS-0019")
+
     def test_openai_key_is_bound_to_configured_endpoint(self):
         with patch.dict("os.environ", {"PEI_COPILOT_OPENAI_URL": "https://api.example.org/v1",
                                        "PEI_COPILOT_OPENAI_API_KEY": "test-key"}, clear=True):

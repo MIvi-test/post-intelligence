@@ -7,7 +7,6 @@ import re
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
-from demo.savings_portfolio_data import portfolio_candidates
 from demo.simulation_lab import compare_crews
 
 MODEL_VERSION = "pei-copilot/2"
@@ -59,9 +58,11 @@ def _read_context(raw):
     return topic, params
 
 
-def _mentioned_office(question):
-    match = re.search(r"(?:\bdemo-ops-|\bопс\s*(?:№\s*)?)([0-9]{1,4})\b", question)
-    return f"DEMO-OPS-{int(match[1]):04d}" if match else None
+def _mentioned_office(question, default_prefix):
+    match = re.search(r"(?:(\bdemo-ops-|\bv2-ops-)|\bопс\s*(?:№\s*)?)([0-9]{1,4})\b", question)
+    if not match:
+        return None
+    return f"{(match[1] or default_prefix).upper()}{int(match[2]):04d}"
 
 
 def _resource(question):
@@ -91,8 +92,8 @@ def _requested_days(question):
     return None
 
 
-def _text_parameters(topic, question):
-    values = {"office_id": _mentioned_office(question)}
+def _text_parameters(topic, question, default_prefix):
+    values = {"office_id": _mentioned_office(question, default_prefix)}
     if topic == "anomaly":
         values["resource"] = _resource(question)
     if topic == "portfolio":
@@ -183,6 +184,7 @@ class Copilot:
     def __init__(self, web):
         self.web = web
         self.dataset = web.archive.manifest["dataset_id"]
+        self.office_prefix = "V2-OPS-" if web.archive.manifest.get("dataset_schema_version") == 2 else "DEMO-OPS-"
         self._archive_diagnosis = lru_cache(maxsize=16)(self._load_diagnosis)
 
     def _load_diagnosis(self, office_id, resource, start, end):
@@ -204,7 +206,7 @@ class Copilot:
             topic = _topic(normalized)
             if topic is None and previous_topic and (
                 _FOLLOW_UP.search(normalized) or _MONEY_QUESTION.search(normalized)
-                or _text_parameters(previous_topic, normalized)
+                or _text_parameters(previous_topic, normalized, self.office_prefix)
                 or (previous_topic in {"anomaly", "works"} and _requested_days(normalized))
             ):
                 topic = previous_topic
@@ -216,7 +218,7 @@ class Copilot:
 
         allowed = _CONTEXT_FIELDS[topic]
         inherited = previous if topic == previous_topic else {"office_id": previous.get("office_id")}
-        inferred = _text_parameters(topic, normalized)
+        inferred = _text_parameters(topic, normalized, self.office_prefix)
         supplied = payload.get("office_id")
         mentioned = inferred.get("office_id")
         if supplied and mentioned and supplied != mentioned:
@@ -334,8 +336,8 @@ class Copilot:
             reply.data["summary"] = "Укажите бюджет для подбора мероприятий."
             reply.missing("Бюджет в рублях, например «50 000 ₽».")
             return
-        allowed = [row["id"] for row in self.web.offices if not office or row["id"] == office["id"]]
-        candidates = portfolio_candidates(allowed)
+        candidates = [row for row in self.web.savings_portfolio_options()["candidates"]
+                      if office is None or row["office_id"] == office["id"]]
         if not candidates:
             reply.data["summary"] = "В каталоге нет мероприятий для выбранной области доступа."
             reply.missing("Мероприятия с оценкой капитальных затрат и годовой экономии.")
