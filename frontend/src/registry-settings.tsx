@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 type FieldType = "text" | "number" | "date" | "boolean" | "dictionary";
@@ -30,6 +30,13 @@ const fieldTypes: Record<FieldType, string> = {
   boolean: "Да / нет",
   dictionary: "Справочник",
 };
+
+function suggestKey(label: string): string {
+  const letters: Record<string, string> = { а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "h", ц: "ts", ч: "ch", ш: "sh", щ: "sch", ъ: "", ы: "y", ь: "", э: "e", ю: "yu", я: "ya" };
+  const key = Array.from(label.toLowerCase(), (char) => letters[char] ?? char).join("")
+    .replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  return (key && !/^[a-z]/.test(key) ? `field_${key}` : key).slice(0, 40);
+}
 
 function dictionaryDraft(row?: Dictionary): DictionaryDraft {
   return {
@@ -87,6 +94,42 @@ function Settings() {
   const [selectedDictionary, setSelectedDictionary] = useState("");
   const [selectedField, setSelectedField] = useState("");
   const [busy, setBusy] = useState(false);
+  const [editor, setEditor] = useState<"dictionary" | "field" | null>(null);
+  const [initialDraft, setInitialDraft] = useState("");
+  const [keyEdited, setKeyEdited] = useState(false);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (editor && dialog && !dialog.open) dialog.showModal();
+    if (!editor && dialog?.open) dialog.close();
+  }, [editor]);
+
+  function openEditor(kind: "dictionary" | "field", key = "") {
+    if (!configuration) return;
+    const draft = kind === "dictionary"
+      ? dictionaryDraft(configuration.dictionaries.find((row) => row.key === key))
+      : fieldDraft(configuration.fields.find((row) => row.key === key));
+    if (kind === "dictionary") {
+      setSelectedDictionary(key);
+      setDictionary(draft as DictionaryDraft);
+    } else {
+      setSelectedField(key);
+      setField(draft as FieldDraft);
+    }
+    setInitialDraft(JSON.stringify(draft));
+    setKeyEdited(Boolean(key));
+    setMessage({ text: "", tone: "" });
+    setEditor(kind);
+  }
+
+  function closeEditor() {
+    if (busy) return;
+    const draft = editor === "dictionary" ? dictionary : field;
+    if (JSON.stringify(draft) !== initialDraft && !window.confirm("Отменить несохранённые изменения?")) return;
+    setEditor(null);
+    setMessage({ text: "", tone: "" });
+  }
   const [message, setMessage] = useState({
     text: "Загрузка настроек…",
     tone: "",
@@ -111,18 +154,6 @@ function Settings() {
     }
     void load();
   }, []);
-
-  function selectDictionary(key: string, config: Configuration) {
-    setSelectedDictionary(key);
-    setDictionary(
-      dictionaryDraft(config.dictionaries.find((row) => row.key === key)),
-    );
-  }
-
-  function selectField(key: string, config: Configuration) {
-    setSelectedField(key);
-    setField(fieldDraft(config.fields.find((row) => row.key === key)));
-  }
 
   async function save(
     event: FormEvent<HTMLFormElement>,
@@ -167,8 +198,7 @@ function Settings() {
             },
       );
       setConfiguration(config);
-      selectDictionary(kind === "dictionary" ? draft.key : "", config);
-      selectField(kind === "field" ? draft.key : "", config);
+      setEditor(null);
       setMessage({ text: "Настройка сохранена.", tone: "success" });
     } catch (error) {
       setMessage({ text: (error as Error).message, tone: "error" });
@@ -200,54 +230,52 @@ function Settings() {
       </p>
       {configuration && (
         <section className="card registry-configuration">
-          <div className="registry-edit-grid">
+          <div className="registry-settings-list">
+            <section>
+              <h2>Справочники</h2>
+              <p>Для списка групп в карточке ОПС создайте справочник с ключом <code>office_groups</code>.</p>
+              <button type="button" className="button" onClick={() => openEditor("dictionary")}>Добавить справочник</button>
+              {configuration.dictionaries.length ? <ul>{configuration.dictionaries.map((row) => <li key={row.key}>
+                <span>{row.label} <small>({row.key})</small></span>
+                <button type="button" className="button button-subtle" onClick={() => openEditor("dictionary", row.key)} aria-label={`Изменить справочник ${row.label}`}>Изменить</button>
+              </li>)}</ul> : <p>Справочников пока нет.</p>}
+            </section>
+            <section>
+              <h2>Дополнительные поля</h2>
+              <button type="button" className="button" onClick={() => openEditor("field")}>Добавить поле</button>
+              {configuration.fields.length ? <ul>{configuration.fields.map((row) => <li key={row.key}>
+                <span>{row.label} <small>({fieldTypes[row.type]}{row.archived ? ", в архиве" : ""})</small></span>
+                <button type="button" className="button button-subtle" onClick={() => openEditor("field", row.key)} aria-label={`Изменить поле ${row.label}`}>Изменить</button>
+              </li>)}</ul> : <p>Дополнительных полей пока нет.</p>}
+            </section>
+          </div>
+          <dialog ref={dialogRef} className="registry-settings-dialog" aria-labelledby="registry-dialog-title" onCancel={(event) => { event.preventDefault(); closeEditor(); }}>
+            <h2 id="registry-dialog-title">{editor === "dictionary" ? (selectedDictionary ? "Изменить справочник" : "Добавить справочник") : (selectedField ? "Изменить поле" : "Добавить поле")}</h2>
+            {message.text && <p role="alert" data-tone={message.tone}>{message.text}</p>}
+            {editor === "dictionary" && (
             <form
               id="dictionary-form"
               onSubmit={(event) => void save(event, "dictionary")}
             >
-              <h2>Справочники</h2>
-              <p>Для списка групп в карточке ОПС создайте справочник с ключом <code>office_groups</code>.</p>
-              <label className="field">
-                Настройка
-                <select
-                  value={selectedDictionary}
-                  onChange={(event) =>
-                    selectDictionary(event.target.value, configuration)
-                  }
-                >
-                  <option value="">Новый справочник</option>
-                  {configuration.dictionaries.map((row) => (
-                    <option key={row.key} value={row.key}>
-                      {row.label} · {row.key}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                Ключ
-                <input
-                  value={dictionary.key}
-                  onChange={(event) =>
-                    setDictionary({ ...dictionary, key: event.target.value })
-                  }
-                  readOnly={Boolean(selectedDictionary)}
-                  required
-                  pattern="[a-z][a-z0-9_]{0,39}"
-                  placeholder="Например, office_groups"
-                />
-              </label>
               <label className="field">
                 Название
                 <input
                   value={dictionary.label}
                   onChange={(event) =>
-                    setDictionary({ ...dictionary, label: event.target.value })
+                    setDictionary({ ...dictionary, label: event.target.value, key: keyEdited ? dictionary.key : suggestKey(event.target.value) })
                   }
                   maxLength={120}
                   required
                   placeholder="Например, Группы отделений"
                 />
               </label>
+              <details onInvalid={(event) => { event.currentTarget.open = true; }}>
+                <summary>Расширенные параметры</summary>
+                <label className="field">Машинный ключ
+                  <input value={dictionary.key} onChange={(event) => { setKeyEdited(true); setDictionary({ ...dictionary, key: event.target.value }); }} readOnly={Boolean(selectedDictionary)} required pattern="[a-z][a-z0-9_]{0,39}" />
+                </label>
+                <small>После создания ключ изменить нельзя.</small>
+              </details>
               <fieldset className="dictionary-options">
                 <legend>Значения справочника</legend>
                 <p><small>Например: urban — Городские отделения, rural — Сельские отделения. При сохранении обновляется порядок строк. Опубликованные коды сохраняются.</small></p>
@@ -277,56 +305,33 @@ function Settings() {
                 <button type="button" className="button button-subtle" disabled={dictionary.options.length >= 100}
                   onClick={() => setDictionary({ ...dictionary, options: [...dictionary.options, { key: "", label: "", published: false }] })}>Добавить значение</button>
               </fieldset>
-              <button className="button button-subtle" disabled={busy}>
-                Сохранить справочник
-              </button>
-            </form>
+              <div className="registry-dialog-actions"><button className="button" disabled={busy}>Сохранить справочник</button>
+              <button type="button" className="button button-subtle" onClick={closeEditor} disabled={busy}>Отмена</button></div>
+            </form>)}
+            {editor === "field" && (
             <form
               id="field-form"
               onSubmit={(event) => void save(event, "field")}
             >
-              <h2>Дополнительные поля</h2>
-              <label className="field">
-                Настройка
-                <select
-                  value={selectedField}
-                  onChange={(event) =>
-                    selectField(event.target.value, configuration)
-                  }
-                >
-                  <option value="">Новое поле</option>
-                  {configuration.fields.map((row) => (
-                    <option key={row.key} value={row.key}>
-                      {row.label} · {row.key}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                Ключ
-                <input
-                  value={field.key}
-                  onChange={(event) =>
-                    setField({ ...field, key: event.target.value })
-                  }
-                  readOnly={Boolean(selectedField)}
-                  required
-                  pattern="[a-z][a-z0-9_]{0,39}"
-                  placeholder="Например, building_area"
-                />
-              </label>
               <label className="field">
                 Название
                 <input
                   value={field.label}
                   onChange={(event) =>
-                    setField({ ...field, label: event.target.value })
+                    setField({ ...field, label: event.target.value, key: keyEdited ? field.key : suggestKey(event.target.value) })
                   }
                   maxLength={120}
                   required
                   placeholder="Например, Площадь здания"
                 />
               </label>
+              <details onInvalid={(event) => { event.currentTarget.open = true; }}>
+                <summary>Расширенные параметры</summary>
+                <label className="field">Машинный ключ
+                  <input value={field.key} onChange={(event) => { setKeyEdited(true); setField({ ...field, key: event.target.value }); }} readOnly={Boolean(selectedField)} required pattern="[a-z][a-z0-9_]{0,39}" />
+                </label>
+                <small>После создания ключ изменить нельзя.</small>
+              </details>
               <label className="field">
                 Тип
                 <select
@@ -419,13 +424,12 @@ function Settings() {
                 />{" "}
                 В архиве
               </label>
-              <div>
-                <button className="button button-subtle" disabled={busy}>
-                  Сохранить поле
-                </button>
+              <div className="registry-dialog-actions">
+                <button className="button" disabled={busy}>Сохранить поле</button>
+                <button type="button" className="button button-subtle" onClick={closeEditor} disabled={busy}>Отмена</button>
               </div>
-            </form>
-          </div>
+            </form>)}
+          </dialog>
         </section>
       )}
     </>
