@@ -19,7 +19,7 @@ from shapely.ops import polygonize, unary_union
 CITY_BOUNDS = (31.211, 58.477, 31.355, 58.597)
 WORLD_BOUNDS = (-180, -85.0511287, 180, 85.0511287)
 RUSSIA_BOUNDS = (-180, 41, 180, 82)
-RUSSIA_LAYER_ZOOM = {"region": 3, "region_label": 5, "place": 3, "water": 3, "waterway": 3}
+RUSSIA_LAYER_ZOOM = {"region": 2, "region_label": 5, "place": 3, "water": 2, "waterway": 3}
 CITY_LAYER_ZOOM = {
     "road": 8, "building": 13, "water": 8, "waterway": 10,
     "landuse": 10, "railway": 9, "place": 9, "poi": 13, "boundary": 8,
@@ -203,10 +203,14 @@ def city_layers(input_path):
 
 def world_layers(path):
     countries = json.loads(path.read_text(encoding="utf-8"))["features"]
+    labels = []
     for country in countries:
-        names = country["properties"]
-        country["properties"] = {"name": names["NAME"], "name_ru": names["NAME_RU"]}
-    return {"country": countries}
+        properties = country["properties"]
+        names = {"name": properties["NAME"], "name_ru": properties["NAME_RU"]}
+        country["properties"] = names
+        label = Point(properties["LABEL_X"], properties["LABEL_Y"])
+        labels.append(feature(label, {**names, "rank": properties["LABELRANK"]}))
+    return {"country": countries, "country_label": labels}
 
 
 def natural_earth_features(input_path, dataset):
@@ -331,7 +335,7 @@ def main():
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     if args.archive in (None, "world"):
-        archive("world", world_layers(args.input / "world.geojson"), {"country": 0}, 6,
+        archive("world", world_layers(args.input / "world.geojson"), {"country": 0, "country_label": 0}, 6,
                 WORLD_BOUNDS, "Natural Earth", args, center_zoom=2)
     if args.archive in (None, "russia"):
         archive("russia", russia_layers(args.input), RUSSIA_LAYER_ZOOM, 8,
