@@ -285,7 +285,7 @@ function Operations() {
       return false;
     }
     if (range.start >= range.end) {
-      report("Конечная дата должна быть позже начальной.", true);
+      report("Конечная дата не может быть раньше начальной.", true);
       return false;
     }
     return true;
@@ -476,8 +476,8 @@ function Operations() {
           onChange={changeOffice} options={[{ value: "", label: "Все доступные отделения" }, ...(offices ?? []).map((item) => ({ value: item.id, label: item.name || item.id }))]} />
         <label className="field">С даты<input name="start" id="operations-start" type="date" required value={start}
           onChange={(event) => change({ ...filters, start: event.target.value })} /></label>
-        <label className="field">До даты<input name="end" id="operations-end" type="date" required value={end}
-          onChange={(event) => change({ ...filters, end: event.target.value })} /></label>
+        <label className="field">По дату включительно<input name="end" id="operations-end" type="date" required value={end ? addDays(end, -1) : ""}
+          onChange={(event) => change({ ...filters, end: event.target.value ? addDays(event.target.value, 1) : "" })} /></label>
         <label className="field">Статус<select name="status" id="operations-status" value={status} onChange={(event) => {
           const selection = { ...filters, status: event.target.value };
           change(selection);
@@ -489,7 +489,7 @@ function Operations() {
         <button className="button button-subtle" disabled={!offices?.length}>Показать</button>
       </form>
       <div className="operations-filter-foot">
-        <p className="operations-hint">Конечная дата не включается. <span id="operations-zone">{calendar && `Часовой пояс: ${zone}.`}</span></p>
+        <p className="operations-hint">Обе даты включены в период. <span id="operations-zone">{calendar && `Часовой пояс: ${zone}.`}</span></p>
         <div className="operations-periods" aria-label="Быстрый выбор периода">
           {([[1, "День"], [7, "Неделя"], ["month", "Месяц"]] as const).map(([period, label]) =>
             <button className="button button-subtle" type="button" key={period} data-period={period} onClick={() => {
