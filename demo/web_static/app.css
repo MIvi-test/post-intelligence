@@ -131,13 +131,9 @@ h3 { font-size: 1.125rem; font-weight: 650; }
 .identity div > span { color: var(--muted); font-size: .78rem; margin-top: .05rem; }
 .identity-mark {
   width: 2.3rem; height: 2.3rem; border-radius: .68rem; flex: none;
-  background: var(--purple); color: var(--on-brand);
-  display: grid; place-items: center; font-weight: 750; font-size: .85rem;
+  background: url("/russian-post.svg") center / contain no-repeat;
 }
-.identity .identity-mark > span { width: .22rem; border-radius: .22rem; background: #261844; }
-.identity-mark > span:nth-child(1) { height: .42rem; }
-.identity-mark > span:nth-child(2) { height: .7rem; }
-.identity-mark > span:nth-child(3) { height: .98rem; }
+.identity .identity-mark > span { display: none; }
 
 .rail-nav { display: flex; flex-direction: column; gap: .18rem; margin-top: 1.75rem; }
 .rail-group {
