@@ -42,6 +42,37 @@ class WebImportTest(unittest.TestCase):
             self.assertEqual(result["source"]["data_origin"], "confirmed_ledger")
             self.assertEqual(result["analysis"]["days"][0]["observed"], 40)
 
+    def test_working_ledger_repeated_batch_and_conflicting_value(self):
+        with DemoArchive(ARCHIVE) as archive:
+            app = WebDemo(archive)
+            self.addCleanup(app.close)
+            office = app.create_office({"code": "TEST-C03", "name": "Проверка показаний",
+                "region_id": "RU-NGR", "type": "postal_office"})["office"]
+            selection = {"office_id": office["id"], "resource": "electricity",
+                         "start": "2026-08-01", "end": "2026-09-01"}
+            app.office_ledger({**selection, "serial": "C03-METER", "rate": "7.50",
+                               "installed_at": "2026-08-01", "tariff_start": "2026-08-01",
+                               "tariff_end": "2027-01-01"}, "configure")
+            meter = app.office_ledger(selection)["meters"][0]["id"]
+            readings = [{"meter_id": meter, "measured_at": "2026-08-01T00:00",
+                         "value": "100", "unit": "kWh"}]
+            payload = {**selection, "readings": readings}
+            preview = app.office_ledger(payload, "preview")
+            receipt = app.office_ledger({**selection, "batch_id": preview["batch_id"]}, "confirm")
+            self.assertEqual(receipt["applied"], 1)
+            repeat = app.office_ledger(payload, "preview")
+            self.assertEqual(repeat["batch_id"], preview["batch_id"])
+            self.assertEqual(app.office_ledger({**selection, "batch_id": repeat["batch_id"]}, "confirm"), receipt)
+            conflict = app.office_ledger({**selection, "readings": [{**readings[0], "value": "101"}]}, "preview")
+            self.assertFalse(conflict["can_confirm"])
+            self.assertEqual(conflict["issues"][0]["message"], "conflicting readings")
+            blocked = app.office_ledger({**selection, "batch_id": conflict["batch_id"]}, "confirm")
+            self.assertEqual(blocked["status"], "blocked")
+            self.assertEqual(blocked["applied"], 0)
+            saved = app.ledger.readings(meter, confirmed_only=True)
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(saved[0]["value"], "100")
+
     def test_home_separates_working_ledger_charges_from_archive(self):
         with DemoArchive(ARCHIVE) as archive:
             app = WebDemo(archive)
