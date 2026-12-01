@@ -582,6 +582,8 @@ tr.is-optimum th::after {
 .portfolio-dialog-actions { position: sticky; bottom: -1.5rem; display: flex; flex-wrap: wrap; gap: .75rem; width: 100%; padding: 1rem 0 1.5rem; background: var(--paper); }
 .portfolio-cashflow { display: block; width: 100%; max-height: 18rem; color: var(--ink); }
 .portfolio-cashflow text { fill: currentColor; font-size: 13px; }
+.financial-details { min-width: 13rem; max-width: 44rem; }
+.financial-details summary { cursor: pointer; color: var(--purple-dark); }
 
 /* Lab KPI summary strip & Staffing cost chart */
 .lab-kpi-grid {
