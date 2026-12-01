@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
+import { init, watchChartPalette } from "./charts";
 import { fetchFinancialJob } from "./financial-jobs";
 import { calendarMonthContaining, isCalendarDate, previousCalendarPeriod, previousYearPeriod } from "./resource-periods";
 import { addDays } from "./operations-api";
@@ -143,6 +144,48 @@ function ReportSummary({ report, view }: { report: Report; view: View }) {
       </p>
     </section>
   );
+}
+
+type BreakdownRow = { id: string; name: string; amount: number; partial: boolean };
+function FinancialBreakdown({ offices, view }: { offices: Office[]; view: "overuse" | "savings" }) {
+  const container = useRef<HTMLDivElement>(null);
+  const rows: BreakdownRow[] = offices.flatMap((office) => {
+    const full = view === "savings" ? office.assessed_savings_rub : office.model_cost_rub;
+    const known = view === "savings" ? office.assessed_savings_known_rub :
+      (office.assessment ? office.assessment.known_subtotal_rub : estimated(full, office.model_cost_known_rub));
+    const value = full ?? known;
+    if ((view === "overuse" && !office.applicable) || value == null || !Number.isFinite(Number(value))) return [];
+    return [{ id: office.id, name: office.name, amount: Number(value), partial: full == null }];
+  }).slice(0, 10);
+  const chartKey = JSON.stringify(rows);
+
+  useEffect(() => {
+    if (!container.current || !rows.length) return;
+    const chart = init(container.current);
+    const unwatchTheme = watchChartPalette((theme) => chart.setOption({
+      grid: { left: 12, right: 22, top: 16, bottom: 10, containLabel: true },
+      tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, renderMode: "richText",
+        formatter: (items: { dataIndex: number }[]) => {
+          const row = rows[items[0]?.dataIndex];
+          return row ? `${row.name} · ${row.id}\n${row.partial ? "Частичная сумма" : "Полная оценка"}: ${money.format(row.amount)}` : "";
+        } },
+      xAxis: { type: "value", axisLabel: { color: theme.muted, formatter: (value: number) => number.format(value) }, splitLine: { lineStyle: { color: theme.line } } },
+      yAxis: { type: "category", inverse: true, data: rows.map((row) => `${row.name} · ${row.id}`),
+        axisLabel: { color: theme.ink, formatter: (name: string) => name.length > 30 ? `${name.slice(0, 27)}…` : name } },
+      series: [{ name: view === "savings" ? "Экономия" : "Перерасход", type: "bar", barMaxWidth: 32,
+        data: rows.map((row) => ({ value: row.amount, itemStyle: { color: row.partial ? theme.secondary : row.amount < 0 && view === "savings" ? theme.warning : theme.primary } })) }],
+    }));
+    const resize = new ResizeObserver(() => chart.resize());
+    resize.observe(container.current);
+    return () => { resize.disconnect(); unwatchTheme(); chart.dispose(); };
+  }, [chartKey, view]);
+
+  return <section className="card lab-card" aria-labelledby="financial-breakdown-title">
+    <h2 id="financial-breakdown-title">Состав по отделениям</h2>
+    {rows.length ? <><p className="lab-details">Показано отделений с доступной суммой: {rows.length} (не более 10), в выбранной сортировке, ₽. Более светлым цветом показаны частичные суммы; отрицательная экономия отражает рост затрат. Точные значения и покрытие приведены в таблице ниже.</p>
+      <div ref={container} className="financial-breakdown-chart" style={{ height: Math.max(220, rows.length * 38 + 60) }} aria-hidden="true" /></>
+      : <p>Для выбранных условий нет денежных оценок.</p>}
+  </section>;
 }
 
 function OfficeFinances({ office, unit, view, resource }: { office: Office; unit: string; view: View; resource: Filters["resource"] }) {
@@ -414,6 +457,7 @@ function App() {
             <button type="button" className="button button-subtle" disabled={!offices.length} onClick={() => exportOffices(offices, view)}>Выгрузить найденные ОПС</button>
             <button type="button" className="button button-subtle" onClick={() => { setSearch(""); setStatus(""); setSavingsOrder("descending"); setPage(0); }}>Сбросить фильтры списка</button>
           </section>
+          <FinancialBreakdown offices={offices} view={view} />
           {offices.length ? <div className="card lab-card table-wrap"><table>
             <thead><tr><th scope="col">Отделение</th><th scope="col">{view === "savings" ? "Экономия" : "Перерасход"}, ₽</th><th scope="col">{view === "savings" ? "Подтверждённые работы" : "Покрытие"}</th><th scope="col">Расшифровка</th></tr></thead>
             <tbody>{offices.slice(page * 20, page * 20 + 20).map((office) => (
