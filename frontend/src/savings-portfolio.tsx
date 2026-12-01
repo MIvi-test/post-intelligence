@@ -95,6 +95,10 @@ function App() {
   const [catalogSearch, setCatalogSearch] = useState("");
   const [catalogResource, setCatalogResource] = useState("");
   const [catalogSort, setCatalogSort] = useState("name");
+  const [catalogPage, setCatalogPage] = useState(0);
+  const [createDirty, setCreateDirty] = useState(false);
+  const [createError, setCreateError] = useState("");
+  const createDialog = useRef<HTMLDialogElement>(null);
   const [result, setResult] = useState<Result>();
   const [status, setStatus] = useState("Загружается каталог мероприятий…");
   const [busy, setBusy] = useState(false);
@@ -121,6 +125,20 @@ function App() {
     }
     return a.title.localeCompare(b.title, "ru") || a.id.localeCompare(b.id);
   }) ?? [];
+  const pageSize = 25;
+  const pageCount = Math.max(1, Math.ceil(visibleCandidates.length / pageSize));
+  const page = Math.min(catalogPage, pageCount - 1);
+  const pageCandidates = visibleCandidates.slice(page * pageSize, (page + 1) * pageSize);
+  useEffect(() => { setCatalogPage(0); }, [catalogSearch, catalogResource, catalogSort]);
+
+  function closeCreate() {
+    if (busy) return;
+    if (createDirty && !window.confirm("Отменить несохранённые изменения?")) return;
+    createDialog.current?.querySelector("form")?.reset();
+    createDialog.current?.close();
+    setCreateDirty(false);
+    setCreateError("");
+  }
   useEffect(() => {
     const controller = new AbortController();
     request<Options>("/api/demo/savings-portfolio/options", {
@@ -298,8 +316,13 @@ function App() {
               вычетом вложений. Ручной режим проверяет весь отмеченный набор.
               Меры по одному ОПС и ресурсу требуют совместной оценки эффекта.
             </p>
-            {options && <details><summary>Добавить мероприятие в мой каталог</summary>
-              <form className="lab-form" onSubmit={async (event) => {
+            {options && <><div className="lab-actions"><button type="button" className="button button-primary" onClick={() => {
+              setCreateDirty(false); setCreateError(""); createDialog.current?.showModal();
+            }}>Добавить мероприятие</button></div>
+              <dialog ref={createDialog} className="portfolio-dialog" aria-labelledby="portfolio-create-title" onCancel={(event) => { event.preventDefault(); closeCreate(); }}>
+              <h2 id="portfolio-create-title">Добавить мероприятие</h2>
+              <p>Ручная оценка для выбранного отделения; экономия является прогнозом.</p>
+              <form className="lab-form" onChange={() => setCreateDirty(true)} onSubmit={async (event) => {
                 event.preventDefault();
                 const form = event.currentTarget;
                 const data = new FormData(event.currentTarget);
@@ -307,6 +330,7 @@ function App() {
                 const item = {title: field("title"), office_id: field("office_id"),
                   resource: field("resource"), capex_rub: field("capex_rub"), annual_net_savings_rub: field("annual_net_savings_rub")};
                 setBusy(true);
+                setCreateError("");
                 try {
                   const saved = await request<Candidate>("/api/demo/savings-portfolio/measures", {
                     method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(item),
@@ -315,8 +339,9 @@ function App() {
                   setOptions({...options, candidates: [...options.candidates, saved]});
                   setIncluded(current => current.length < MAX_SELECTED ? [...current, saved.id] : current);
                   setStatus(included.length < MAX_SELECTED ? "Мероприятие сохранено и выбрано для расчёта." : "Мероприятие сохранено. Чтобы добавить его в расчёт, сначала снимите выбор с другой позиции: предел — 200."); form.reset();
+                  setCreateDirty(false); createDialog.current?.close();
                 } catch (error) {
-                  setStatus(error instanceof Error ? error.message : "Не удалось сохранить мероприятие.");
+                  setCreateError(error instanceof Error ? error.message : "Не удалось сохранить мероприятие.");
                 } finally { setBusy(false); }
               }}>
                 <label className="field">Название<input name="title" required maxLength={160} /></label>
@@ -324,8 +349,10 @@ function App() {
                 <label className="field">Ресурс<select name="resource">{Object.entries(resources).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select></label>
                 <label className="field">Вложения, ₽<input name="capex_rub" type="number" min="0" max="1000000000" step="0.01" required /></label>
                 <label className="field">Чистая экономия, ₽/год<input name="annual_net_savings_rub" type="number" min="-1000000000" max="1000000000" step="0.01" required /><small>Отрицательное значение означает дополнительные расходы.</small></label>
-                <button className="button button-subtle" disabled={busy}>Сохранить мероприятие</button>
-              </form></details>}
+                {createError && <p role="alert">{createError}</p>}
+                <div className="portfolio-dialog-actions"><button className="button button-primary" disabled={busy}>Сохранить мероприятие</button>
+                  <button type="button" className="button button-subtle" disabled={busy} onClick={closeCreate}>Отмена</button></div>
+              </form></dialog></>}
             <form onSubmit={submit}>
               <fieldset
                 disabled={busy}
@@ -422,7 +449,7 @@ function App() {
                     </thead>
                     <tbody>
                       {visibleCandidates.length ? (
-                        visibleCandidates.map((item) => (
+                        pageCandidates.map((item) => (
                           <tr key={item.id}>
                             <th scope="row">{item.title}</th>
                             <td>{item.office_id}</td>
@@ -472,6 +499,11 @@ function App() {
                     </tbody>
                   </table>
                 </div>
+                {visibleCandidates.length > pageSize && <nav className="lab-actions" aria-label="Страницы каталога">
+                  <button type="button" className="button button-subtle" disabled={page === 0} onClick={() => setCatalogPage(page - 1)}>Назад</button>
+                  <span>Страница {page + 1} из {pageCount}</span>
+                  <button type="button" className="button button-subtle" disabled={page + 1 >= pageCount} onClick={() => setCatalogPage(page + 1)}>Вперёд</button>
+                </nav>}
                 <div className="lab-actions">
                   <button
                     className="button button-primary"

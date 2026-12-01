@@ -576,6 +576,10 @@ tr.is-optimum th::after {
 .lab-subheading { margin-top: 1.25rem; font-size: .98rem; }
 .lab-overload { margin: .85rem 0 0; background: var(--amber-tint); color: var(--amber-dark); border-color: var(--source-border); }
 .lab-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .85rem; margin-top: .95rem; }
+.portfolio-dialog { width: min(48rem, calc(100% - 2rem)); max-height: min(90vh, 60rem); overflow: auto; padding: 1.5rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--paper); color: var(--ink); }
+.portfolio-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.portfolio-dialog .lab-form .field { max-width: none; flex-basis: 18rem; }
+.portfolio-dialog-actions { position: sticky; bottom: -1.5rem; display: flex; flex-wrap: wrap; gap: .75rem; width: 100%; padding: 1rem 0 1.5rem; background: var(--paper); }
 
 /* Lab KPI summary strip & Staffing cost chart */
 .lab-kpi-grid {
