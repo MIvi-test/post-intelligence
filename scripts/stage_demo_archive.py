@@ -1,4 +1,4 @@
-"""Validate and stage the immutable v1 fixture in a dedicated PostgreSQL schema."""
+"""Validate and stage an immutable demo release in a dedicated PostgreSQL schema."""
 
 import argparse
 import hashlib
@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 
 from backend.database import Database, write_transaction
 from scripts.audit_demo_archive import audit, rows
+from scripts.validate_v2_archive import validate as validate_v2
 
 
 def stage(database, path):
@@ -18,12 +19,18 @@ def stage(database, path):
     with path.open("rb") as source:
         checksum = hashlib.file_digest(source, "sha256").hexdigest()
     with ZipFile(path) as archive:
-        if sum(item.file_size for item in archive.infolist()) > 512 * 1024**2:
-            raise ValueError("Размер данных после распаковки превышает 512 МиБ.")
+        if archive.getinfo("manifest.json").file_size > 4 * 1024**2:
+            raise ValueError("Слишком большой manifest.json.")
         manifest = json.loads(archive.read("manifest.json"))
+        version = manifest.get("dataset_schema_version")
+        if version == 2:
+            validate_v2(path)
+        elif version == 1:
+            if sum(item.file_size for item in archive.infolist()) > 512 * 1024**2:
+                raise ValueError("Размер данных после распаковки превышает 512 МиБ.")
+        else:
+            raise ValueError("Неподдерживаемая версия архива.")
     report = audit(path)
-    if report["schema_version"] != 1:
-        raise ValueError("Этот загрузчик принимает только архив схемы v1.")
     if any(table["unresolved_references"] for table in report["tables"].values()):
         raise ValueError("Архив содержит неразрешённые ссылки.")
     dataset_id = report["dataset_id"]

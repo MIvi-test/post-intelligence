@@ -78,24 +78,30 @@ class DemoArchive:
                 raise
         try:
             self.manifest = self.source.manifest
-            if self.manifest.get("dataset_schema_version") != 1 or self.manifest.get("synthetic") is not True:
-                raise ValueError("expected a synthetic PEI demo archive with dataset schema version 1")
+            if self.manifest.get("dataset_schema_version") not in (1, 2) or self.manifest.get("synthetic") is not True:
+                raise ValueError("expected a synthetic PEI demo archive with dataset schema version 1 or 2")
             self.start = date.fromisoformat(self.manifest["start_date"])
             self.end = date.fromisoformat(self.manifest["end_date_exclusive"])
             self.offices = {}
             self.schedules = {}
             climate = {}
+            climate_ids = set()
             for row in self._rows("climate_points"):
-                region = row["region_id"]
-                if region in climate:
-                    raise ValueError(f"no unique climate point for region {region}")
-                climate[region] = row["id"]
+                climate_ids.add(row["id"])
+                if self.manifest["dataset_schema_version"] == 1:
+                    region = row["region_id"]
+                    if region in climate:
+                        raise ValueError(f"no unique climate point for region {region}")
+                    climate[region] = row["id"]
 
             for row in self._rows("offices"):
+                point = row.get("climate_point_id") if self.manifest["dataset_schema_version"] == 2 else climate.get(row["region_id"])
+                if self.manifest["dataset_schema_version"] == 2 and point not in climate_ids:
+                    raise ValueError(f"invalid climate point for office {row['id']}")
                 office = Office(
                     row["id"], row["region_id"], row["group_id"], row["type"], row["heating_type"],
                     _decimal(row["area_m2"]), _decimal(row["heated_area_m2"]),
-                    climate.get(row["region_id"]), row["timezone"],
+                    point, row["timezone"],
                 )
                 self._insert(self.offices, office.id, office)
                 self.schedules[office.id] = row["schedule"]
@@ -267,6 +273,7 @@ class DemoArchive:
 
     def evidence(self) -> dict:
         return {
+            **{key: self.manifest[key] for key in ("snapshot_date", "as_of", "seed") if key in self.manifest},
             "dataset_id": self.manifest["dataset_id"],
             "dataset_schema_version": self.manifest["dataset_schema_version"],
             "data_origin": "synthetic",
