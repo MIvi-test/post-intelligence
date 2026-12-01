@@ -12,6 +12,29 @@ CSV содержит пять публичных почтовых отделен
 
 Геоданные © OpenStreetMap contributors, [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Храните эту атрибуцию при использовании выборки или графа. [Лицензия и атрибуция OpenStreetMap](https://www.openstreetmap.org/copyright)
 
+## Дополнительные отделения Великого Новгорода
+
+Файл [veliky-novgorod-additional.csv](veliky-novgorod-additional.csv) дополняет пилот 14 отделениями. Координаты WGS 84 сверены с API OpenStreetMap 01.12.2026. Сопоставление выполнено по индексу `ref` объекта и адресу из списка Почты России. Точки указывают на отделения, условия проезда к ним уточняет диспетчер. [Список Почты России, стр. 5](https://info.pochta.ru/assets/Spisok_OPS_Posylka_Standart_08_08_24_45a0fa6322.pdf#page=5)
+
+| Код | Объект OpenStreetMap |
+| --- | --- |
+| 173002 | [node 440288099](https://www.openstreetmap.org/node/440288099) |
+| 173003 | [node 288404397](https://www.openstreetmap.org/node/288404397) |
+| 173008 | [node 7749777555](https://www.openstreetmap.org/node/7749777555) |
+| 173009 | [node 288455078](https://www.openstreetmap.org/node/288455078) |
+| 173011 | [node 440273971](https://www.openstreetmap.org/node/440273971) |
+| 173013 | [node 440273990](https://www.openstreetmap.org/node/440273990) |
+| 173014 | [node 287856148](https://www.openstreetmap.org/node/287856148) |
+| 173016 | [node 288417006](https://www.openstreetmap.org/node/288417006) |
+| 173017 | [node 9697340435](https://www.openstreetmap.org/node/9697340435) |
+| 173020 | [node 287813506](https://www.openstreetmap.org/node/287813506) |
+| 173021 | [node 288426193](https://www.openstreetmap.org/node/288426193) |
+| 173023 | [node 288417016](https://www.openstreetmap.org/node/288417016) |
+| 173024 | [node 288417053](https://www.openstreetmap.org/node/288417053) |
+| 173025 | [node 288417022](https://www.openstreetmap.org/node/288417022) |
+
+Чтобы догрузить координаты в рабочий реестр, откройте `/geography/import` с правом настройки реестра, выберите дополнительный CSV и укажите источник `OpenStreetMap · Великий Новгород`, ссылку `https://www.openstreetmap.org/copyright` и дату `2026-12-01`. Проверьте предпросмотр перед подтверждением. Все 19 отделений появятся в Новгородской области в дорожном режиме при доступе к этому региону и после загрузки обоих наборов. Для прокладки маршрутов по расширенному набору соберите дорожный граф с покрытием всей территории точек и дорог между ними. Границы приведённого ниже снимка рассчитаны на первоначальные пять точек.
+
 ## Граф и запуск
 
 Сохраните снимок один раз. Приведённая выборка покрывает участок города, включающий пять пилотных точек. Для рабочего региона используйте свой снимок OSM в формате `.osm.pbf` и область, достаточно широкую для автомобильных маршрутов. Сохраните исходник и метку версии, чтобы воспроизвести расчёт.
