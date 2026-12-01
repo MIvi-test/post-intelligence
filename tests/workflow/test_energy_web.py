@@ -143,7 +143,7 @@ class WebImportTest(unittest.TestCase):
             self.addCleanup(app.close)
             roads = app.road_offices()
             self.assertEqual(len(roads["offices"]), 19)
-            self.assertEqual(roads["tile_url"], "https://tile.openstreetmap.org/{z}/{x}/{y}.png")
+            self.assertIsNone(roads["tile_url"])
             office = app.registry.find_by_code("173002")
             edited = app.registry.update(office["id"], {"name": "Проверенное отделение"}, office["version"], "test")
             app.geography_import.seed_demo()

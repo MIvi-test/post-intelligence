@@ -233,7 +233,7 @@ class WebDemo:
         self.demo_users = demo_users
         self.office_simulation = OfficeSimulation(archive)
         self.infrastructure_map = InfrastructureMap(archive)
-        self.road_routing = RoadRouting(demo_tiles=demo_users)
+        self.road_routing = RoadRouting()
         self.previews = OrderedDict()
         dataset_id = archive.manifest["dataset_id"]
         self.database = database if database is not None else Database().temporary()
@@ -944,6 +944,7 @@ class WebDemo:
         routing = self.road_routing
         return {"offices": points, "routing_enabled": routing.routing_enabled,
                 "tile_url": routing.tile_url, "dataset": routing.dataset if routing.routing_enabled else None,
+                "tile_error": routing.tile_error,
                 "can_import": REQUEST_ACTOR.get() is None or "registry.configure" in REQUEST_ACTOR.get().permissions}
 
     def road_route(self, payload):

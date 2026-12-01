@@ -1,4 +1,5 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { OfficeMapPreview } from "./map-preview";
 import { answerMode, fallbackMessage, resources, showPeriod, showValue, topics, type Evidence, type Exchange, type Office, type Recommendation } from "./copilot-data";
 
 const views = { answer: "Ответ", sources: "Источники", calculations: "Расчёты" };
@@ -138,6 +139,7 @@ export function CopilotAnswer({ entry, offices, onFollowUp, renderAction }: {
       </p>
       {answer.fallback_reason && <p className="copilot-muted">{fallbackMessage[answer.fallback_reason]}</p>}
     </header>
+    {typeof officeId === "string" && officeId && <OfficeMapPreview key={officeId} officeId={officeId} />}
     <div className="copilot-tabs" role="tablist" aria-label="Разделы ответа" onKeyDown={moveTab}>
       {tabs.map((tab) => (
         <button key={tab} type="button" role="tab" id={`${id}-${tab}`} aria-controls={`${id}-panel`}

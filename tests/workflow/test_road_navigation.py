@@ -5,6 +5,13 @@ from demo.road_routing import RoadRouting, RoadRoutingUnavailable
 
 
 class OrderedRoadRouteTests(unittest.TestCase):
+    def test_invalid_fallback_template_keeps_local_map_available(self):
+        with patch.dict("os.environ", {"PEI_OSM_TILE_URL": "http://example.test/{z}/{x}/{y}.png"}):
+            routing = RoadRouting()
+        self.assertIsNone(routing.tile_url)
+        self.assertIsNone(routing.tile_origin)
+        self.assertIn("PEI_OSM_TILE_URL", routing.tile_error)
+
     def test_planned_order_is_sent_to_road_service(self):
         routing = RoadRouting()
         routing.routing_enabled = True

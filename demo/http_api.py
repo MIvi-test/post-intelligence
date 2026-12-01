@@ -33,6 +33,7 @@ from demo.energy_web import MAX_BODY, PUBLIC_PATHS, REQUEST_ACTOR, SESSION_COOKI
 from demo.energy_workflow import _encode
 from demo.financial_screen import build_financial_screen, calculate_archive_costs
 from demo.geography import ADDITIONAL_PATH, PILOT_PATH
+from demo.map_layers import infrastructure_layers
 from demo.metrics import Metrics
 from demo.office_registry import OfficeConflict
 from demo.operations import WorkConflict
@@ -192,14 +193,17 @@ def create_app(web, public_origin=None, *, metrics=None):
 
     log = logging.getLogger("uvicorn.error")
     policies = dict(_POLICIES)
-    image_sources = "'self' blob:"
+    image_sources = "'self' blob: data:"
     if web.road_routing.tile_origin:
         image_sources += f" {web.road_routing.tile_origin}"
-    policies["Content-Security-Policy"] += f"; img-src {image_sources}"
+    policies["Content-Security-Policy"] += f"; img-src {image_sources}; worker-src 'self'"
     frontend = STATIC_ROOT.parents[1] / "frontend" / "dist"
     assets = frontend / "assets"
     if assets.is_dir():
         api.mount("/frontend-assets/assets", StaticFiles(directory=assets), name="frontend-assets")
+    map_data = STATIC_ROOT / "map-data"
+    if map_data.is_dir():
+        api.mount("/map-data", StaticFiles(directory=map_data), name="map-data")
 
     @api.middleware("http")
     async def apply_policies(request, call_next):
@@ -213,6 +217,10 @@ def create_app(web, public_origin=None, *, metrics=None):
                 response = _reject(403, "Используйте настроенный адрес сервера.")
             for key, value in policies.items():
                 response.headers[key] = value
+            if request.url.path.startswith("/map-data/") and response.status_code in (200, 206, 304):
+                response.headers["Cache-Control"] = "public, max-age=3600"
+                if request.url.path.endswith((".pmtiles", ".pbf")):
+                    response.headers["Content-Type"] = "application/octet-stream"
             status = response.status_code
             return response
         finally:
@@ -518,6 +526,7 @@ def create_app(web, public_origin=None, *, metrics=None):
         "/api/demo/infrastructure-map/overuse": lambda r: web.infrastructure_overuse(_query(r)),
         "/api/demo/infrastructure-map/office": lambda r: web.infrastructure_office(_query(r)),
         "/api/map/road-offices": lambda _: web.road_offices(),
+        "/api/map/layers": lambda r: infrastructure_layers(web, _query(r)),
         "/api/demo/savings-portfolio/options": lambda _: web.savings_portfolio_options(),
         "/api/operations/offices": lambda _: web.operations_offices(),
         "/api/incidents": lambda r: web.incidents.list(_query(r)),

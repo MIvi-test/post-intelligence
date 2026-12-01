@@ -14,8 +14,6 @@ from urllib.request import Request, urlopen
 
 from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 
-OSM_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-
 
 class RoadRoutingInputError(ValueError):
     """Invalid points or no drivable route between them."""
@@ -26,11 +24,16 @@ class RoadRoutingUnavailable(RuntimeError):
 
 
 class RoadRouting:
-    def __init__(self, *, demo_tiles=False):
+    def __init__(self):
         self._url = os.environ.get("PEI_OSRM_URL", "").strip().rstrip("/")
         self.dataset = os.environ.get("PEI_OSRM_DATASET", "OSRM").strip() or "OSRM"
-        self.tile_url = os.environ.get("PEI_OSM_TILE_URL", "").strip() or (OSM_TILES if demo_tiles else None)
-        self.tile_origin = self._validate_tiles(self.tile_url)
+        self.tile_url = os.environ.get("PEI_OSM_TILE_URL", "").strip() or None
+        self.tile_error = None
+        try:
+            self.tile_origin = self._validate_tiles(self.tile_url)
+        except ValueError as error:
+            self.tile_url = self.tile_origin = None
+            self.tile_error = str(error)
         self.routing_enabled = bool(self._url)
         if self._url:
             parsed = urlsplit(self._url)

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { OfficeMapPreview } from "./map-preview";
 import { SearchableSelect } from "./entity-search";
 import { assetNames } from "./asset-names";
 import { ScheduleEditor, emptyWeek, type Interval, type Exception } from "./registry-schedule";
@@ -1016,6 +1017,8 @@ function App() {
                     aria-pressed={passportSection === key} onClick={() => setPassportSection(key)}>{label}</button>)}
               </nav>
               {passportSection === "overview" && <>
+              {office.status !== "archived" && office.lat != null && office.lon != null &&
+                <OfficeMapPreview key={office.id} officeId={office.id} office={office} />}
               <dl className="registry-fields">
                 {Object.entries(fields)
                   .filter(([k]) => !["name", "code"].includes(k))
