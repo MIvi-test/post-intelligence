@@ -693,11 +693,20 @@ class WebDemo:
 
     def registry_configuration(self):
         self._require("registry.read")
-        groups = [{"id": row["id"], "region_id": row["region_id"], "type": row["type"]}
-                  for row in archive_rows(self.archive, "office_groups")] if (
-                      self.archive.has_table("office_groups")
-                  ) else []
-        return {**self.registry.configuration(), "groups": groups}
+        groups = [{"id": row["id"], "region_id": row["region_id"], "type": row["type"], "name": row["name"]}
+                  for row in archive_rows(self.archive, "office_groups")] if self.archive.has_table("office_groups") else []
+        zones = {}
+        if self.archive.has_table("climate_points"):
+            for row in archive_rows(self.archive, "climate_points"):
+                if row.get("timezone"):
+                    zones.setdefault(row["region_id"], set()).add(row["timezone"])
+        regions = []
+        if self.archive.has_table("regions"):
+            for row in archive_rows(self.archive, "regions"):
+                candidates = zones.get(row["id"], set())
+                regions.append({"id": row["id"], "name": row["name"],
+                                "timezone": next(iter(candidates)) if len(candidates) == 1 else None})
+        return {**self.registry.configuration(), "groups": groups, "regions": regions}
 
     def save_registry_field(self, payload):
         self._require("registry.configure")

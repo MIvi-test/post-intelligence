@@ -53,7 +53,8 @@ type Field = {
   default: Value;
 };
 type Config = {
-  groups: { id: string; region_id: string; type: string }[];
+  groups: { id: string; region_id: string; type: string; name?: string }[];
+  regions: { id: string; name: string; timezone: string | null }[];
   fields: Field[];
   dictionaries: {
     key: string;
@@ -75,6 +76,39 @@ const regions: Record<string, string> = {
   R10: "Краснодарский край",
   "RU-NGR": "Новгородская область",
 };
+const timezoneCities: Record<string, string> = {
+  "Europe/Kaliningrad": "Калининград",
+  "Europe/Moscow": "Москва",
+  "Europe/Samara": "Самара",
+  "Asia/Yekaterinburg": "Екатеринбург",
+  "Asia/Omsk": "Омск",
+  "Asia/Novosibirsk": "Новосибирск",
+  "Asia/Krasnoyarsk": "Красноярск",
+  "Asia/Irkutsk": "Иркутск",
+  "Asia/Yakutsk": "Якутск",
+  "Asia/Vladivostok": "Владивосток",
+  "Asia/Magadan": "Магадан",
+  "Asia/Kamchatka": "Петропавловск-Камчатский",
+};
+const knownTimezones = new Set([
+  ...Object.keys(timezoneCities),
+  ...(typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : []),
+]);
+const legacyRegionTimezones: Record<string, string> = {
+  R05: "Asia/Yekaterinburg", R06: "Asia/Novosibirsk", R09: "Europe/Samara",
+};
+
+function timezoneLabel(zone: string, date = new Date()) {
+  try {
+    const offset = new Intl.DateTimeFormat("ru-RU", {timeZone: zone, timeZoneName: "longOffset"})
+      .formatToParts(date).find((part) => part.type === "timeZoneName")?.value;
+    return `${offset === "GMT" ? "UTC+00:00" : offset?.replace("GMT", "UTC") ?? "UTC"} — ${timezoneCities[zone] ?? zone}`;
+  } catch {
+    return zone;
+  }
+}
+const timezoneChoices = [...knownTimezones].map((value) => ({ value, label: timezoneLabel(value) }));
+
 const kinds: Record<string, string> = {
   rural_small: "Малое сельское",
   settlement: "Поселковое",
@@ -229,6 +263,7 @@ function App() {
       fields: [],
       dictionaries: [],
       groups: [],
+      regions: [],
     }),
     [ready, setReady] = useState(false),
     [filters, setFilters] = useState(initialFilters),
@@ -271,7 +306,7 @@ function App() {
       });
       try {
         const c = await request<Config>("/api/registry-configuration");
-        if (active) setConfig({ ...c, groups: c.groups ?? [] });
+        if (active) setConfig({ ...c, groups: c.groups ?? [], regions: c.regions ?? [] });
       } catch (e) {
         if (active) setMessage((e as Error).message);
       }
@@ -359,8 +394,8 @@ function App() {
   const edit = (office?: Office) => {
     detailRequest.current++;
     const defaults: Record<string, string> = {
-      region_id: "R01",
-      timezone: "Europe/Moscow",
+      region_id: config.regions[0]?.id ?? "R01",
+      timezone: config.regions[0]?.timezone ?? "Europe/Moscow",
       status: "active",
       type: "urban_medium",
     };
@@ -467,7 +502,7 @@ function App() {
         return { ...next, lat: original ? String(editedOffice.lat ?? "") : "",
           lon: original ? String(editedOffice.lon ?? "") : "",
           ...(key === "region_id" ? { group_id: original ? editedOffice.group_id ?? "" : "",
-            ...(mode === "create" ? {timezone: ({R05: "Asia/Yekaterinburg", R06: "Asia/Novosibirsk", R09: "Europe/Samara"} as Record<string, string>)[value] || "Europe/Moscow"} : {}) } : {}) };
+            ...(mode === "create" ? {timezone: config.regions.find((entry) => entry.id === value)?.timezone ?? legacyRegionTimezones[value] ?? current.timezone} : {}) } : {}) };
       });
       return;
     }
@@ -543,9 +578,15 @@ function App() {
       setSaving(false);
     }
   };
+  const regionLabels = config.regions.length
+    ? Object.fromEntries(config.regions.map(({ id, name }) => [id, name]))
+    : regions;
+  const timezoneOptions = form.timezone && !knownTimezones.has(form.timezone)
+    ? [{ value: form.timezone, label: timezoneLabel(form.timezone) }, ...timezoneChoices]
+    : timezoneChoices;
   const configuredGroups = config.dictionaries.find((entry) => entry.key === "office_groups")?.options ?? {};
   const archiveGroups = Object.fromEntries(config.groups.map((group) => [
-    group.id, `${regions[group.region_id] ?? group.region_id} · ${kinds[group.type] ?? group.type}`,
+    group.id, group.name || `${regionLabels[group.region_id] ?? group.region_id} · ${kinds[group.type] ?? group.type}`,
   ]));
   const groupLabels = { ...archiveGroups, ...configuredGroups };
   const formGroups = {
@@ -554,10 +595,12 @@ function App() {
     ...configuredGroups,
   };
   const selectOptions: Record<string, Record<string, string>> = {
-    region_id: regions, status: statuses, type: kinds, group_id: formGroups,
+    region_id: regionLabels, status: statuses, type: kinds, group_id: formGroups,
   };
   const cardValue = (key: string, row: Office) =>
-    key === "group_id" && row.group_id ? groupLabels[row.group_id] ?? row.group_id : shown(key, row);
+    key === "group_id" && row.group_id ? groupLabels[row.group_id] ?? row.group_id
+      : key === "region_id" ? regionLabels[row.region_id] ?? row.region_id
+      : key === "timezone" ? timezoneLabel(row.timezone) : shown(key, row);
   const activeFields = config.fields.filter((f) => !f.archived),
     filterField = activeFields.find((f) => f.key === filters.field),
     office = selected?.office;
@@ -627,10 +670,10 @@ function App() {
               options={[
                 { value: "", label: "Все регионы" },
                 ...Object.entries({
-                  ...regions,
+                  ...regionLabels,
                   ...Object.fromEntries(
                     [...rows.map((row) => row.region_id), filters.region_id]
-                      .filter((id) => id && !Object.hasOwn(regions, id))
+                      .filter((id) => id && !Object.hasOwn(regionLabels, id))
                       .map((id) => [id, id]),
                   ),
                 }).map(([value, label]) => ({ value, label })),
@@ -764,7 +807,7 @@ function App() {
                           {o.address_label}
                         </small>
                       </td>
-                      <td>{regions[o.region_id] || o.region_id}</td>
+                      <td>{regionLabels[o.region_id] || o.region_id}</td>
                       <td>
                         <span className="registry-badge" data-status={o.status}>
                           {statuses[o.status] || o.status}
@@ -977,7 +1020,9 @@ function App() {
             <form onSubmit={save}>
               <div className="registry-edit-grid">
                 {Object.entries(fields).filter(([key]) => key !== "schedule").map(([key, label]) => (
-                  <label className="field" key={key}>
+                  key === "timezone" ? <SearchableSelect key={key} label={label}
+                    value={form.timezone} options={timezoneOptions} placeholder="Город, UTC-смещение или код IANA"
+                    onChange={(value) => changeField(key, value)} /> : <label className="field" key={key}>
                     {label}
                     {selectOptions[key] ? (
                       <select
@@ -1039,13 +1084,7 @@ function App() {
                         max={
                           key === "lat" ? 90 : key === "lon" ? 180 : undefined
                         }
-                        list={
-                          key === "heating_type"
-                              ? "known-heating"
-                              : key === "timezone"
-                                ? "known-timezones"
-                                : undefined
-                        }
+                        list={key === "heating_type" ? "known-heating" : undefined}
                       />
                     )}
                     {key === "status" && <small>{statusHelp[form.status]}</small>}
@@ -1062,11 +1101,6 @@ function App() {
                     <option key={k} value={k}>
                       {v}
                     </option>
-                  ))}
-                </datalist>
-                <datalist id="known-timezones">
-                  {(typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : ["Europe/Moscow", "Europe/Samara", "Asia/Yekaterinburg", "Asia/Novosibirsk", "Asia/Krasnoyarsk"]).map((x) => (
-                    <option key={x} value={x} label={`${new Intl.DateTimeFormat("ru-RU", {timeZone: x, timeZoneName: "longOffset"}).formatToParts(new Date()).find(p => p.type === "timeZoneName")?.value.replace("GMT", "UTC")} — ${{"Europe/Moscow": "Москва", "Europe/Samara": "Самара", "Asia/Yekaterinburg": "Екатеринбург", "Asia/Novosibirsk": "Новосибирск", "Asia/Krasnoyarsk": "Красноярск"}[x] || x}`} />
                   ))}
                 </datalist>
               </div>
