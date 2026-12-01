@@ -40,7 +40,7 @@ from demo.operations import SCHEDULED, TRANSITIONS, OperationsStore
 from demo.receipt_comparison import ReceiptComparisons
 from demo.road_routing import RoadRouting
 from demo.savings_portfolio_data import portfolio_candidates, portfolio_evidence
-from demo.portfolio_import import import_measures
+from demo.portfolio_import import import_measures, install_portfolio_columns
 from demo.savings_verification import SavingsVerification
 from demo.simulation_history import SimulationHistory
 from demo.simulation_office import OfficeSimulation, replay_office_run
@@ -250,6 +250,7 @@ class WebDemo:
                     owner text NOT NULL, office_id text NOT NULL, title text NOT NULL,
                     resource text NOT NULL, capex_rub numeric(14,2) NOT NULL,
                     annual_net_savings_rub numeric(14,2) NOT NULL)""")
+                install_portfolio_columns(connection)
                 have_accounts = connection.execute("SELECT to_regclass('access_user') IS NOT NULL AS enabled").fetchone()["enabled"]
             self.auth = AuthStore(self.database, public=public) if public or demo_users or have_accounts else None
             if self.auth is not None:
@@ -602,7 +603,8 @@ class WebDemo:
     def _portfolio_catalog(self, scope):
         with self.database.connect() as connection:
             rows = connection.execute("""SELECT 'user-' || id AS id, office_id, title, resource,
-                capex_rub, annual_net_savings_rub, office_id || '/' || resource AS overlap_key
+                capex_rub, annual_net_savings_rub, coalesce(overlap_key, office_id || '/' || resource) AS overlap_key,
+                mandatory, annual_gross_savings_rub, annual_incremental_opex_rub, estimation_method, source_id
                 FROM portfolio_measure WHERE owner = %s AND office_id = ANY(%s) ORDER BY id""",
                 (self._simulation_owner(), list(scope))).fetchall()
         return [*portfolio_candidates(scope), *rows]

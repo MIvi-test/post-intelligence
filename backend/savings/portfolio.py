@@ -90,6 +90,7 @@ def plan_portfolio(candidates, payload):
         raise ValueError("В каталоге повторяется идентификатор мероприятия.")
     considered = _ids(payload.get("candidate_ids"), "Допущенные мероприятия", records)
     required = _ids(payload.get("required_ids"), "Обязательные мероприятия", considered)
+    required |= {item_id for item_id in considered if records[item_id].get("mandatory") is True}
     fixed_ids = considered if mode == "manual" else required
     fixed = tuple(records[item_id] for item_id in sorted(fixed_ids))
     fixed_cost, _ = _totals(fixed)
