@@ -4,7 +4,9 @@ import io
 import json
 from zipfile import ZipFile
 
-import pytest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
 
 from scripts.validate_v2_archive import validate
 
@@ -38,23 +40,26 @@ def make_archive(path, mutate=None):
             archive.writestr(name, data)
 
 
-def test_valid_structural_subset(tmp_path):
-    path = tmp_path / 'data.zip'
-    make_archive(path)
-    result = validate(path)
-    assert result['status'] == 'passed'
-    assert 'physical and financial invariants' in result['not_checked']
+class ValidateV2ArchiveTests(TestCase):
+    def test_valid_structural_subset(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "data.zip"
+            make_archive(path)
+            result = validate(path)
+        self.assertEqual(result["status"], "passed")
+        self.assertIn("physical and financial invariants", result["not_checked"])
 
-
-@pytest.mark.parametrize('mutate, error', [
-    (lambda m, c: m['files']['offices.csv'].update(sha256='0' * 64), 'SHA-256 mismatch'),
-    (lambda m, c: m['files']['offices.csv'].update(rows=1199), 'row count mismatch'),
-    (lambda m, c: m['region_quotas'].update(R00=60), 'region_quotas'),
-    (lambda m, c: m.update(synthetic=False), 'synthetic'),
-    (lambda m, c: c.update({'../unsafe.csv': b'x'}), 'unsafe ZIP path'),
-])
-def test_rejects_bad_archive(tmp_path, mutate, error):
-    path = tmp_path / 'data.zip'
-    make_archive(path, mutate)
-    with pytest.raises(ValueError, match=error):
-        validate(path)
+    def test_rejects_bad_archive(self):
+        cases = [
+            (lambda m, c: m["files"]["offices.csv"].update(sha256="0" * 64), "SHA-256 mismatch"),
+            (lambda m, c: m["files"]["offices.csv"].update(rows=1199), "row count mismatch"),
+            (lambda m, c: m["region_quotas"].update(R00=60), "region_quotas"),
+            (lambda m, c: m.update(synthetic=False), "synthetic"),
+            (lambda m, c: c.update({"../unsafe.csv": b"x"}), "unsafe ZIP path"),
+        ]
+        for mutate, error in cases:
+            with self.subTest(error=error), TemporaryDirectory() as directory:
+                path = Path(directory) / "data.zip"
+                make_archive(path, mutate)
+                with self.assertRaisesRegex(ValueError, error):
+                    validate(path)
