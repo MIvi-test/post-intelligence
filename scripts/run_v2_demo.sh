@@ -2,12 +2,35 @@
 set -eu
 
 cd "$(dirname "$0")/.."
-export PEI_ARCHIVE_HOST_FILE="${PEI_ARCHIVE_HOST_FILE:-$PWD/dataset/pei-demo-2026q3-v2.zip}"
-export PEI_ARCHIVE_DB_SCHEMA="${PEI_ARCHIVE_DB_SCHEMA:-pei_stage_v2}"
-export PEI_ARCHIVE_DATASET_ID=pei-demo-2026q3-v2
-export PEI_DB_SCHEMA="${PEI_DB_SCHEMA:-pei_demo_v2}"
+case "${PEI_V2_RELEASE:-base}" in
+    base)
+        release=pei-demo-2026q3-v2
+        project=pei-demo-v2
+        stage=pei_stage_v2
+        workspace=pei_demo_v2
+        ;;
+    cold-wave)
+        release=pei-demo-2026q3-v2-cold-wave
+        project=pei-demo-v2-cold-wave
+        stage=pei_stage_v2_cold_wave
+        workspace=pei_demo_v2_cold_wave
+        ;;
+    *)
+        printf '%s\n' 'PEI_V2_RELEASE: укажите base или cold-wave.' >&2
+        exit 2
+        ;;
+esac
+export PEI_ARCHIVE_HOST_FILE="${PEI_ARCHIVE_HOST_FILE:-$PWD/dataset/$release.zip}"
+export PEI_ARCHIVE_DB_SCHEMA="${PEI_ARCHIVE_DB_SCHEMA:-$stage}"
+export PEI_ARCHIVE_DATASET_ID="$release"
+export PEI_DB_SCHEMA="${PEI_DB_SCHEMA:-$workspace}"
 
 if [ ! -f "$PEI_ARCHIVE_HOST_FILE" ]; then
-    python3 -B -m dataset.generator --output "$PEI_ARCHIVE_HOST_FILE"
+    if [ "$project" = pei-demo-v2-cold-wave ]; then
+        python3 -B -m dataset.generator --cold-wave --output "$PEI_ARCHIVE_HOST_FILE" \
+            --truth-output "${PEI_V2_TRUTH_OUTPUT:-$PWD/dataset/$release.truth.json}"
+    else
+        python3 -B -m dataset.generator --output "$PEI_ARCHIVE_HOST_FILE"
+    fi
 fi
-exec docker compose -p pei-demo-v2 up --build -d --wait --wait-timeout 600 "$@"
+exec docker compose -p "$project" up --build -d --wait --wait-timeout 600 "$@"

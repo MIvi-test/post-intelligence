@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 from zoneinfo import ZoneInfo
 
+from dataset.generator import cold_waves
 from dataset.generator.population import AS_OF, DATASET_ID, END_DATE_EXCLUSIVE, SEED, START_DATE, build_population
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -54,7 +55,7 @@ def temperature_series(rng, climate, days):
     return values
 
 
-def observations(population, emit):
+def observations(population, emit, episodes=()):
     rng = Random(SEED)
     days = [START + i * DAY for i in range((END - START).days)]
     regions = {row["id"]: row for row in population["regions"]}
@@ -90,10 +91,13 @@ def observations(population, emit):
                      component_type="variable", pricing_category="demo_business", currency="RUB", source="synthetic_model")
     for point in population["climate_points"]:
         point_id, region_id = point["id"], point["region_id"]
+        temperatures[point_id] = temperature_series(rng, point["climate"], days)
+    cold_waves.apply(temperatures, episodes)
+    for point in population["climate_points"]:
+        point_id, region_id = point["id"], point["region_id"]
         lat, lon = anchors[region_id]
         emit("climate_points", point_id, region_id=region_id, latitude=lat, longitude=lon,
              timezone=regions[region_id]["timezone"])
-        temperatures[point_id] = temperature_series(rng, point["climate"], days)
         for day, temp in temperatures[point_id].items():
             emit("weather", f"{point_id}/{day}", climate_point_id=point_id, local_date=day, temperature_c=temp,
                  source="synthetic_seasonal_ar1", quality="modeled", hdd18=round(max(0, 18 - temp), 2),
@@ -238,7 +242,15 @@ def write_hours(emit, office_id, meter, day, left, right, tz, total, opened, tar
              quality="missing" if missing else "modeled", method="weighted_hourly_distribution", tariff_id=tariff)
 
 
-def make_dataset(target, template):
+def make_dataset(target, template, *, cold_wave=False, truth_path=None):
+    if cold_wave != (truth_path is not None):
+        raise ValueError("Для варианта с холодовой волной укажите отдельный путь к офлайн-разметке.")
+    if truth_path is not None and truth_path.resolve() in (target.resolve(), template.resolve()):
+        raise ValueError("Разметку нужно сохранить отдельно от архивов.")
+    if cold_wave and target.resolve() == (ROOT / "dataset" / f"{DATASET_ID}.zip").resolve():
+        raise ValueError("Используйте отдельный ZIP для варианта с холодовой волной.")
+    dataset_id = cold_waves.RELEASE_ID if cold_wave else DATASET_ID
+    episodes = cold_waves.plan() if cold_wave else ()
     population = build_population()
     headers = {}
     with ZipFile(template) as fixture:
@@ -265,11 +277,11 @@ def make_dataset(target, template):
                 tables[name].writeheader()
 
             def emit(table, row_id, **values):
-                tables[table].writerow({"id": row_id, "dataset_id": DATASET_ID,
+                tables[table].writerow({"id": row_id, "dataset_id": dataset_id,
                                       "is_synthetic": "true", "provenance": "synthetic_v2", **values})
                 counts[table] += 1
 
-            observations(population, emit)
+            observations(population, emit, episodes)
         files = {}
         output = folder / "release.zip"
         with ZipFile(output, "w", allowZip64=True) as archive:
@@ -295,8 +307,16 @@ def make_dataset(target, template):
                                 "Scenario labels are excluded from runtime exports"],
                 "scenarios": ["S01", "S02", "S04", "S09", "S17", "S26", "S34"], "files": files,
             }
+            if cold_wave:
+                manifest["dataset_id"] = dataset_id
+                manifest["generator_version"] = "pei-v2-energy/1-cold-wave"
+                manifest["scenarios"].append("S06")
             archive.writestr(ZipInfo("manifest.json"), json.dumps(manifest, ensure_ascii=False, sort_keys=True))
         output.replace(target)
+    if truth_path is not None:
+        truth_path.parent.mkdir(parents=True, exist_ok=True)
+        truth_path.write_text(json.dumps({"dataset_id": dataset_id, "episodes": episodes}, indent=2) + "\n",
+                              encoding="utf-8")
     return manifest
 
 
@@ -304,7 +324,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "dataset/pei-demo-2026q3-v2.zip")
     parser.add_argument("--template", type=Path, default=ROOT / "dataset/pei-demo-2026q3-v1.zip")
+    parser.add_argument("--cold-wave", action="store_true")
+    parser.add_argument("--truth-output", type=Path)
     args = parser.parse_args()
-    result = make_dataset(args.output, args.template)
+    result = make_dataset(args.output, args.template, cold_wave=args.cold_wave, truth_path=args.truth_output)
     print(json.dumps({"dataset_id": result["dataset_id"], "files": {name: info["rows"] for name, info in result["files"].items()}},
                      ensure_ascii=False, indent=2))
