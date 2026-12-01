@@ -418,11 +418,16 @@ def create_app(web, public_origin=None, *, metrics=None):
             finished = financial_jobs[key].get("finished")
             if finished is not None and now - finished > 600:
                 del financial_jobs[key]
+        scope = {point["id"] for point in inputs[0]}
+        for key, job in financial_jobs.items():
+            if (job["status"] in ("queued", "running") and job["owner"] == owner
+                    and job["query"] == query and job["scope"] == scope):
+                return _json({"job_id": key, "status": job["status"]}, 202)
         active = sum(job["status"] in ("queued", "running") for job in financial_jobs.values())
         if active >= 8 or len(financial_jobs) >= 64:
             return _reject(429, "Очередь финансовых расчётов заполнена. Повторите запрос позже.")
         key = uuid4().hex
-        job = {"owner": owner, "query": query, "scope": {point["id"] for point in inputs[0]}, "status": "queued"}
+        job = {"owner": owner, "query": query, "scope": scope, "status": "queued"}
         financial_jobs[key] = job
         task = asyncio.create_task(run_financial_job(job, inputs))
         financial_tasks.add(task)

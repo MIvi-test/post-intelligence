@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
+import { fetchFinancialJob } from "./financial-jobs";
 import { calendarMonthContaining, previousCalendarPeriod, previousYearPeriod } from "./resource-periods";
 
 type Value = string | number | null;
@@ -81,29 +82,11 @@ const query = new URLSearchParams(location.search);
 const scopeQuery = new URLSearchParams();
 query.forEach((value, key) => { if (["region", "group", "office_id"].includes(key)) scopeQuery.append(key, value); });
 
-async function fetchReport(path: string, params: URLSearchParams, signal: AbortSignal, progress: (message: string) => void) {
-  async function json(url: string, init?: RequestInit) {
-    const response = await fetch(url, { ...init, signal });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Не удалось загрузить финансовый отчёт.");
-    return data;
-  }
-
-  if (path !== "/api/financial") return json(`${path}?${params}`);
-  const { job_id } = await json("/api/financial/jobs", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query: params.toString() }),
-  });
-  const url = "/api/financial/jobs?" + new URLSearchParams({job_id});
-  for (;;) {
-    signal.throwIfAborted();
-    const job = await json(url);
-    if (job.status === "succeeded") return job.report;
-    if (job.status === "failed") throw new Error("Финансовый расчёт завершился ошибкой. Повторите запрос.");
-    progress(job.status === "queued" ? "Расчёт в очереди…" : "Рассчитываем финансовые показатели…");
-    await new Promise(resolve => setTimeout(resolve, 1200));
-  }
+async function fetchCharges(params: URLSearchParams, signal: AbortSignal): Promise<ChargeReport> {
+  const response = await fetch(`/api/home/summary?${params}`, { signal });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Не удалось загрузить начисления.");
+  return data;
 }
 
 function ReportSummary({ report, view }: { report: Report; view: View }) {
@@ -269,21 +252,22 @@ function App() {
     setBusy(true);
     async function load() {
       try {
-        const path = view === "charges" ? "/api/home/summary" : "/api/financial";
         if (view === "charges") {
           const end = applied.end || (applied.start ? calendarMonthContaining(applied.start).end : "2026-10-01");
           const start = applied.start || previousCalendarPeriod(new Date(`${end}T12:00:00`), "month").start;
           const prior = previousYearPeriod({ start, end });
           params.set("start", start); params.set("end", end);
           params.set("reference_start", prior.start); params.set("reference_end", prior.end);
-        }
-        const data = await fetchReport(path, params, controller.signal, setProgress);
-        if (controller.signal.aborted) return;
-        if (view === "charges") {
+          const data = await fetchCharges(params, controller.signal);
+          if (controller.signal.aborted) return;
           setChargeReport(data);
           setFilters({ ...applied, start: params.get("start")!, end: params.get("end")! });
           return;
         }
+        const data = await fetchFinancialJob<Report>(
+          JSON.stringify({ query: params.toString() }), controller.signal, setProgress,
+        );
+        if (controller.signal.aborted) return;
         setReport(data);
         setFilters({
           resource: applied.resource,

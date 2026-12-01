@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { init, watchChartPalette } from "./charts";
 import { SearchableSelect } from "./entity-search";
+import { fetchFinancialJob } from "./financial-jobs";
 import { officeCalendarDate, periodDays, previousCalendarPeriod, previousYearPeriod, type CalendarPreset } from "./resource-periods";
 import "./home.css";
 
@@ -71,6 +72,10 @@ async function fetchData<T>(path: string, options: RequestInit): Promise<T> {
     throw new Error(data?.error || "Сервер не смог загрузить данные.");
   }
   return response.json();
+}
+
+function fetchFinancialMetrics(_path: string, options: RequestInit) {
+  return fetchFinancialJob<Finance>(options.body!, options.signal!);
 }
 
 function useData<T>(path: string, payload = "", load: (path: string, options: RequestInit) => Promise<T> = fetchData) {
@@ -216,7 +221,10 @@ function Home() {
   const chargesUrl = "/financial?" + summaryQuery + "&view=charges";
   const rangeCovered = lastArchive && range.end <= lastArchive;
   const summary = useData<Summary>(officeQuery.data && role ? "/api/home/summary?" + summaryQuery : "");
-  const financial = useData<Finance>(rangeCovered && role ? "/api/financial?" + financeQuery : "");
+  const financial = useData<Finance>(
+    rangeCovered && role ? "/api/financial/jobs" : "",
+    JSON.stringify({ query: financeQuery.toString() }), fetchFinancialMetrics,
+  );
   const regionOfficeIds = scopeOffice ? new Set([scopeOffice.id])
     : group || regionIds.length ? new Set(accessibleOffices.filter(item => inRegion(item) && (!group || item.group_id === group)).map(item => item.id))
     : null;
