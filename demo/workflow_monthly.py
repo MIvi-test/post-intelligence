@@ -132,7 +132,7 @@ def _difference(value, reference, factor, reference_factor):
 def monthly_archive_estimate(archive, office, *, resource, start, end, reference_start,
                              reference_end, normalize_daily):
     """Read modeled monthly charges separately from the cumulative registers."""
-    if "charges.csv" not in archive.archive.namelist() or not archive.applicable(resource, [office]):
+    if not archive.has_table("charges") or not archive.applicable(resource, [office]):
         return None
 
     periods = ((start, end), (reference_start, reference_end))

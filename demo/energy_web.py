@@ -689,7 +689,7 @@ class WebDemo:
         self._require("registry.read")
         groups = [{"id": row["id"], "region_id": row["region_id"], "type": row["type"]}
                   for row in archive_rows(self.archive, "office_groups")] if (
-                      "office_groups.csv" in self.archive.archive.namelist()
+                      self.archive.has_table("office_groups")
                   ) else []
         return {**self.registry.configuration(), "groups": groups}
 

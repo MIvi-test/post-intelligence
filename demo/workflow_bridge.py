@@ -4,7 +4,7 @@ import csv
 from collections.abc import Iterable
 from datetime import date, datetime, time
 from decimal import Decimal
-from io import StringIO, TextIOWrapper
+from io import StringIO
 from zoneinfo import ZoneInfo
 
 from backend.analytics.archive import DemoArchive
@@ -15,8 +15,7 @@ from backend.resources.service import register_tariff
 
 
 def archive_rows(archive: DemoArchive, table: str):
-    with archive.archive.open(f"{table}.csv") as raw, TextIOWrapper(raw, encoding="utf-8") as source:
-        yield from csv.DictReader(source, strict=True)
+    yield from archive.rows(table)
 
 
 def period_bounds(office: Office, start: date, end: date) -> tuple[datetime, datetime]:

@@ -37,7 +37,7 @@ def portfolio_candidates(office_ids: Iterable[str]) -> list[dict]:
 
 
 def portfolio_evidence(archive: DemoArchive, office_ids: Iterable[str]) -> list[dict]:
-    if _LED_OFFICE not in office_ids or "measures.csv" not in archive.archive.namelist():
+    if _LED_OFFICE not in office_ids or not archive.has_table("measures"):
         return []
     if not any(
         row["id"] == _LED_MEASURE and row["office_id"] == _LED_OFFICE
@@ -45,7 +45,7 @@ def portfolio_evidence(archive: DemoArchive, office_ids: Iterable[str]) -> list[
     ):
         return []
 
-    case = CaseStudies(archive.archive).led(_LED_MEASURE)
+    case = CaseStudies(archive).led(_LED_MEASURE)
     impact = case["impact"]
     return [{
         "id": case["measure_id"],

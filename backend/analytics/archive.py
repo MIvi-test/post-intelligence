@@ -2,6 +2,7 @@
 
 import csv
 import json
+import hashlib
 import re
 from collections.abc import Iterator
 from datetime import date, datetime, time, timedelta, timezone
@@ -26,14 +27,57 @@ def _decimal(value: str) -> Decimal | None:
     return parsed
 
 
+class ZipRowSource:
+    """Row source backed by the original demo ZIP, including byte-level checksums."""
+
+    def __init__(self, archive: ZipFile):
+        self.archive = archive
+        self.manifest = json.loads(archive.read("manifest.json"))
+
+    def has_table(self, table: str) -> bool:
+        return f"{table}.csv" in self.archive.namelist()
+
+    def rows(self, table: str, filters=None):
+        with self.archive.open(f"{table}.csv") as raw, TextIOWrapper(raw, encoding="utf-8") as source:
+            rows = csv.DictReader(source, strict=True)
+            if filters is None:
+                yield from rows
+                return
+            while batch := list(islice(rows, 4096)):
+                frame = pd.DataFrame.from_records(batch)
+                mask = pd.Series(True, index=frame.index)
+                for column, allowed in filters.items():
+                    mask &= frame[column].isin(allowed)
+                yield from frame.loc[mask].to_dict("records")
+
+    def verify_table(self, table: str) -> str:
+        filename = f"{table}.csv"
+        expected = self.manifest["files"][filename]["sha256"]
+        with self.archive.open(filename) as source:
+            actual = hashlib.file_digest(source, "sha256").hexdigest()
+        if actual != expected:
+            raise ValueError(f"archive table does not match the manifest: {filename}")
+        return actual
+
+
 class DemoArchive:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path | None = None, *, source=None):
+        if (path is None) == (source is None):
+            raise ValueError("provide exactly one archive path or row source")
         self.path = path
+        self.source = source
+        self._zip = None
 
     def __enter__(self):
-        self.archive = ZipFile(self.path)
+        if self.source is None:
+            self._zip = ZipFile(self.path)
+            try:
+                self.source = ZipRowSource(self._zip)
+            except BaseException:
+                self._zip.close()
+                raise
         try:
-            self.manifest = json.loads(self.archive.read("manifest.json"))
+            self.manifest = self.source.manifest
             if self.manifest.get("dataset_schema_version") != 1 or self.manifest.get("synthetic") is not True:
                 raise ValueError("expected a synthetic PEI demo archive with dataset schema version 1")
             self.start = date.fromisoformat(self.manifest["start_date"])
@@ -65,30 +109,30 @@ class DemoArchive:
                 if row["currency"] == "RUB" and row["component_type"] == "variable":
                     self._insert(self.rates, row["id"], row)
         except BaseException:
-            self.archive.close()
+            if self._zip is not None:
+                self._zip.close()
             raise
         return self
 
     def __exit__(self, *_):
-        self.archive.close()
+        if self._zip is not None:
+            self._zip.close()
+
+    def rows(self, table: str, filters=None):
+        return self.source.rows(table, filters=filters)
 
     def _rows(self, table: str, *, filters=None):
-        with self.archive.open(f"{table}.csv") as raw, TextIOWrapper(raw, encoding="utf-8") as source:
-            rows = csv.DictReader(source, strict=True)
-            if filters is None:
-                yield from rows
-                return
-            # Keep source strings intact for Decimal conversion and process bounded chunks.
-            while batch := list(islice(rows, 4096)):
-                frame = pd.DataFrame.from_records(batch)
-                mask = pd.Series(True, index=frame.index)
-                for column, allowed in filters.items():
-                    mask &= frame[column].isin(allowed)
-                yield from frame.loc[mask].to_dict("records")
+        return self.rows(table, filters=filters)
+
+    def has_table(self, table: str) -> bool:
+        return self.source.has_table(table)
+
+    def verify_table(self, table: str) -> str:
+        return self.source.verify_table(table)
 
     def ground_truth(self):
         """Return scenario labels for evaluation after scoring."""
-        if "ground_truth.csv" in self.archive.namelist():
+        if self.has_table("ground_truth"):
             yield from self._rows("ground_truth")
 
     @staticmethod

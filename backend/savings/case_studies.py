@@ -1,13 +1,10 @@
 """Reconstruct savings examples from the PEI dataset and preserve their provenance."""
 
-import csv
-import hashlib
-import json
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
-from io import TextIOWrapper
 from zipfile import ZipFile
 
+from backend.analytics.archive import ZipRowSource
 from backend.savings.finance import PairedDay, paired_savings
 
 
@@ -35,8 +32,8 @@ def _one(rows, field: str, value: str) -> dict:
 
 class CaseStudies:
     def __init__(self, archive: ZipFile):
-        self.archive = archive
-        self.manifest = json.loads(archive.read("manifest.json"))
+        self.source_adapter = ZipRowSource(archive) if isinstance(archive, ZipFile) else archive
+        self.manifest = self.source_adapter.manifest
         if self.manifest.get("dataset_schema_version") != 1 or self.manifest.get("synthetic") is not True:
             raise ValueError("expected a synthetic PEI demo archive with dataset schema version 1")
         self.offices = {}
@@ -53,17 +50,14 @@ class CaseStudies:
             self.tariffs[key] = row
 
     def rows(self, table: str):
-        with self.archive.open(f"{table}.csv") as raw, TextIOWrapper(raw, encoding="utf-8") as source:
-            yield from csv.DictReader(source, strict=True)
+        return self.source_adapter.rows(table)
 
     def source(self, *tables: str) -> dict:
         files = {}
         for table in tables:
             filename = f"{table}.csv"
             expected = self.manifest["files"][filename]["sha256"]
-            with self.archive.open(filename) as source:
-                actual = hashlib.file_digest(source, "sha256").hexdigest()
-            if actual != expected:
+            if self.source_adapter.verify_table(table) != expected:
                 raise ValueError(f"archive table does not match the manifest: {filename}")
             files[filename] = expected
         return {
