@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { init, watchChartPalette } from "./charts";
+import { SearchableSelect } from "./entity-search";
 import { fetchFinancialJob } from "./financial-jobs";
 import { calendarMonthContaining, isCalendarDate, previousCalendarPeriod, previousYearPeriod } from "./resource-periods";
 import { addDays } from "./operations-api";
@@ -82,8 +83,16 @@ const display = (value: Value, formatter = number) =>
 const estimated = (full: Value, known: Value) => full ?? (known != null && Number(known) > 0 ? known : null);
 type View = "overuse" | "savings" | "charges";
 const query = new URLSearchParams(location.search);
-const scopeQuery = new URLSearchParams();
-query.forEach((value, key) => { if (["region", "group", "office_id"].includes(key)) scopeQuery.append(key, value); });
+type Scope = { regions: string[]; group: string; office: string };
+type ScopeOffice = { id: string; name: string; region_id: string; region_name: string; group_id?: string | null };
+const initialScope: Scope = { regions: [...new Set(query.getAll("region").filter(Boolean))], group: query.get("group") ?? "", office: query.get("office_id") ?? "" };
+function scopeParams(scope: Scope) {
+  const params = new URLSearchParams();
+  for (const region of scope.regions) params.append("region", region);
+  if (scope.group) params.set("group", scope.group);
+  if (scope.office) params.set("office_id", scope.office);
+  return params;
+}
 const calendarDate = new Intl.DateTimeFormat("ru-RU", { timeZone: "UTC" });
 function showPeriod(start: string, end: string) {
   if (!isCalendarDate(start) || !isCalendarDate(end) || start >= end) return `${start} — ${end}`;
@@ -288,6 +297,11 @@ type ChargeReport = { working_current?: (LedgerCharge & {by_resource: Record<str
 function App() {
   const [filters, setFilters] = useState(defaults);
   const [applied, setApplied] = useState(defaults);
+  const [scope, setScope] = useState(initialScope);
+  const [appliedScope, setAppliedScope] = useState(initialScope);
+  const [scopeOffices, setScopeOffices] = useState<ScopeOffice[]>();
+  const [scopeError, setScopeError] = useState("");
+  const [resourceNotice, setResourceNotice] = useState("");
   const [report, setReport] = useState<Report>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(true);
@@ -296,14 +310,38 @@ function App() {
   const [view, setView] = useState<View>(query.get("view") === "savings" ? "savings" : query.get("view") === "charges" ? "charges" : "overuse");
   const [chargeReport, setChargeReport] = useState<ChargeReport>();
   const [chargeResource, setChargeResource] = useState(initialResource === "all" || Object.hasOwn(resources, initialResource) ? initialResource : "all");
+  const [appliedChargeResource, setAppliedChargeResource] = useState(chargeResource);
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(0);
   const [savingsOrder, setSavingsOrder] = useState<"descending" | "negative_first">("descending");
+  const scopeKey = scopeParams(appliedScope).toString();
+  const regionOptions = [...new Map((scopeOffices ?? []).map((office) => [office.region_id, office.region_name || office.region_id]))]
+    .sort((a, b) => a[1].localeCompare(b[1], "ru"));
+  const regionalOffices = (scopeOffices ?? []).filter((office) => !scope.regions.length || scope.regions.includes(office.region_id));
+  const groups = [...new Set(regionalOffices.flatMap((office) => office.group_id ? [office.group_id] : []))].sort();
+  const availableOffices = regionalOffices.filter((office) => !scope.group || office.group_id === scope.group);
 
   useEffect(() => {
     const controller = new AbortController();
-    const params = new URLSearchParams(scopeQuery);
-    params.set("resource", view === "charges" ? chargeResource : applied.resource);
+    async function loadScope() {
+      try {
+        await window.peiSession;
+        const response = await fetch("/api/operations/offices", { signal: controller.signal });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Не удалось загрузить доступную область.");
+        if (!controller.signal.aborted) setScopeOffices(data.offices);
+      } catch (error) {
+        if (!controller.signal.aborted) setScopeError(error instanceof Error ? error.message : "Не удалось загрузить доступную область.");
+      }
+    }
+    void loadScope();
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const params = new URLSearchParams(scopeKey);
+    params.set("resource", view === "charges" ? appliedChargeResource : applied.resource);
     if (applied.start) params.set("start", applied.start);
     if (applied.end) params.set("end", applied.end);
     setError("");
@@ -345,21 +383,39 @@ function App() {
     }
     void load();
     return () => controller.abort();
-  }, [applied, view, chargeResource]);
+  }, [applied, view, appliedChargeResource, scopeKey]);
 
   useEffect(() => {
-    const url = new URLSearchParams(scopeQuery);
+    const url = new URLSearchParams(scopeKey);
     url.set("view", view);
-    url.set("resource", view === "charges" ? chargeResource : applied.resource);
+    url.set("resource", view === "charges" ? appliedChargeResource : applied.resource);
     if (applied.start) url.set("start", applied.start);
     if (applied.end) url.set("end", applied.end);
     history.replaceState(history.state, "", `/financial?${url}`);
-  }, [applied, view, chargeResource]);
+  }, [applied, view, appliedChargeResource, scopeKey]);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setResourceNotice("");
     setPage(0);
     setApplied({ ...filters });
+    setAppliedScope({ ...scope, regions: [...scope.regions] });
+    setAppliedChargeResource(chargeResource);
+  }
+
+  function changeView(next: View) {
+    if (next === view) return;
+    setResourceNotice(view === "charges" && next !== "charges" && appliedChargeResource === "all"
+      ? `Перерасход и экономия рассчитываются по одному ресурсу. Выбран ресурс: ${resources[applied.resource]}.` : "");
+    if (next === "charges") {
+      setChargeResource(applied.resource);
+      setAppliedChargeResource(applied.resource);
+    } else if (view === "charges" && Object.hasOwn(resources, appliedChargeResource)) {
+      const resource = appliedChargeResource as Filters["resource"];
+      setFilters((current) => ({ ...current, resource }));
+      setApplied((current) => ({ ...current, resource }));
+    }
+    setStatus(""); setPage(0); setView(next);
   }
 
   const text = search.trim().toLocaleLowerCase("ru");
@@ -383,13 +439,23 @@ function App() {
       <section className="page-header"><h1>Финансы сети</h1></section>
       <div className="mode-switch" role="group" aria-label="Раздел финансов">
         {views.map(([key, title]) => <button key={key} type="button" className="button" aria-pressed={key === view}
-          onClick={() => { setStatus(""); setPage(0); setView(key); }}>{title}</button>)}
+          onClick={() => changeView(key)}>{title}</button>)}
       </div>
       <section className="card lab-card" aria-label="Параметры отчёта">
-        {scopeQuery.toString() && <p className="lab-details">Область отчёта · {scopeQuery.get("office_id") || scopeQuery.get("group") || scopeQuery.getAll("region").join(", ")} · <a href="/">Изменить область на главной</a></p>}
         <form className="lab-form" onSubmit={submit}>
+          <SearchableSelect label="Регионы" multiple value={scope.regions} disabled={busy || !scopeOffices}
+            options={[{ value: "", label: "Все доступные регионы" }, ...regionOptions.map(([value, label]) => ({ value, label }))]}
+            onChange={(regions) => setScope({ regions, group: "", office: "" })} />
+          <label className="field">Группа
+            <select value={scope.group} disabled={busy || !scopeOffices} onChange={(event) => setScope({ ...scope, group: event.target.value, office: "" })}>
+              <option value="">Все группы</option>{groups.map((group) => <option key={group} value={group}>{group}</option>)}
+            </select>
+          </label>
+          <SearchableSelect label="Отделение" value={scope.office} disabled={busy || !scopeOffices}
+            options={[{ value: "", label: "Все доступные отделения" }, ...availableOffices.map((office) => ({ value: office.id, label: office.name, search: office.region_name }))]}
+            onChange={(office) => setScope({ ...scope, office })} />
           <label className="field">Ресурс
-            <select value={view === "charges" ? chargeResource : filters.resource} disabled={busy}
+            <select aria-label="Ресурс" value={view === "charges" ? chargeResource : filters.resource} disabled={busy}
               onChange={(event) => view === "charges" ? setChargeResource(event.target.value) : setFilters({ ...filters, resource: event.target.value as Filters["resource"] })}>
               {view === "charges" && <option value="all">Все ресурсы</option>}
               {Object.entries(resources).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
@@ -406,6 +472,8 @@ function App() {
           <button className="button button-primary" type="submit" disabled={busy}>Показать отчёт</button>
           <button className="button button-subtle" type="button" onClick={() => location.assign(`/financial?${new URLSearchParams({ view })}`)}>Сбросить все фильтры</button>
         </form>
+        {scopeError && <p role="alert">{scopeError} Обновите страницу для повторной загрузки списка.</p>}
+        {resourceNotice && <p role="status">{resourceNotice}</p>}
         {busy && <p className="lab-details" role="status">{progress || "Загружаем отчёт…"}</p>}
         {error && <p role="alert">{error}</p>}
       </section>
