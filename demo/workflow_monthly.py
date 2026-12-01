@@ -11,6 +11,7 @@ from backend.database import Database
 from backend.resources.accounting import Meter
 from backend.resources.repository import RegisteredMeter, ResourceStore
 from backend.resources.service import calculate_charges
+from demo.home_rollup import archive_months
 from demo.workflow_bridge import archive_rows, import_rows, period_bounds, register_archive_tariffs
 
 
@@ -46,9 +47,8 @@ def _month_days(start: date, end: date, *, allow_multiple_months: bool) -> int:
 
 def _primary_meters(archive, office, resource, unit, windows):
     result = []
-    for row in archive_rows(archive, "meters"):
-        if row["office_id"] != office.id or row["resource"] != resource or row["aggregation_role"] != "primary":
-            continue
+    filters = {"office_id": {office.id}, "resource": {resource}, "aggregation_role": {"primary"}}
+    for row in archive_rows(archive, "meters", filters=filters):
         if row["unit"] != unit:
             raise ValueError(f"primary meter {row['id']} has incompatible unit: {row['unit']}")
         installed = datetime.fromisoformat(row["installed_at"])
@@ -63,9 +63,8 @@ def _primary_meters(archive, office, resource, unit, windows):
 
 def _readings(archive, meter_ids, windows):
     records = []
-    for row in archive_rows(archive, "readings"):
-        if row["meter_id"] not in meter_ids or row["status"] != "confirmed":
-            continue
+    filters = {"meter_id": meter_ids, "status": {"confirmed"}}
+    for row in archive_rows(archive, "readings", filters=filters):
         when = datetime.fromisoformat(row["measured_at"])
         if any(start <= when <= end for start, end in windows):
             records.append((row["meter_id"], when, Decimal(row["value"]), row["unit"], None))
@@ -136,13 +135,9 @@ def monthly_archive_estimate(archive, office, *, resource, start, end, reference
         return None
 
     periods = ((start, end), (reference_start, reference_end))
-    first = min(left for left, _ in periods).isoformat()
-    last = max(right for _, right in periods).isoformat()
-    rows = {
-        row["period_start"]: row for row in archive_rows(archive, "charges")
-        if row["office_id"] == office.id and row["resource"] == resource
-        and first <= row["period_start"] < last
-    }
+    months = {month for left, right in periods for month in archive_months(left, right)}
+    filters = {"office_id": {office.id}, "resource": {resource}, "period_start": months}
+    rows = {row["period_start"]: row for row in archive_rows(archive, "charges", filters=filters)}
 
     def totals(left, right):
         quantity = charge = Decimal(0)
