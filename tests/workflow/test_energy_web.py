@@ -67,6 +67,21 @@ class WebImportTest(unittest.TestCase):
             self.assertEqual(report["working_current"]["amount_rub"], 300)
             self.assertEqual(report["working_current"]["covered"], 1)
 
+    def test_geography_import_confirms_full_v2_batch(self):
+        with DemoArchive(ARCHIVE) as archive:
+            app = WebDemo(archive)
+            self.addCleanup(app.close)
+            csv_text = ("code,name,region_id,address_label,lat,lon,timezone,type\n" +
+                        "".join(f"TEST-GEO-{i:04d},Тест {i},RU-NGR,Синтетический адрес {i},"
+                                f"58.5,31.2,Europe/Moscow,postal_office\n" for i in range(1200)))
+            payload = {"csv": csv_text, "source": {"label": "Синтетический тест",
+                       "url": "https://example.org/fixture", "as_of": "2026-09-30"}}
+            plan = app.import_geography(payload)
+            self.assertEqual(plan["counts"]["create"], 1200)
+            result = app.import_geography({**payload, "token": plan["token"]}, confirm=True)
+            self.assertEqual(result["counts"]["create"], 1200)
+            self.assertEqual(app.import_geography(payload)["counts"]["unchanged"], 1200)
+
     def test_pilot_geography_preview_applies_once_and_preserves_provenance(self):
         with DemoArchive(ARCHIVE) as archive:
             app = WebDemo(archive)

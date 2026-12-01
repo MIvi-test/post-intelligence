@@ -2,7 +2,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./geography-import.css";
 
-const maxCsvBytes = 256 * 1024;
+const maxCsvBytes = 512 * 1024;
 const actionLabels = {
   create: "Добавление",
   update: "Обновление",
@@ -188,7 +188,7 @@ function GeographyImport() {
     if (!file) return;
     void previewImport(async () => {
       if (file.size === 0 || file.size > maxCsvBytes)
-        throw new Error(file.size ? "Размер файла превышает 256 КБ." : "Файл CSV пуст.");
+        throw new Error(file.size ? "Размер файла превышает 512 КиБ." : "Файл CSV пуст.");
       const bytes = await file.arrayBuffer();
       let csv: string;
       try {
@@ -277,7 +277,7 @@ function GeographyImport() {
           >
             <h2 id="geo-source-heading">Файл и источник данных</h2>
             <p>
-              Подготовьте CSV в кодировке UTF-8 до 256 КБ. Укажите координаты в
+              Подготовьте CSV в кодировке UTF-8 до 512 КиБ. Укажите координаты в
               десятичных градусах с точкой и часовой пояс в формате IANA.
               Существующие ОПС определяются по коду.
             </p>
