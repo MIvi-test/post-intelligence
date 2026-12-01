@@ -163,3 +163,33 @@ class ResourceAnomalyTests(TestCase):
                                    policy=resource_anomaly_policy("heat"))
         self.assertEqual(result["validation"]["upper_residual_p90"], D(10))
         self.assertEqual(result["episodes"][0]["evidence"], ["spike"])
+
+    def test_water_sustained_small_leak_is_potential_loss(self):
+        from backend.analytics.anomalies import resource_anomaly_policy
+
+        start = JANUARY + 40 * DAY
+        template = replace(sample(JANUARY, 0), resource="water", unit="m3", quantity=D("0.60"))
+        history = [replace(template, day=JANUARY + index * DAY) for index in range(40)]
+        current = [replace(template, day=start + index * DAY, quantity=D("0.63")) for index in range(10)]
+        policy = resource_anomaly_policy("water")
+        report = analyze_anomalies(history + current, start, start + 10 * DAY, policy=policy)
+        self.assertEqual(report["episodes"], [])
+        episode, = report["loss_categories"]["potential"]
+        self.assertEqual(episode["count"], 10)
+        self.assertEqual(episode["estimated_cost_rub"], D("0.90"))
+
+        control = [replace(row, quantity=D("0.61")) for row in current]
+        result = analyze_anomalies(history + control, start, start + 10 * DAY, policy=policy)
+        self.assertEqual(result["loss_categories"]["potential"], [])
+
+    def test_water_short_spike_clears_validated_baseline(self):
+        from backend.analytics.anomalies import resource_anomaly_policy
+
+        start = JANUARY + 40 * DAY
+        template = replace(sample(JANUARY, 0), resource="water", unit="m3", quantity=D("0.60"))
+        history = [replace(template, day=JANUARY + index * DAY) for index in range(40)]
+        current = replace(template, day=start, quantity=D("0.80"))
+        report = analyze_anomalies(history + [current], start, start + DAY, policy=resource_anomaly_policy("water"))
+        episode, = report["episodes"]
+        self.assertEqual(episode["evidence"], ["spike"])
+        self.assertEqual(episode["estimated_cost_rub"], D("0.60"))
