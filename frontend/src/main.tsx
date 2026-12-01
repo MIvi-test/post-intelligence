@@ -15,12 +15,15 @@ type Item = {
   lon: number | null;
   novelty_pct: number | null;
   max_asset_probability: number | null;
+  weighted_risk: number | null;
+  critical_max_probability: number | null;
+  incomplete_count: number;
   coverage: number | null;
   critical_under_35: number;
   open_incidents: number;
   asset_count: number;
   modeled_count: number;
-  expected_failures: number;
+  expected_failures: number | null;
 };
 type Metric = {
   excess: string | number | null;
@@ -142,7 +145,7 @@ const n = (v: number | string | null | undefined, d = 1) =>
 const pct = (v: number | null | undefined, scale = 1) =>
   v == null ? "Нет данных" : `${n(v * scale)}%`;
 const summarize = (i: Item) =>
-  `Позиций ${n(i.asset_count, 0)} · С оценкой ${n(i.modeled_count, 0)} · Покрытие веса ${pct(i.coverage, 100)} · Ожидаемые отказы ${n(i.expected_failures, 2)} · Критичных с новизной ниже 35 ${n(i.critical_under_35, 0)} · Открытых инцидентов ${n(i.open_incidents, 0)}`;
+  `Позиций ${n(i.asset_count, 0)} · С оценкой ${n(i.modeled_count, 0)} · Покрытие веса ${pct(i.coverage, 100)} · Средний риск ${pct(i.weighted_risk, 100)} · Макс. риск критичных ${pct(i.critical_max_probability, 100)} · Ожидаемые отказы ${n(i.expected_failures, 2)} · Критичных с новизной ниже 35 ${n(i.critical_under_35, 0)} · Открытых инцидентов ${n(i.open_incidents, 0)}`;
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
   const body = await response.json().catch(() => null);
@@ -1114,7 +1117,9 @@ function App() {
                           : [
                               "Название",
                               "Новизна",
+                              "Средний риск",
                               "Макс. риск",
+                              "Макс. риск критичных",
                               "Покрытие",
                               "Критичных с новизной <35",
                               "Инциденты",
@@ -1138,7 +1143,9 @@ function App() {
                             ? overValues(metric(i))
                             : [
                                 pct(i.novelty_pct),
+                                pct(i.weighted_risk, 100),
                                 pct(i.max_asset_probability, 100),
+                                pct(i.critical_max_probability, 100),
                                 pct(i.coverage, 100),
                                 n(i.critical_under_35, 0),
                                 n(i.open_incidents, 0),

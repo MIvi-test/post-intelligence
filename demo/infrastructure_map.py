@@ -57,14 +57,15 @@ def _forecast(asset):
 def _totals(assets):
     weighted = [(asset, WEIGHTS.get(asset["criticality"], 1) * (asset["q_effective"] or 0)) for asset in assets]
     modeled = [(asset, weight) for asset, weight in weighted if asset["novelty_pct"] is not None and asset["q_effective"] is not None]
-    probabilities = [asset["failure_probability"] for asset, _ in modeled]
+    known_risks = [asset for asset in assets if asset["failure_probability"] is not None]
+    probabilities = [asset["failure_probability"] for asset in known_risks]
     return MapTotals(
         asset_count=len(assets), modeled_count=len(modeled), weight=sum(weight for _, weight in weighted),
         modeled_weight=sum(weight for _, weight in modeled),
         novelty_sum=fsum(asset["novelty_pct"] * weight for asset, weight in modeled),
         expected_failures=fsum(asset["failure_probability"] * asset["q_effective"] for asset, _ in modeled), max_asset_probability=max(probabilities, default=None),
         risk_sum=fsum(asset["failure_probability"] * weight for asset, weight in modeled),
-        critical_max_probability=max((asset["failure_probability"] for asset, _ in modeled if asset["criticality"] == "high"), default=None),
+        critical_max_probability=max((asset["failure_probability"] for asset in known_risks if asset["criticality"] == "high"), default=None),
         incomplete_count=len(assets) - len(modeled),
         critical_under_35=sum(asset["criticality"] == "high" and asset["novelty_pct"] < LOW_NOVELTY
                               for asset, _ in modeled),

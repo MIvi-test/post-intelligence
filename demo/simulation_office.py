@@ -23,10 +23,22 @@ class ReplayUnavailable(ValueError):
     """A saved calculation cannot be reproduced by this demo."""
 
 
+def _legacy_assembly_analysis(inputs):
+    if any(asset.get("risk_unit", "assembly") != "assembly" for asset in inputs["assets"]):
+        raise ValueError("Исходная версия поддерживает только сборки.")
+    result = analyze(inputs)
+    for risk in result["risks"]:
+        risk.pop("q_effective", None)
+    result["model_version"] = "sim-analytics/1.0.0"
+    return result
+
+
 def replay_office_run(saved):
     """Run the materialized snapshot with its original configuration and models."""
+    analyzer = (_legacy_assembly_analysis if saved["versions"].get("analytical") == "sim-analytics/1.0.0"
+                else analyze)
     try:
-        result = run(saved["baseline"]["state"], saved["overrides"], analyze,
+        result = run(saved["baseline"]["state"], saved["overrides"], analyzer,
                      expected_versions=saved["versions"], **saved["limits"])
     except ValueError as error:
         raise ReplayUnavailable(f"Повтор сохранённого расчёта недоступен: {error}.") from error
