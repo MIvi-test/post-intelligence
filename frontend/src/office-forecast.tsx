@@ -1,4 +1,5 @@
-import { assetNames as names } from "./asset-names";
+import { useRegistryLabels } from "./registry-labels";
+import { assetNames as defaultNames } from "./asset-names";
 import { displayCalendarDate } from "./resource-periods";
 import { GroupForecast } from "./group-forecast";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -108,6 +109,7 @@ function ForecastChart({ result }: { result: Result }) {
   );
 }
 function App() {
+  const names = useRegistryLabels("equipment_types", defaultNames);
   const [options, setOptions] = useState<Options>();
   const [office, setOffice] = useState("");
   const [asOf, setAsOf] = useState("");

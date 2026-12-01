@@ -140,6 +140,15 @@ class AuthStore:
     def close(self):
         self.db.close()
 
+    def office_responsibles(self, office_id, region_id):
+        rows = self.db.execute(
+            """SELECT username FROM access_user
+               WHERE office_id = %s OR (office_id IS NULL AND region_id = %s)
+               ORDER BY username""",
+            (office_id, region_id),
+        )
+        return [row["username"] for row in rows]
+
     def _now(self):
         now = self.clock()
         if not isinstance(now, datetime) or now.utcoffset() is None:

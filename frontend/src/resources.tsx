@@ -1,3 +1,4 @@
+import { useRegistryLabels } from "./registry-labels";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { init, watchChartPalette } from "./charts";
@@ -121,7 +122,7 @@ type ImportEntry = {
   source: string;
 };
 type ManualRow = { meter_id: string; measured_at: string; value: string };
-const names: Record<string, string> = {
+const defaultNames: Record<string, string> = {
   electricity: "Электроэнергия",
   heat: "Тепло",
   water: "Вода",
@@ -177,7 +178,7 @@ function initialSelection(): Selection {
     ...defaults,
     ...range,
     office_id: filters.get("office_id") ?? "",
-    resource: defaults.mode === "monthly" && Object.hasOwn(names, resource) ? resource : defaults.resource,
+    resource: defaults.mode === "monthly" && Object.hasOwn(defaultNames, resource) ? resource : defaults.resource,
     reference_start: date("reference_start", isCalendarDate(reference.start) ? reference.start : defaults.reference_start),
     reference_end: date("reference_end", isCalendarDate(reference.end) ? reference.end : defaults.reference_end),
     normalize_daily: filters.get("normalize_daily") === "true",
@@ -504,6 +505,7 @@ function HourlyProfile({ report, timeZone }: { report: Report; timeZone: string 
 }
 
 function App() {
+  const names = useRegistryLabels("resource_names", defaultNames);
   const [selection, setSelection] = useState(initialSelection);
   const [catalogRetry, retryCatalog] = useState(0);
   const [reportRetry, retryReport] = useState(0);

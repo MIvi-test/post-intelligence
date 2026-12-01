@@ -11,6 +11,8 @@ type Passport = {
     schedule: string;
     timezone: string;
     responsible_role: string;
+    responsible_name?: string;
+    responsible_login?: string;
   };
   works: {
     id: string;
@@ -97,7 +99,7 @@ function PassportPage() {
     ["Адрес", office.address_label],
     ["График", office.schedule],
     ["Часовой пояс", office.timezone],
-    ["Ответственный", office.responsible_role],
+    ["Ответственный", [office.responsible_name, office.responsible_login, office.responsible_role].filter(Boolean).join(" · ")],
   ];
   function due(value: string): string {
     try {

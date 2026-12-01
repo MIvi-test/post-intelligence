@@ -275,7 +275,9 @@ class WebDemo:
             self.ledger = ResourceStore(self.database)
             lifetime.callback(self.ledger.close)
             self.receipts = ReceiptComparisons(self.ledger)
-            self.operations = OperationsStore(self.database)
+            self.operations = OperationsStore(
+                self.database, configured_work_types=lambda: self.registry.dictionary_options("work_types"),
+            )
             lifetime.callback(self.operations.close)
             self.incidents = IncidentService(self)
             self.automation = AutomationRules(self)
@@ -725,8 +727,14 @@ class WebDemo:
     def office_card(self, office_id):
         office = self.registry.get(office_id)
         self._require("registry.read", office)
+        actor = REQUEST_ACTOR.get()
+        can_update = actor is None or actor.can("registry.update", office_id=office_id, region_id=office["region_id"])
         return {"office": _registry_card(office), "history": self.registry.history(office_id),
-                "photo_id": self.registry.photo_id(office_id)}
+                "photo_id": self.registry.photo_id(office_id),
+                "responsible_candidates": self._office_responsibles(office_id, office["region_id"]) if can_update else []}
+
+    def _office_responsibles(self, office_id, region_id):
+        return self.auth.office_responsibles(office_id, region_id) if self.auth is not None else []
 
     def office_photo(self, office_id, photo_id):
         self._require("registry.read", self.registry.get(office_id))
@@ -810,8 +818,9 @@ class WebDemo:
         self._require("operations.read", office)
         items = self.operations.list_work(office_id=office_id)
         active = sorted((item for item in items if item["status"] in SCHEDULED), key=lambda item: item["due_at"])
-        fields = ("id", "code", "name", "address_label", "status", "schedule", "timezone", "responsible_role")
-        return {"office": {key: office[key] for key in fields},
+        fields = ("id", "code", "name", "address_label", "status", "schedule", "timezone",
+                  "responsible_name", "responsible_login", "responsible_role")
+        return {"office": {key: office.get(key) for key in fields},
                 "open_work_count": len(active),
                 "works": [{key: item[key] for key in ("id", "title", "status", "due_at", "planned_day")}
                           for item in active[:10]]}
@@ -819,6 +828,8 @@ class WebDemo:
     def create_office(self, payload):
         self._require("registry.create", payload)
         changes = _registry_payload(payload)
+        if changes.get("responsible_login"):
+            raise ValueError("Учётную запись ответственного можно выбрать в сохранённой карточке.")
         source = self._fill_registry_coordinates(changes)
         row = self.registry.create(changes, self._actor_name(), geography_source=source)
         return self.office_card(row["id"])
@@ -833,6 +844,11 @@ class WebDemo:
             changes.get("status") == "archived" or office["status"] == "archived"
         ):
             self._require("registry.archive", office)
+        region_id = changes.get("region_id", office["region_id"])
+        login = changes.get("responsible_login", office.get("responsible_login"))
+        if login and (login != office.get("responsible_login") or region_id != office["region_id"]):
+            if login not in self._office_responsibles(office["id"], region_id):
+                raise ValueError("Выберите ответственного из учётных записей этого отделения или региона.")
         source = self._fill_registry_coordinates(changes, office)
         row = self.registry.update(office["id"], changes, payload["expected_version"], self._actor_name(),
                                    geography_source=source)

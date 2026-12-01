@@ -83,11 +83,11 @@ def _version(value, current):
         raise WorkConflict("The stored version changed. Reload the record and try again.")
 
 
-def _work_fields(payload):
+def _work_fields(payload, allowed_types=WORK_TYPES):
     if not isinstance(payload, Mapping):
         raise ValueError("work data must be an object")
     kind = _text(payload.get("work_type"), "work_type")
-    if kind not in WORK_TYPES:
+    if kind not in allowed_types:
         raise ValueError("unknown work_type")
     return {
         "office_id": _text(payload.get("office_id"), "office_id"),
@@ -99,8 +99,8 @@ def _work_fields(payload):
     }
 
 
-def _template_fields(payload):
-    result = _work_fields(payload)
+def _template_fields(payload, allowed_types=WORK_TYPES):
+    result = _work_fields(payload, allowed_types)
     starts_on = _date(payload.get("starts_on"), "starts_on")
     zone = _zone(payload.get("timezone"))
     frequency = payload.get("frequency")
@@ -238,17 +238,21 @@ CREATE TABLE IF NOT EXISTS operations_completion (
 class OperationsStore:
     """Persist work and templates. The caller checks authority and office access."""
 
-    def __init__(self, database: Database, *, clock=None):
+    def __init__(self, database: Database, *, clock=None, configured_work_types=None):
         self.db = database.connect()
         try:
             install_schema(self.db, _SCHEMA)
         except BaseException:
             self.db.close()
             raise
+        self.configured_work_types = configured_work_types or dict
         self.clock = clock or (lambda: datetime.now(timezone.utc))
 
     def close(self):
         self.db.close()
+
+    def _allowed_work_types(self):
+        return WORK_TYPES.union(self.configured_work_types())
 
     def _now(self):
         return _timestamp(self.clock(), "clock")
@@ -289,7 +293,7 @@ class OperationsStore:
 
     def create_work(self, payload, actor):
         actor = _text(actor, "actor")
-        fields = _work_fields(payload)
+        fields = _work_fields(payload, self._allowed_work_types())
         planned = _timestamp(payload.get("planned_at"), "planned_at")
         due = _timestamp(payload.get("due_at"), "due_at")
         if _utc(due) < _utc(planned):
@@ -503,7 +507,7 @@ class OperationsStore:
 
     def create_template(self, payload, actor):
         actor = _text(actor, "actor")
-        settings = _template_fields(payload)
+        settings = _template_fields(payload, self._allowed_work_types())
         template_id = uuid4().hex
         with write_transaction(self.db):
             self.db.execute(
@@ -519,16 +523,18 @@ class OperationsStore:
         actor = _text(actor, "actor")
         if not isinstance(payload, Mapping):
             raise ValueError("template changes must be an object")
+        work_types = self._allowed_work_types()
         with write_transaction(self.db):
             old = self._template(template_id)
             _version(expected_version, old["version"])
-            allowed = set(_template_fields(old)) | {"effective_on"}
+            previous_settings = _template_fields(old, work_types)
+            allowed = set(previous_settings) | {"effective_on"}
             if set(payload) - allowed:
                 raise ValueError("unknown template fields")
-            settings = _template_fields({**old, **payload})
+            settings = _template_fields({**old, **payload}, work_types)
             if settings["office_id"] != old["office_id"]:
                 raise ValueError("create another template to change its office")
-            if settings == _template_fields(old):
+            if settings == previous_settings:
                 return old
             now = self._now()
             today = now.astimezone(ZoneInfo(settings["timezone"])).date()
@@ -550,7 +556,7 @@ class OperationsStore:
             (template_id,),
         )]
 
-    def _generation_plan(self, start, end, office_id):
+    def _generation_plan(self, start, end, office_id, work_types):
         start, end = _date(start, "start"), _date(end, "end")
         if start >= end:
             raise ValueError("end must be later than start")
@@ -580,7 +586,7 @@ class OperationsStore:
                     seen.update((key, day))
                     planned = datetime.combine(day, wall_time, zone).astimezone(timezone.utc)
                     due = planned + timedelta(minutes=settings["duration_minutes"])
-                    plan.append({**_work_fields(settings), "planned_at": planned.isoformat(), "due_at": due.isoformat(),
+                    plan.append({**_work_fields(settings, work_types), "planned_at": planned.isoformat(), "due_at": due.isoformat(),
                                  "planned_day": day.isoformat(), "template_id": settings["id"],
                                  "template_version": settings["version"], "period_key": key})
         return sorted(plan, key=lambda row: (row["planned_at"], row["template_id"]))
@@ -590,20 +596,22 @@ class OperationsStore:
         return sha256(json.dumps([str(start), str(end), office_id, plan], sort_keys=True).encode()).hexdigest()
 
     def preview_generation(self, start, end, *, office_id):
+        work_types = self._allowed_work_types()
         with write_transaction(self.db):
-            plan = self._generation_plan(start, end, office_id)
+            plan = self._generation_plan(start, end, office_id, work_types)
         return {"works": plan, "count": len(plan), "token": self._generation_token(plan, start, end, office_id)}
 
     def generate(self, start, end, actor, *, office_id=None, token=None):
         """Create work for local dates in [start, end). Repeat calls create no duplicates."""
         actor = _text(actor, "actor")
+        work_types = self._allowed_work_types()
         with write_transaction(self.db):
-            plan = self._generation_plan(start, end, office_id)
+            plan = self._generation_plan(start, end, office_id, work_types)
             if plan and token is not None and token != self._generation_token(plan, start, end, office_id):
                 raise WorkConflict("Расписание изменилось. Проверьте список работ повторно.")
             now = self._now()
             created = [self._with_due(self._insert_work(
-                _work_fields(row), datetime.fromisoformat(row["planned_at"]), datetime.fromisoformat(row["due_at"]),
+                _work_fields(row, work_types), datetime.fromisoformat(row["planned_at"]), datetime.fromisoformat(row["due_at"]),
                 actor, now, planned_day=date.fromisoformat(row["planned_day"]), template_id=row["template_id"],
                 template_version=row["template_version"], period_key=row["period_key"],
             ), now) for row in plan]

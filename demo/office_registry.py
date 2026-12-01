@@ -74,6 +74,41 @@ _OFFICE_TYPES = {
     "postal_office": "Почтовое отделение",
 }
 
+_WORK_TYPES = {
+    "cleaning": "Уборка", "maintenance": "Техническое обслуживание", "verification": "Поверка",
+    "repair": "Ремонт", "inspection": "Осмотр", "diagnosis": "Диагностика", "modernization": "Модернизация",
+}
+_EQUIPMENT_TYPES = {
+    "ventilation": "Вентиляция",
+    "computer": "Компьютер",
+    "lighting": "Освещение",
+    "pc": "Компьютер",
+    "pos": "Касса",
+    "scanner": "Сканер",
+    "convector": "Конвектор",
+    "hvac": "Кондиционер",
+    "printer": "Принтер",
+    "scales": "Весы",
+    "network": "Сетевое оборудование",
+    "ups": "ИБП",
+    "security": "Охранное оборудование",
+    "kettle": "Чайник",
+    "gas_boiler": "Газовый котёл",
+    "heat_exchanger": "Теплообменник",
+    "fan": "Вентилятор",
+    "water_heater": "Водонагреватель",
+    "pump": "Насос",
+}
+_RESOURCE_NAMES = {
+    "electricity": "Электроэнергия", "heat": "Тепло", "water": "Вода", "gas": "Газ",
+}
+_STANDARD_DICTIONARIES = {
+    OFFICE_TYPE_DICTIONARY: ("Типы отделений", _OFFICE_TYPES),
+    "work_types": ("Виды работ", _WORK_TYPES),
+    "equipment_types": ("Типы оборудования", _EQUIPMENT_TYPES),
+    "resource_names": ("Названия ресурсов", _RESOURCE_NAMES),
+}
+
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z")
 _TEXT_FIELDS = {
     "code": 100,
@@ -84,6 +119,8 @@ _TEXT_FIELDS = {
     "type": 100,
     "schedule": 200,
     "responsible_role": 120,
+    "responsible_name": 180,
+    "responsible_login": 100,
     "heating_type": 100,
     "timezone": 80,
     "status": 30,
@@ -323,11 +360,11 @@ class OfficeRegistry:
         self._db = database.connect()
         try:
             install_schema(self._db, _SCHEMA)
-            self._db.execute("""
-                INSERT INTO registry_dictionary (key, version, payload) VALUES (%s, 1, %s::jsonb)
-                ON CONFLICT (key) DO NOTHING
-            """, (OFFICE_TYPE_DICTIONARY, _json({"label": "Типы отделений", "options": _OFFICE_TYPES,
-                                                "option_order": list(_OFFICE_TYPES)})))
+            for key, (label, options) in _STANDARD_DICTIONARIES.items():
+                self._db.execute("""
+                    INSERT INTO registry_dictionary (key, version, payload) VALUES (%s, 1, %s::jsonb)
+                    ON CONFLICT (key) DO NOTHING
+                """, (key, _json({"label": label, "options": options, "option_order": list(options)})))
         except BaseException:
             self._db.close()
             raise
@@ -456,6 +493,10 @@ class OfficeRegistry:
             raise ValueError("Заполните значение фильтра.")
         return key, value
 
+    def dictionary_options(self, key):
+        row = self._db.execute("SELECT payload FROM registry_dictionary WHERE key = %s", (key,)).fetchone()
+        return row["payload"]["options"] if row else {}
+
     def configuration(self):
         with self._db.transaction():
             fields = self._db.execute("SELECT key, version, payload FROM registry_field ORDER BY key").fetchall()
@@ -481,6 +522,8 @@ class OfficeRegistry:
                                          for value, label in values.items()}
                 if set(previous.get("options", {})) - definition["options"].keys():
                     raise ValueError("Ключи уже опубликованных значений справочника нужно сохранить.")
+                if key == "resource_names" and definition["options"].keys() != _RESOURCE_NAMES.keys():
+                    raise ValueError("Можно менять названия и порядок четырёх поддерживаемых ресурсов.")
                 order = payload.get("option_order")
                 if order is not None:
                     if (not isinstance(order, list) or not all(isinstance(item, str) for item in order)
