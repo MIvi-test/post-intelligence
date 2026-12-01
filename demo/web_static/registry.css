@@ -81,3 +81,14 @@
 .registry-passport-sections { border-bottom: 1px solid var(--border); padding-block-end: .75rem; }
 .registry-passport-sections [aria-pressed="true"] { background: var(--purple-tint); color: var(--purple-dark); }
 .registry-header .registry-card-actions { margin-top: 0; }
+
+
+.registry-office-photo {
+  display: block;
+  width: min(100%, 32rem);
+  max-height: 22rem;
+  object-fit: contain;
+  object-position: left center;
+  border-radius: .65rem;
+  margin-bottom: .75rem;
+}

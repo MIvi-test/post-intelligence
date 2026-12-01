@@ -756,6 +756,10 @@ def create_app(web, public_origin=None, *, metrics=None):
         "/api/registry": lambda r: web.registry_list(_query(r)),
         "/api/registry-export": registry_export,
         "/api/registry-configuration": lambda _: web.registry_configuration(),
+        "/api/registry-comparison/options": lambda _: web.office_comparison_options(),
+        "/api/registry/{office_id}/photo/{photo_id}": lambda r: _binary(
+            web.office_photo(r.path_params["office_id"], r.path_params["photo_id"]), "image/jpeg",
+        ),
         "/api/registry/{office_id}": lambda r: web.office_card(r.path_params["office_id"]),
         "/api/office-energy": lambda r: web.office_ledger({"office_id": _param(r, "office_id")}),
         "/api/office-energy/receipts": lambda r: web.office_ledger(
@@ -786,6 +790,8 @@ def create_app(web, public_origin=None, *, metrics=None):
         "/api/demo": web.demo, "/api/preview": web.preview, "/api/confirm": web.confirm,
         "/api/registry-configuration/field": web.save_registry_field,
         "/api/registry-configuration/dictionary": web.save_registry_dictionary,
+        "/api/registry-comparison": web.compare_office_intensity,
+        "/api/registry/photo": web.upload_office_photo,
         "/api/registry/create": web.create_office, "/api/registry/update": web.update_office,
         "/api/registry/geocode": web.registry_geocode,
         "/api/operations/notifications/read": web.read_work_notification,

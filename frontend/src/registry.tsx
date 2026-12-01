@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { displayCalendarDate } from "./resource-periods";
+import { displayCalendarDate, previousCalendarPeriod } from "./resource-periods";
 import { createRoot } from "react-dom/client";
 import { OfficeMapPreview } from "./map-preview";
 import { SearchableSelect } from "./entity-search";
@@ -63,9 +63,10 @@ type Config = {
     key: string;
     label: string;
     options: Record<string, string>;
+    option_order?: string[];
   }[];
 };
-type Detail = { office: Office; history: Office[] };
+type Detail = { office: Office; history: Office[]; photo_id: string | null };
 const regions: Record<string, string> = {
   R01: "Московская область",
   R02: "Ленинградская область",
@@ -171,6 +172,152 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
     );
   return data as T;
 }
+const comparisonResources = { electricity: "Электричество", heat: "Тепло", water: "Вода", gas: "Газ" };
+const comparisonUnits: Record<string, string> = { kWh: "кВт·ч", Gcal: "Гкал", m3: "м³" };
+const comparisonNumber = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 4 });
+
+type ComparisonResult = {
+  unit: string;
+  days: number;
+  offices: {
+    office_id: string;
+    name: string;
+    source: "archive" | "ledger";
+    status: "available" | "unavailable" | "not_applicable";
+    per_square_meter: string | null;
+    matched_days: number | null;
+  }[];
+};
+
+function OfficeComparison({ initialOffice }: { initialOffice?: string }) {
+  const [offices, setOffices] = useState<{ id: string; name: string; code: string }[]>([]);
+  const [first, setFirst] = useState(initialOffice ?? "");
+  const [second, setSecond] = useState("");
+  const [resource, setResource] = useState("electricity");
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [report, setReport] = useState<ComparisonResult>();
+
+  useEffect(() => {
+    let active = true;
+    request<{ offices: typeof offices; archive_end: string }>("/api/registry-comparison/options")
+      .then((data) => {
+        if (!active) return;
+        setOffices(data.offices);
+        const defaultRange = previousCalendarPeriod(new Date(`${data.archive_end}T12:00:00`), "month");
+        setStart(defaultRange.start);
+        setEnd(defaultRange.end);
+      })
+      .catch((failure) => { if (active) setError(failure.message); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  const choices = offices.map((item) => ({
+    value: item.id, label: `${item.name} · ${item.code}`, search: item.id,
+  }));
+  function edit(set: (value: string) => void, value: string) {
+    set(value);
+    setReport(undefined);
+    setError("");
+  }
+  async function compare(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setReport(undefined);
+    setError("");
+    try {
+      setReport(await request<ComparisonResult>("/api/registry-comparison", {
+        office_ids: [first, second], resource, start, end,
+      }));
+    } catch (failure) {
+      setError((failure as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="card registry-card">
+    <h2>Сравнение расхода на м²</h2>
+    <p>Один ресурс и период для двух ОПС. Для тепла используется отапливаемая площадь, если она указана.</p>
+    <form className="registry-edit-grid" onSubmit={compare}>
+      <SearchableSelect label="Первое отделение" value={first} options={choices.filter((item) => item.value !== second)}
+        disabled={loading || busy} onChange={(value) => edit(setFirst, value)} />
+      <SearchableSelect label="Второе отделение" value={second} options={choices.filter((item) => item.value !== first)}
+        disabled={loading || busy} onChange={(value) => edit(setSecond, value)} />
+      <label className="field">Ресурс<select value={resource} disabled={busy} onChange={(e) => edit(setResource, e.target.value)}>
+        {Object.entries(comparisonResources).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      </select></label>
+      <label className="field">Начало периода<input required type="date" value={start} disabled={busy} onChange={(e) => edit(setStart, e.target.value)} /></label>
+      <label className="field">Конец периода (не включается)<input required type="date" value={end} disabled={busy} onChange={(e) => edit(setEnd, e.target.value)} /></label>
+      <div><button className="button button-primary" disabled={loading || busy || !first || !second || first === second}>
+        {busy ? "Рассчитываем…" : "Сравнить"}
+      </button></div>
+    </form>
+    {error && <p role="alert">{error}</p>}
+    {report && <div className="table-wrap">
+      <table>
+        <thead><tr><th>Отделение</th><th>Расход на м², {comparisonUnits[report.unit] ?? report.unit}/м²</th><th>Покрытие</th><th>Источник</th></tr></thead>
+        <tbody>{report.offices.map((row) => <tr key={row.office_id}>
+          <th scope="row">{row.name} <small>{row.office_id}</small></th>
+          <td>{row.per_square_meter != null ? comparisonNumber.format(Number(row.per_square_meter))
+            : row.status === "not_applicable" ? "Ресурс неприменим" : "Нет полной оценки"}</td>
+          <td>{row.matched_days == null ? "—" : `${row.matched_days} из ${report.days} дней`}</td>
+          <td>{row.source === "archive" ? "Демоархив" : "Подтверждённый учёт"}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
+  </section>;
+}
+
+function OfficePhoto({ office, photoId, editable, onSaved }: {
+  office: Office; photoId: string | null; editable: boolean; onSaved: (photoId: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  async function upload(file: File) {
+    if (busy) return;
+    if (file.size > 4 * 1024 * 1024) {
+      setMessage("Фото должно быть не больше 4 МБ.");
+      return;
+    }
+    setBusy(true);
+    setMessage("");
+    try {
+      const encoded = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Не удалось прочитать фото."));
+        reader.onload = () => resolve(String(reader.result).split(",", 2)[1]);
+        reader.readAsDataURL(file);
+      });
+      const result = await request<{ photo_id: string }>("/api/registry/photo", {
+        office_id: office.id, expected_photo_id: photoId, photo_base64: encoded,
+      });
+      onSaved(result.photo_id);
+      setMessage("Фото сохранено.");
+    } catch (failure) {
+      setMessage((failure as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <section>
+    <h3>Фото отделения</h3>
+    {photoId ? <img className="registry-office-photo" loading="lazy"
+      src={`/api/registry/${encodeURIComponent(office.id)}/photo/${encodeURIComponent(photoId)}`}
+      alt={`Фото отделения «${office.name}»`} /> : <p>Фото ещё не прикреплено.</p>}
+    {editable && <label className="field">
+      {photoId ? "Заменить фото (JPEG или PNG, до 4 МБ)" : "Прикрепить фото (JPEG или PNG, до 4 МБ)"}
+      <input type="file" accept="image/jpeg,image/png" disabled={busy}
+        onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void upload(file); }} />
+    </label>}
+    {message && <p role="status">{message}</p>}
+  </section>;
+}
+
 function shown(key: string, office: Office): string {
   if (key === "schedule") return office.weekly_schedule == null
     ? `${office.schedule || "Не указан"} · требует уточнения`
@@ -330,6 +477,7 @@ function replacePassportSelection(officeId?: string) {
 }
 
 function App() {
+  const [compareOpen, setCompareOpen] = useState(false);
   const [config, setConfig] = useState<Config>({
       fields: [],
       dictionaries: [],
@@ -690,6 +838,10 @@ function App() {
   const timezoneOptions = form.timezone && !knownTimezones.has(form.timezone)
     ? [{ value: form.timezone, label: timezoneLabel(form.timezone) }, ...timezoneChoices]
     : timezoneChoices;
+  const configuredKinds = config.dictionaries.find((entry) => entry.key === "office_types");
+  const officeKinds = configuredKinds ? Object.fromEntries(
+    (configuredKinds.option_order ?? Object.keys(configuredKinds.options)).map((key) => [key, configuredKinds.options[key]]),
+  ) : kinds;
   const configuredGroups = config.dictionaries.find((entry) => entry.key === "office_groups")?.options ?? {};
   const archiveGroups = Object.fromEntries(config.groups.map((group) => [
     group.id, group.name || `${regionLabels[group.region_id] ?? group.region_id} · ${kinds[group.type] ?? group.type}`,
@@ -701,10 +853,11 @@ function App() {
     ...configuredGroups,
   };
   const selectOptions: Record<string, Record<string, string>> = {
-    region_id: regionLabels, status: statuses, type: kinds, group_id: formGroups,
+    region_id: regionLabels, status: statuses, type: officeKinds, group_id: formGroups,
   };
   const cardValue = (key: string, row: Office) =>
     key === "group_id" && row.group_id ? groupLabels[row.group_id] ?? row.group_id
+      : key === "type" && row.type ? officeKinds[row.type] ?? row.type
       : key === "region_id" ? regionLabels[row.region_id] ?? row.region_id
       : key === "timezone" ? timezoneLabel(row.timezone) : shown(key, row);
   const activeFields = config.fields.filter((f) => !f.archived),
@@ -725,6 +878,9 @@ function App() {
           </button>
         )}
       </section>
+      {!receiptUpload && <p><button className="button button-subtle" type="button" aria-expanded={compareOpen}
+        onClick={() => setCompareOpen((open) => !open)}>Сравнить ОПС на м²</button></p>}
+      {compareOpen && !receiptUpload && <OfficeComparison key={office?.id ?? "registry"} initialOffice={office?.id} />}
       {showingList && permissions.configure && (
         <p>
           <a className="button button-subtle" href="/registry/settings">
@@ -809,12 +965,12 @@ function App() {
               >
                 <option value="">Все типы</option>
                 {Object.entries({
-                  ...kinds,
+                  ...officeKinds,
                   ...Object.fromEntries(
                     rows
                       .map((o) => o.type ?? o.kind)
                       .filter((x): x is string => !!x)
-                      .map((x) => [x, kinds[x] || x]),
+                      .map((x) => [x, officeKinds[x] || x]),
                   ),
                 }).map(([k, v]) => (
                   <option key={k} value={k}>
@@ -1024,6 +1180,10 @@ function App() {
                     aria-pressed={passportSection === key} onClick={() => setPassportSection(key)}>{label}</button>)}
               </nav>
               {passportSection === "overview" && <>
+              <OfficePhoto key={office.id} office={office} photoId={selected?.photo_id ?? null}
+                editable={permissions.update && office.status !== "archived"}
+                onSaved={(photoId) => setSelected((current) =>
+                  current?.office.id === office.id ? { ...current, photo_id: photoId } : current)} />
               {office.status !== "archived" && office.lat != null && office.lon != null &&
                 <OfficeMapPreview key={office.id} officeId={office.id} office={office} />}
               <dl className="registry-fields">

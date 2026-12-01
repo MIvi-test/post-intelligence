@@ -28,10 +28,10 @@ def prepare_completion(payload):
     comment = payload["note"]
     if not isinstance(comment, str) or not 1 <= len(comment.strip()) <= 400:
         raise ValueError("Введите комментарий длиной от 1 до 400 символов.")
-    return completion_checklist(), comment.strip(), _photo(payload["photo_base64"])
+    return completion_checklist(), comment.strip(), normalize_photo(payload["photo_base64"])
 
 
-def _photo(encoded):
+def normalize_photo(encoded):
     if not isinstance(encoded, str) or not 0 < len(encoded) <= (MAX_PHOTO_BYTES + 2) // 3 * 4:
         raise ValueError("Выберите фото JPEG или PNG размером до 4 МБ.")
     try:

@@ -45,7 +45,7 @@ from demo.portfolio_import import amount as portfolio_amount, import_measures, i
 from demo.savings_verification import SavingsVerification
 from demo.simulation_history import SimulationHistory
 from demo.simulation_office import OfficeSimulation, replay_office_run
-from demo.work_evidence import completion_checklist, prepare_completion
+from demo.work_evidence import completion_checklist, normalize_photo, prepare_completion
 from demo.workflow_bridge import archive_rows
 from demo.workflow_hourly import RegistrySchedule, prepare_hourly, report_hourly, run_hourly
 from demo.workflow_monthly import archive_receipt_snapshot, monthly_archive_estimate, prepare_monthly, report_monthly, run_monthly
@@ -725,7 +725,84 @@ class WebDemo:
     def office_card(self, office_id):
         office = self.registry.get(office_id)
         self._require("registry.read", office)
-        return {"office": _registry_card(office), "history": self.registry.history(office_id)}
+        return {"office": _registry_card(office), "history": self.registry.history(office_id),
+                "photo_id": self.registry.photo_id(office_id)}
+
+    def office_photo(self, office_id, photo_id):
+        self._require("registry.read", self.registry.get(office_id))
+        return self.registry.photo(office_id, photo_id)
+
+    def upload_office_photo(self, payload):
+        office_id = payload["office_id"]
+        self._require("registry.update", self.registry.get(office_id))
+        photo = normalize_photo(payload["photo_base64"])
+        photo_id = self.registry.set_photo(office_id, photo, payload["expected_photo_id"], self._actor_name())
+        return {"photo_id": photo_id}
+
+    def office_comparison_options(self):
+        return {"offices": [{"id": row["id"], "name": row["name"], "code": row["code"]}
+                            for row in self._scoped_offices("energy.read")],
+                "archive_start": self.archive.start, "archive_end": self.archive.end}
+
+    def compare_office_intensity(self, payload):
+        from backend.analytics.metrics import summarize
+        from backend.resources.service import charge_snapshot
+
+        ids = payload.get("office_ids")
+        if (not isinstance(ids, list) or len(ids) != 2 or not all(isinstance(item, str) for item in ids)
+                or ids[0] == ids[1]):
+            raise ValueError("Выберите два разных отделения.")
+        resource = payload.get("resource")
+        if resource not in self.archive.resources or resource not in MONTHLY_RESOURCES:
+            raise ValueError("Выберите ресурс для сравнения.")
+        start, end = self._work_range(payload)
+        cards = [self.registry.get(office_id) for office_id in ids]
+        for card in cards:
+            self._require("energy.read", card)
+            if card["status"] == "archived":
+                raise ValueError("Укажите отделения с действующими карточками.")
+        archived = [self.archive.offices[key] for key in ids if key in self.archive.offices]
+        applicable = self.archive.applicable(resource, archived)
+        observations = {key: [] for key in ids}
+        archive_start, archive_end = max(start, self.archive.start), min(end, self.archive.end)
+        if archived and archive_start < archive_end:
+            for row in self.archive.daily(resource, archived, archive_start, archive_end):
+                observations[row.office_id].append(row)
+        results = []
+        days = (end - start).days
+        for card in cards:
+            key = card["id"]
+            archive_office = self.archive.offices.get(key)
+            matched_days = None
+            value = None
+            status = "unavailable"
+            if archive_office is not None:
+                if key not in applicable:
+                    status = "not_applicable"
+                else:
+                    summary = summarize(observations[key], [archive_office], resource=resource, start=start, end=end)
+                    matched_days = summary["coverage"]["intensity_matched_office_days"]["per_square_meter"]
+                    if matched_days == days:
+                        value = summary["intensity"]["per_square_meter"]
+            else:
+                if not any(item.include_in_total and item.meter.resource == resource for item in self.ledger.meters(key)):
+                    status = "not_applicable"
+                else:
+                    area = card.get("heated_area_m2") if resource == "heat" else None
+                    area = area or card.get("area_m2")
+                    snapshot = charge_snapshot(self.ledger, office_id=key, region_id=card["region_id"],
+                                               timezone_name=card["timezone"],
+                                               start=office_energy.period_date(start.isoformat(), card),
+                                               end=office_energy.period_date(end.isoformat(), card))
+                    total = next(item for item in snapshot["resources"] if item["resource"] == resource)
+                    if (area and Decimal(area) > 0 and not total["estimated"] and total["quantity"] is not None
+                            and total["unit"] == self.archive.resources[resource]):
+                        value = Decimal(total["quantity"]) / Decimal(area)
+                        matched_days = days
+            results.append({"office_id": key, "name": card["name"], "status": "available" if value is not None else status,
+                            "per_square_meter": value, "matched_days": matched_days,
+                            "source": "archive" if archive_office is not None else "ledger"})
+        return {"unit": self.archive.resources[resource], "days": days, "offices": results}
 
     def office_passport(self, office_id):
         office = self.registry.get(office_id)

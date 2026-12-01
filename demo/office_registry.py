@@ -52,11 +52,27 @@ CREATE TABLE IF NOT EXISTS registry_dictionary (
     version INT NOT NULL,
     payload JSONB NOT NULL
 );
+CREATE TABLE IF NOT EXISTS registry_office_photo (
+    office_id TEXT COLLATE "C" PRIMARY KEY REFERENCES registry_office(id),
+    photo_id TEXT NOT NULL,
+    content BYTEA NOT NULL,
+    actor TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS registry_archive (
     dataset_id TEXT PRIMARY KEY,
     loaded_at TEXT NOT NULL
 );
 """
+
+OFFICE_TYPE_DICTIONARY = "office_types"
+_OFFICE_TYPES = {
+    "rural_small": "Малое сельское",
+    "settlement": "Поселковое",
+    "urban_medium": "Среднее городское",
+    "urban_large": "Крупное городское",
+    "postal_office": "Почтовое отделение",
+}
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z")
 _TEXT_FIELDS = {
@@ -307,6 +323,11 @@ class OfficeRegistry:
         self._db = database.connect()
         try:
             install_schema(self._db, _SCHEMA)
+            self._db.execute("""
+                INSERT INTO registry_dictionary (key, version, payload) VALUES (%s, 1, %s::jsonb)
+                ON CONFLICT (key) DO NOTHING
+            """, (OFFICE_TYPE_DICTIONARY, _json({"label": "Типы отделений", "options": _OFFICE_TYPES,
+                                                "option_order": list(_OFFICE_TYPES)})))
         except BaseException:
             self._db.close()
             raise
@@ -523,6 +544,39 @@ class OfficeRegistry:
         if row is None:
             raise OfficeNotFound("Отделение не найдено.")
         return _result(row)
+
+    def photo_id(self, office_id):
+        row = self._db.execute(
+            "SELECT photo_id FROM registry_office_photo WHERE office_id = %s", (office_id,),
+        ).fetchone()
+        return row["photo_id"] if row else None
+
+    def photo(self, office_id, photo_id):
+        row = self._db.execute(
+            "SELECT content FROM registry_office_photo WHERE office_id = %s AND photo_id = %s",
+            (office_id, photo_id),
+        ).fetchone()
+        if row is None:
+            raise OfficeNotFound("Фото отделения не найдено.")
+        return bytes(row["content"])
+
+    def set_photo(self, office_id, photo, expected_photo_id, actor):
+        with write_transaction(self._db):
+            row = self._db.execute(
+                "SELECT status FROM registry_office WHERE id = %s FOR UPDATE", (office_id,),
+            ).fetchone()
+            if row is None or row["status"] == "archived":
+                raise ValueError("Фото можно прикрепить к действующей карточке.")
+            if self.photo_id(office_id) != expected_photo_id:
+                raise OfficeConflict("Фото уже изменилось. Откройте актуальную карточку.")
+            photo_id = uuid4().hex
+            self._db.execute("""
+                INSERT INTO registry_office_photo (office_id, photo_id, content, actor)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (office_id) DO UPDATE SET photo_id = excluded.photo_id,
+                    content = excluded.content, actor = excluded.actor, updated_at = now()
+            """, (office_id, photo_id, photo, actor))
+            return photo_id
 
     def find_by_code(self, code: str) -> dict | None:
         row = self._db.execute("SELECT * FROM registry_office WHERE code_key = %s", (code.casefold(),)).fetchone()
