@@ -50,7 +50,7 @@ function appendHistoryRun(run) {
   link.setAttribute("aria-label", `${link.textContent} · ${run.office_id} · ${historyDate(run.created_at)}`);
   first.append(link);
   row.append(first);
-  for (const value of [run.office_id, run.as_of, run.forecast_only ? "Прогноз" : "Замена", historyDate(run.created_at)]) {
+  for (const value of [run.office_id, displayCalendarDate(run.as_of), run.forecast_only ? "Прогноз" : "Замена", historyDate(run.created_at)]) {
     const cell = document.createElement("td");
     cell.textContent = value == null ? "н/д" : String(value);
     row.append(cell);
@@ -85,7 +85,7 @@ function renderHistoryRun(payload) {
   const { run, result } = payload;
   document.querySelector("#history-map").href = "/infrastructure-map?" + new URLSearchParams({ run_id: run.id });
   selectedRun = payload;
-  document.querySelector("#history-meta").textContent = `Запуск ${run.id} · ОПС ${run.office_id} · Срез ${run.as_of} · ${run.forecast_only ? "Прогноз" : "Замена"} · Создан ${historyDate(run.created_at)}`;
+  document.querySelector("#history-meta").textContent = `Запуск ${run.id} · ОПС ${run.office_id} · Срез ${displayCalendarDate(run.as_of)} · ${run.forecast_only ? "Прогноз" : "Замена"} · Создан ${historyDate(run.created_at)}`;
   const versions = Object.entries(result.versions || {}).map(([name, value]) => `${name}: ${value}`).join(", ") || "н/д";
   document.querySelector("#history-versions").textContent = `Снимок ${result.snapshot_id ?? "н/д"} / ${result.snapshot_version ?? "н/д"} · Версии моделей: ${versions}`;
   const origin = document.querySelector("#history-origin");
@@ -97,7 +97,7 @@ function renderHistoryRun(payload) {
   const replacement = result.overrides.data?.replacements[0];
   const positions = document.querySelector("#history-replacement");
   positions.hidden = !replacement;
-  if (replacement) positions.textContent = `Замена ${replacement.id} с ${replacement.date}.`;
+  if (replacement) positions.textContent = `Замена ${replacement.id} с ${displayCalendarDate(replacement.date)}.`;
   const before = new Map(result.baseline.analytical.risks.map((risk) => [risk.id, risk.probability]));
   const after = new Map(result.variant.analytical.risks.map((risk) => [risk.id, risk.probability]));
   document.querySelector("#history-assets").replaceChildren(...result.asset_catalog.map((asset) => labRow(asset.id, [

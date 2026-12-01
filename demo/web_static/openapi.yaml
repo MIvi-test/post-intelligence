@@ -3491,6 +3491,17 @@ components:
             tax_basis_matches: {type: [boolean, 'null']}
         period: {type: object}
         accounting: {type: object}
+        hourly_readings:
+          type: array
+          description: Показания по часовым интервалам, начавшимся в выбранном периоде. Дата указана в часовом поясе отделения.
+          items:
+            type: object
+            properties:
+              day: {type: string, format: date}
+              start: {type: string, format: date-time}
+              end: {type: string, format: date-time}
+              quantity: {type: string}
+            required: [day, start, end, quantity]
         recommendations: {type: array, items: {type: object}}
       required:
         - office_id

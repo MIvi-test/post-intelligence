@@ -1,4 +1,5 @@
 import { assetNames as labels } from "./asset-names";
+import { displayCalendarDate } from "./resource-periods";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import * as echarts from "./charts";
@@ -999,7 +1000,7 @@ function App() {
             )}
             <p className="map-note">
               {data &&
-                `Снимок демо-архива от ${data.as_of} · горизонт риска ${n(data.horizon_days, 0)} дней`}
+                `Снимок демо-архива от ${displayCalendarDate(data.as_of)} · горизонт риска ${n(data.horizon_days, 0)} дней`}
             </p>
             {data?.scenario && (
               <p className="map-note">
@@ -1136,7 +1137,7 @@ function App() {
                   отдельно для текущего вида. Столбцы показывают суммы по
                   объектам.{" "}
                   {overuse &&
-                    `${overuse.start} — ${overuse.end_exclusive} (конец не включается).`}
+                    `${displayCalendarDate(overuse.start)} — ${displayCalendarDate(overuse.end_exclusive)} (конец не включается).`}
                 </p>
               )}
               <p className="map-summary">
@@ -1348,7 +1349,7 @@ function App() {
                     {labels[asset.type] || asset.type} · {asset.id}
                   </h3>
                   <p>
-                    Ввод {asset.installed_at || "нет данных"} · Возраст{" "}
+                    Ввод {asset.installed_at ? displayCalendarDate(asset.installed_at) : "нет данных"} · Возраст{" "}
                     {n(asset.age_years)} лет · Срок службы {n(asset.life_years)}{" "}
                     лет
                   </p>
@@ -1565,7 +1566,7 @@ function App() {
                         >
                           {activeRoadPoint.geography_source.label}
                         </a>{" "}
-                        · {activeRoadPoint.geography_source.as_of}
+                        · {displayCalendarDate(activeRoadPoint.geography_source.as_of)}
                       </>
                     ) : (
                       roadScope === "archive" ? "Модельные координаты" : "Координаты из карточки отделения"
@@ -1707,7 +1708,7 @@ function App() {
                                 >
                                   {point.geography_source.label}
                                 </a>{" "}
-                                · {point.geography_source.as_of}
+                                · {displayCalendarDate(point.geography_source.as_of)}
                               </>
                             ) : point ? (
                               roadScope === "archive" ? "Модельные координаты" : "Карточка отделения"

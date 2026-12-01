@@ -141,7 +141,7 @@ async function loadPortfolioOptions() {
     portfolioRows("#portfolio-candidates", options.candidates.map(portfolioCandidateRow), "Нет доступных мероприятий.", 7);
     portfolioRows("#portfolio-evidence", options.evidence.map((item) => labRow(item.title, [
       item.office_id,
-      `С ${item.period_start} до ${item.period_end} (не включительно)`,
+      `С ${displayCalendarDate(item.period_start)} до ${displayCalendarDate(item.period_end)} (не включительно)`,
       portfolioNumber(item.expected_kwh),
       portfolioNumber(item.paired_kwh),
       portfolioNumber(item.paired_rub, "RUB"),

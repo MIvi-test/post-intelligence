@@ -100,7 +100,7 @@ function showBatch(result) {
   if (result.status === "preview" && result.candidates && !ledger.can_approve) {
     lines.push("Подтверждение доступно пользователю с правом подтверждения, загрузившему партию.");
   }
-  for (const row of result.rows) lines.push(row.measured_at + " · " + row.value + " " + (units[row.unit] || row.unit));
+  for (const row of result.rows) lines.push(displayCalendarDate(row.measured_at) + " · " + row.value + " " + (units[row.unit] || row.unit));
   for (const issue of result.issues) {
     const reason = issue.message === "duplicate reading" ? "Показание уже учтено" : issue.message;
     lines.push("Строка " + issue.line + " · " + reason);
@@ -156,7 +156,7 @@ function renderReceipts(receipts) {
   list.replaceChildren(...receipts.map(({inputs, comparison}) => {
     const item = document.createElement("li");
     const title = document.createElement("strong");
-    title.textContent = resources[inputs.resource] + " · " + inputs.start + " — " + inputs.end;
+    title.textContent = resources[inputs.resource] + " · " + displayCalendarDate(inputs.start) + " — " + displayCalendarDate(inputs.end);
     const unit = units[comparison.unit] || comparison.unit;
     const volume = document.createElement("p");
     volume.textContent = "Объём по квитанции " + receiptNumber(inputs.quantity, unit) +

@@ -1,4 +1,5 @@
 import { type FormEvent, useEffect, useState } from "react";
+import { displayCalendarDate } from "./resource-periods";
 import { type HistoryEvent, type Work, formFields, localTime, messageOf, request } from "./operations-api";
 
 type Period = { start: string; end_exclusive: string };
@@ -33,7 +34,7 @@ export type WorkDetail = { history: HistoryEvent[]; savings?: Savings };
 const resources = { electricity: "Электричество", heat: "Тепло", water: "Вода", gas: "Газ" };
 const numberFormatter = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 6 });
 const formatNumber = (value: number | string | null) => value == null ? "нет данных" : numberFormatter.format(Number(value));
-const periodLabel = (start?: string, end?: string) => start && end ? `${start} — ${end} (конец не включён)` : "нет данных";
+const periodLabel = (start?: string, end?: string) => start && end ? `${displayCalendarDate(start)} — ${displayCalendarDate(end)} (конец не включён)` : "нет данных";
 
 function SavingsResult({ result }: { result: Savings }) {
   const synthetic = result.source === "synthetic";

@@ -84,6 +84,7 @@ function clearReport(message) {
   byId("diagnosis-content").replaceChildren(node("p", "empty-message", message));
   show("chart-legend", false);
   show("to-hourly", false);
+  show("hourly-profile", false);
   text("report-source", "Ожидается расчёт");
 }
 
@@ -127,7 +128,9 @@ function monthlyChart(report) {
 function hourlyChart(report) {
   const days = report.analytics?.days || [];
   if (!days.some((row) => hasValue(row.quantity))) {
-    byId("chart").replaceChildren(node("p", "empty-message", "За этот период нет подходящих почасовых данных."));
+    byId("chart").replaceChildren(node("p", "empty-message", report.hourly_readings?.length
+      ? "Для оценки расхода в закрытые часы нужны полные суточные профили."
+      : "За этот период нет интервальных показаний."));
     legend([]);
     return;
   }
@@ -160,6 +163,48 @@ function hourlyChart(report) {
   frame.append(axis, scroll);
   byId("chart").replaceChildren(frame);
   legend([["series-current", "Расход"], ["series-reference", "База"], ["series-elevated", "Расход выше базы"]]);
+}
+
+function hourlyProfile(report) {
+  const content = byId("hourly-profile");
+  const readings = report.hourly_readings || [];
+  show("hourly-profile", readings.length > 0);
+  if (!readings.length) return;
+  const timeZone = report.period.timezone;
+  const clock = new Intl.DateTimeFormat("ru-RU", { timeZone, hour: "2-digit", minute: "2-digit" });
+  const unit = localUnit(report.accounting?.unit);
+  const days = [...new Set(readings.map((row) => row.day))].sort();
+  const select = node("select");
+  for (const day of days) {
+    const option = node("option", "", displayDay(day));
+    option.value = day;
+    select.append(option);
+  }
+  const label = node("label", "field", "День");
+  label.append(select);
+  const heading = node("div", "section-heading");
+  heading.append(node("h2", "", "Потребление по часам"), label);
+  const table = node("table");
+  const columns = table.createTHead().insertRow();
+  for (const title of ["Время · " + timeZone, "Расход, " + unit]) {
+    const column = node("th", "", title);
+    column.scope = "col";
+    columns.append(column);
+  }
+  const body = table.createTBody();
+  const updateDay = () => {
+    body.replaceChildren(...readings.filter((row) => row.day === select.value).map((reading) => {
+      const row = node("tr");
+      row.append(node("td", "", clock.formatRange(new Date(reading.start), new Date(reading.end))),
+        node("td", "", format(reading.quantity)));
+      return row;
+    }));
+  };
+  select.addEventListener("change", updateDay);
+  updateDay();
+  const wrap = node("div", "table-wrap");
+  wrap.append(table);
+  content.replaceChildren(heading, wrap);
 }
 
 function recommendation(card, tariffRows, source) {
@@ -251,11 +296,13 @@ function render(report, source) {
   const electricity = report.resource === "electricity";
   show("to-hourly", monthly && electricity);
   if (monthly) {
+    show("hourly-profile", false);
     monthlyChart(report);
     byId("diagnosis-content").replaceChildren(node("p", "empty-message", electricity
       ? "Для проверки ночной нагрузки нужен почасовой профиль."
       : "Месячные показания позволяют сравнить расход. Почасовая диагностика доступна для электроэнергии."));
   } else {
+    hourlyProfile(report);
     hourlyChart(report);
     byId("diagnosis-content").replaceChildren(...(cards.length
       ? cards.map((card) => recommendation(card, account?.tariffs || [], source)) : [node("p", "empty-message", "Устойчивого ночного перерасхода за период не обнаружено.")]));
@@ -347,7 +394,7 @@ function renderPreview(preview) {
   byId("preview-issues").replaceChildren(issueList(preview.issues));
   text("meter-identifiers", "Приборы для выбранного периода: " + preview.meters.join(", "));
   text("interval-header", mode === "hourly" ? "Интервал (UTC)" : "Момент (UTC)");
-  const formatTime = (value) => value.replace("T", " ").slice(0, 16);
+  const formatTime = (value) => displayCalendarDate(value.slice(0, 16));
   byId("preview-rows").replaceChildren(...preview.rows.map((reading) => {
     const row = node("tr");
     const timing = [reading.interval_start, reading.measured_at].filter(Boolean).map(formatTime).join(" — ");

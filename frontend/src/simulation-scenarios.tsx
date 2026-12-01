@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { displayCalendarDate } from "./resource-periods";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ClosureFields, closureParameters } from "./simulation-closure-fields";
@@ -258,7 +259,7 @@ function Scenario<Result extends Snapshot>(config: ScenarioConfig<Result>) {
             {run.status === "done" && <>
               <p id={`${name}-versions`} className="lab-details">{run.description}</p>
               {scopeMode === "example" && <p>Учебный пример · условные данные.</p>}
-              {run.result.scope && <p>Область {run.result.scope.region_id || "все доступные"} · группа {run.result.scope.group_id || "все группы"} · ОПС {run.result.scope.office_ids.length}. {run.result.selected_asset ? `Срез ${run.result.scope.as_of}; замена ${run.result.selected_asset.id}, ОПС ${run.result.selected_asset.office_id}.` : run.result.scope.incident_count != null && `Аварий${run.result.scope.event_date ? ` на ${run.result.scope.event_date}` : " в архивной выборке"} · ${run.result.scope.incident_count}.`}</p>}
+              {run.result.scope && <p>Область {run.result.scope.region_id || "все доступные"} · группа {run.result.scope.group_id || "все группы"} · ОПС {run.result.scope.office_ids.length}. {run.result.selected_asset ? `Срез ${displayCalendarDate(run.result.scope.as_of)}; замена ${run.result.selected_asset.id}, ОПС ${run.result.selected_asset.office_id}.` : run.result.scope.incident_count != null && `Аварий${run.result.scope.event_date ? ` на ${displayCalendarDate(run.result.scope.event_date)}` : " в архивной выборке"} · ${run.result.scope.incident_count}.`}</p>}
               {run.content}
               <div className="lab-actions">
                 <button id={`${name}-export`} className="button button-subtle" type="button" onClick={() => download(name, run.result)}>
@@ -409,7 +410,7 @@ function renderClosure({ baseline, variant, scope_metadata }: ClosureResult) {
     <p id="closure-summary">
       Закрыто ОПС {cascade.closed.join(", ")}. Потеряно или отложено по заданным долям · {oneDecimal.format(cascade.lost_or_deferred)} посещений {period}.
     </p>
-    <p className="lab-details">{scope_metadata && `Местные даты ${scope_metadata.start} — ${scope_metadata.end_exclusive}, конец исключается. `}Модель M/M/c усредняет поток за часы работы. При загрузке от 100% очередь неустойчива, и стационарная оценка ожидания недоступна.</p>
+    <p className="lab-details">{scope_metadata && `Местные даты ${displayCalendarDate(scope_metadata.start)} — ${displayCalendarDate(scope_metadata.end_exclusive)}, конец исключается. `}Модель M/M/c усредняет поток за часы работы. При загрузке от 100% очередь неустойчива, и стационарная оценка ожидания недоступна.</p>
     <ResultsTable id="closure-offices" label="Спрос и очередь по отделениям"
       headers={["ОПС", `Спрос в базе, посещений ${period}`, `Спрос в сценарии, посещений ${period}`,
         "Мощность открытого ОПС, посещений/час", "Загрузка базы", "Загрузка сценария", "Ожидание базы, мин", "Ожидание сценария, мин"]}

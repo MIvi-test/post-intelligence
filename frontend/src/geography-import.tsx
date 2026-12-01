@@ -1,4 +1,5 @@
 import { type FormEvent, useEffect, useState } from "react";
+import { displayCalendarDate } from "./resource-periods";
 import { createRoot } from "react-dom/client";
 import "./geography-import.css";
 
@@ -69,7 +70,7 @@ function ImportPreview({
       </h2>
       <p>
         <a href={result.source.url} target="_blank" rel="noreferrer">{result.source.label}</a>
-        {` · ${result.source.as_of}`}
+        {` · ${displayCalendarDate(result.source.as_of)}`}
       </p>
       <dl className="geo-import-counts">
         {(Object.keys(countLabels) as Action[]).map((action) => (

@@ -39,7 +39,7 @@ function renderIncident(incident, office) {
   const item = incidentTemplate.content.firstElementChild.cloneNode(true);
   item.id = "incident-" + incident.id;
   item.querySelector("h2").textContent = (office?.name || incident.office_id) + " · " + incident.title;
-  item.querySelector(".incident-details").textContent = incident.period_start + " — " + incident.period_end
+  item.querySelector(".incident-details").textContent = displayCalendarDate(incident.period_start) + " — " + displayCalendarDate(incident.period_end)
     + " (конец не включён) · " + (workStates[incident.work_status] || "Выезд ещё не создан");
   const list = document.createElement("ul");
   const evidence = document.createElement("details");
@@ -52,7 +52,7 @@ function renderIncident(incident, office) {
     const assessment = data.residual_cost_rub == null ? "" : " · " + format(data.residual_cost_rub) + " ₽ по тарифу";
     const detail = "Факт " + format(data.quantity) + ", база " + format(data.baseline)
       + ", отклонение " + format(data.excess) + " " + data.unit + assessment;
-    row.textContent = data.start + " — " + data.end + " · " + detail + " · " + data.hypothesis
+    row.textContent = displayCalendarDate(data.start) + " — " + displayCalendarDate(data.end) + " · " + detail + " · " + data.hypothesis
       + " · " + data.checks.join(". ") + " · " + (data.dataset || "источник не указан") + " · " + data.model;
     list.append(row);
   }

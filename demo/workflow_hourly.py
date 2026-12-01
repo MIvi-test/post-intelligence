@@ -228,6 +228,10 @@ def report_hourly(store, archive, office, prepared, *, imported, uploaded=False)
             "meter_id": prepared.meter_id,
             "closed_hours_source": schedule_source,
         },
+        "hourly_readings": [
+            {"day": row.day, "start": utc_text(row.start), "end": utc_text(row.end), "quantity": row.quantity}
+            for row in rows if start <= row.day < end
+        ],
         "analytics": result,
         "recommendations": recommend_night(result, dataset_id=source["dataset_id"]),
     }

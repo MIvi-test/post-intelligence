@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { displayCalendarDate } from "./resource-periods";
 import { createRoot } from "react-dom/client";
 
 const params = new URLSearchParams(location.search);
@@ -730,7 +731,7 @@ function App() {
                         )}
                       {batch.rows.map((r, i) => (
                         <li key={i}>
-                          {r.measured_at} · {r.value} {units[r.unit] || r.unit}
+                          {displayCalendarDate(r.measured_at)} · {r.value} {units[r.unit] || r.unit}
                         </li>
                       ))}
                       {batch.issues.map((issue, i) => (
@@ -1044,7 +1045,7 @@ function App() {
               {receipts.map(({ inputs, comparison }, i) => (
                 <li key={i}>
                   <strong>
-                    {resources[inputs.resource]} · {inputs.start} — {inputs.end}
+                    {resources[inputs.resource]} · {displayCalendarDate(inputs.start)} — {displayCalendarDate(inputs.end)}
                   </strong>
                   {inputs.supplier && <p>Поставщик: {inputs.supplier}</p>}
                   {inputs.fixed_charge_rub != null && <p>Постоянное начисление по квитанции: {number(inputs.fixed_charge_rub, "₽")} (справочно)</p>}
