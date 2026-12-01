@@ -520,6 +520,7 @@ def create_app(web, public_origin=None, *, metrics=None):
         "/api/demo/savings-portfolio/options": lambda _: web.savings_portfolio_options(),
         "/api/operations/offices": lambda _: web.operations_offices(),
         "/api/incidents": lambda r: web.incidents.list(_query(r)),
+        "/api/incidents/archive": lambda _: web.incidents.archive_list(),
         "/api/automation": lambda r: web.automation.list(_query(r)),
         "/api/automation/{rule_id}": lambda r: web.automation.details(r.path_params["rule_id"]),
         "/api/operations": lambda r: web.work_list(_query(r)),
