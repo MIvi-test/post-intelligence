@@ -28,6 +28,11 @@ class EnergyWorkflowTest(unittest.TestCase):
         self.assertEqual(monthly["diagnosis"]["status"], "unavailable")
         self.assertEqual(hourly["import"]["repeat_added_rows"], 0)
         self.assertEqual(hourly["analytics_input"]["stored_period_intervals"], 408)
+        readings = hourly["hourly_readings"]
+        self.assertEqual(len(readings), 408)
+        self.assertEqual(readings[0]["day"], date(2026, 7, 6))
+        self.assertEqual(readings[-1]["day"], date(2026, 7, 22))
+        self.assertEqual(sum(row["quantity"] for row in readings), Decimal("452.668320"))
         self.assertEqual(hourly["accounting"]["quantity"], "452.668320")
         self.assertEqual(hourly["analytics_input"]["period_quantity_subtotal"], Decimal("452.668320"))
         self.assertEqual(hourly["accounting"]["variable_charge_rub"], "4354.67")
@@ -71,6 +76,7 @@ class EnergyWorkflowTest(unittest.TestCase):
             result = run_hourly(archive, office, start=date(2026, 6, 15), end=date(2026, 6, 21))
         self.assertEqual(result["status"], "unavailable")
         self.assertEqual(result["import"]["applied_rows"], 0)
+        self.assertEqual(result["hourly_readings"], [])
         self.assertIsNone(result["accounting"]["variable_charge_rub"])
         card, = result["recommendations"]
         self.assertEqual(card["status"], "needs_measurement")

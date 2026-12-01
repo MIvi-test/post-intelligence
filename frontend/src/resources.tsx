@@ -61,14 +61,16 @@ type ComparisonValues = {
   absolute: string | null;
   relative: string | null;
 };
+type HourlyReading = { day: string; start: string; end: string; quantity: string };
 type Report = {
   mode: "monthly" | "hourly";
   resource?: string;
   unit: string;
   current?: Period;
   reference?: Period;
-  period?: Period;
+  period?: Period & { timezone?: string };
   accounting?: Period;
+  hourly_readings?: HourlyReading[];
   archive_estimate?: Pick<Report, "current" | "reference" | "comparison"> & { source: "synthetic_monthly_charges" };
   comparison?: {
     daily_normalized: boolean;
@@ -208,6 +210,10 @@ function comparisonRequiresNormalization(selection: Selection) {
     days > 0 && referenceDays > 0 && days !== referenceDays;
 }
 
+function hasHourlyReadings(report: Report) {
+  return Boolean(report.hourly_readings?.length || report.analytics?.days.some((day) => day.quantity != null));
+}
+
 function archiveNotice(report: Report, selection: Selection) {
   if (report.archive_estimate && report.current?.quantity == null && report.reference?.quantity == null)
     return "Для выбранных дат показаны модельные объёмы и начисления из архива. Показания счётчиков за эти периоды недоступны.";
@@ -224,7 +230,7 @@ function archiveNotice(report: Report, selection: Selection) {
     return "Этот ресурс не учитывается для выбранного отделения.";
   if (report.reason === "no_primary_cumulative_meter")
     return "Для этого периода нет основного прибора.";
-  if (report.mode === "hourly" && !report.analytics?.days.some((day) => day.quantity != null))
+  if (report.mode === "hourly" && !hasHourlyReadings(report))
     return "За этот период нет интервальных показаний. Можно проверить месячные данные.";
   const account = report.mode === "monthly" ? report.current : report.accounting;
   if (account?.quantity == null) return "В показаниях есть пропуски. Итог за весь период неизвестен.";
@@ -321,7 +327,10 @@ function ReportTable({ report, selection }: { report: Report; selection: Selecti
   );
 }
 
-function Chart({ report }: { report: Report }) {
+function Chart({ report, hourlyPoints }: {
+  report: Report;
+  hourlyPoints?: { label: string; quantity: string }[];
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!ref.current) return;
@@ -336,7 +345,28 @@ function Chart({ report }: { report: Report }) {
         renderMode: "richText" as const,
         valueFormatter: (value: unknown) => typeof value === "number" ? `${fmt(value)} ${quantityUnit}` : "Нет показаний",
       };
-      if (report.mode === "monthly") {
+      if (hourlyPoints) {
+        chart.setOption({
+          tooltip,
+          grid: { left: 60, right: 20, top: 20, bottom: 70 },
+          xAxis: {
+            type: "category",
+            data: hourlyPoints.map(({ label }) => label),
+            axisLabel: { color: theme.muted, rotate: 45 },
+          },
+          yAxis: {
+            type: "value",
+            axisLabel: { color: theme.muted, formatter: (value: number) => fmt(value) },
+            splitLine: { lineStyle: { color: theme.line } },
+          },
+          series: [{
+            name: "Потребление",
+            type: "bar",
+            data: hourlyPoints.map(({ quantity }) => Number(quantity)),
+            itemStyle: { color: theme.primary },
+          }],
+        });
+      } else if (report.mode === "monthly") {
         const points = [report.reference, report.current];
         const values = points.map((p, i) => {
           const value = report.comparison?.daily_normalized
@@ -416,9 +446,9 @@ function Chart({ report }: { report: Report }) {
       unwatchTheme();
       chart.dispose();
     };
-  }, [report]);
+  }, [report, hourlyPoints]);
   return <>
-    {report.mode === "hourly" && <ul className="resources-chart-legend">
+    {report.mode === "hourly" && !hourlyPoints && <ul className="resources-chart-legend">
       <li><span className="resources-chart-key expected" aria-hidden="true" />Ожидаемый расход</li>
       <li><span className="resources-chart-key" aria-hidden="true" />Фактический расход</li>
       <li><span className="resources-chart-key elevated" aria-hidden="true" />Повышенный расход</li>
@@ -426,13 +456,54 @@ function Chart({ report }: { report: Report }) {
     <div
       ref={ref}
       role="img"
-      aria-label={report.mode === "monthly"
+      aria-label={hourlyPoints ? "Потребление по часовым интервалам" : report.mode === "monthly"
         ? "Сравнение потребления по периодам"
         : "Суточное потребление и ожидаемый расход в закрытые часы"}
       className="resources-chart"
     />
   </>;
 }
+
+function HourlyProfile({ report, timeZone }: { report: Report; timeZone: string }) {
+  const [selectedDay, setSelectedDay] = useState("");
+  const readings = report.hourly_readings ?? [];
+  const days = [...new Set(readings.map(({ day }) => day))].sort();
+  const day = days.includes(selectedDay) ? selectedDay : days[0];
+  if (!day) return null;
+  const clock = new Intl.DateTimeFormat("ru-RU", { timeZone, hour: "2-digit", minute: "2-digit" });
+  const rows = readings.filter((reading) => reading.day === day).map((reading) => ({
+    ...reading,
+    label: `${clock.format(new Date(reading.start))}–${clock.format(new Date(reading.end))}`,
+  }));
+  const quantityUnit = unit(report.accounting?.unit);
+  return <section className="card chart-card" aria-labelledby="hourly-profile-heading">
+    <div className="section-heading">
+      <div>
+        <h2 id="hourly-profile-heading">Потребление по часам</h2>
+        <p>{quantityUnit} · {timeZone}</p>
+      </div>
+      <label className="field">
+        День
+        <select value={day} onChange={(event) => setSelectedDay(event.target.value)}>
+          {days.map((value) => <option value={value} key={value}>{displayDate(value)}</option>)}
+        </select>
+      </label>
+    </div>
+    <Chart report={report} hourlyPoints={rows} />
+    <details className="resources-chart-data">
+      <summary>Почасовые значения в таблице</summary>
+      <div className="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Время</th><th scope="col" className="numeric">Расход, {quantityUnit}</th></tr></thead>
+          <tbody>{rows.map((row) => <tr key={row.start}>
+            <th scope="row">{row.label}</th><td className="numeric">{fmt(row.quantity)}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+    </details>
+  </section>;
+}
+
 function App() {
   const [selection, setSelection] = useState(initialSelection);
   const [catalogRetry, retryCatalog] = useState(0);
@@ -1010,7 +1081,7 @@ function App() {
               Повторить
             </button>
           )}
-          {report?.mode === "hourly" && !report.analytics?.days.some((day) => day.quantity != null) && (
+          {report?.mode === "hourly" && !hasHourlyReadings(report) && (
             <button type="button" className="button button-subtle" onClick={() => changeMode("monthly")}>
               Проверить месячные данные
             </button>
@@ -1091,6 +1162,9 @@ function App() {
         </article>
       </section>
       <div className="analysis-grid resources-analysis">
+        {report?.mode === "hourly" && (
+          <HourlyProfile report={report} timeZone={report.period?.timezone || office?.timezone || "UTC"} />
+        )}
         <section className="card chart-card">
           <div className="section-heading">
             <div>
@@ -1124,7 +1198,10 @@ function App() {
             </>
           ) : (
             <p className="empty-message">
-              {busy ? "Выполняется расчёт…" : "Нет данных для отображения."}
+              {busy ? "Выполняется расчёт…"
+                : report?.mode === "hourly" && report.hourly_readings?.length
+                  ? "Для оценки расхода в закрытые часы нужны полные суточные профили."
+                  : "Нет данных для отображения."}
             </p>
           )}
         </section>
