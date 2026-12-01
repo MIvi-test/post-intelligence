@@ -2684,7 +2684,7 @@ components:
     GeographyImportInput:
       type: object
       properties:
-        pilot: {type: string, const: veliky-novgorod}
+        pilot: {type: string, enum: [veliky-novgorod, veliky-novgorod-additional]}
         csv: {type: string, description: CSV в UTF-8 до 512 КиБ и 1200 строк.}
         source: {$ref: '#/components/schemas/GeographySource'}
         token: {type: string, pattern: '^[a-f0-9]{64}$'}

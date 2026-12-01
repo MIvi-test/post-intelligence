@@ -22,7 +22,7 @@ COPY demo ./demo
 COPY scripts/audit_demo_archive.py scripts/stage_demo_archive.py scripts/validate_v2_archive.py ./scripts/
 COPY --from=frontend /ui/dist ./frontend/dist
 COPY dataset/pei-demo-2026q3-v1.zip ./dataset/pei-demo-2026q3-v1.zip
-COPY dataset/geography/veliky-novgorod.csv ./dataset/geography/veliky-novgorod.csv
+COPY dataset/geography/veliky-novgorod*.csv ./dataset/geography/
 COPY examples/import ./examples/import
 
 USER pei

@@ -232,7 +232,7 @@ class WebDemo:
         self.demo_users = demo_users
         self.office_simulation = OfficeSimulation(archive)
         self.infrastructure_map = InfrastructureMap(archive)
-        self.road_routing = RoadRouting()
+        self.road_routing = RoadRouting(demo_tiles=demo_users)
         self.previews = OrderedDict()
         dataset_id = archive.manifest["dataset_id"]
         self.database = database if database is not None else Database().temporary()
@@ -262,6 +262,7 @@ class WebDemo:
             self.registry.seed(archive_rows(archive, "offices"), dataset_id)
             self.geography_import = GeographyImport(self.registry)
             if demo_users:
+                self.geography_import.seed_demo()
                 default_office = archive.offices.get("DEMO-OPS-0012") if archive.manifest["dataset_schema_version"] == 1 else None
                 default_office = default_office or next(iter(archive.offices.values()))
                 self.auth.seed_demo(office_id=default_office.id, region_id=default_office.region_id)

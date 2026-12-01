@@ -32,6 +32,7 @@ from demo.copilot_model import CopilotModel
 from demo.energy_web import MAX_BODY, PUBLIC_PATHS, REQUEST_ACTOR, SESSION_COOKIE, STATIC_FILES, STATIC_ROOT, WebDemo
 from demo.energy_workflow import _encode
 from demo.financial_screen import build_financial_screen, calculate_archive_costs
+from demo.geography import ADDITIONAL_PATH, PILOT_PATH
 from demo.metrics import Metrics
 from demo.office_registry import OfficeConflict
 from demo.operations import WorkConflict
@@ -461,10 +462,10 @@ def create_app(web, public_origin=None, *, metrics=None):
             page, media_type=content_type,
         ), public=path in PUBLIC_PATHS)
 
-    pilot = STATIC_ROOT.parents[1] / "dataset" / "geography" / "veliky-novgorod.csv"
-    add("/geography/pilot.csv", "GET", lambda _: FileResponse(
-        pilot, media_type="text/csv", filename=pilot.name,
-    ))
+    for route, snapshot in (("/geography/pilot.csv", PILOT_PATH), ("/geography/novgorod-additional.csv", ADDITIONAL_PATH)):
+        add(route, "GET", lambda _, snapshot=snapshot: FileResponse(
+            snapshot, media_type="text/csv", filename=snapshot.name,
+        ))
     examples = STATIC_ROOT.parents[1] / "examples" / "import"
     for data_type in ("readings", "measures"):
         for extension, media_type in (("csv", "text/csv"), ("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")):

@@ -309,6 +309,22 @@ function RoadMap({
   }, []);
   useEffect(() => {
     const map = mapRef.current;
+    if (!map) return;
+    const bounds = L.latLngBounds(
+      roads.offices.map((o) => [o.lat, o.lon] as L.LatLngTuple),
+    );
+    if (route)
+      route.geometry.coordinates.forEach(([lon, lat]) =>
+        bounds.extend([lat, lon]),
+      );
+    if (bounds.isValid()) {
+      map.fitBounds(bounds, { padding: [25, 25], maxZoom: 13 });
+    } else {
+      map.setView([61, 90], 3);
+    }
+  }, [roads, route]);
+  useEffect(() => {
+    const map = mapRef.current;
     if (!map || !roads.tile_url) return;
     setTileError(false);
     const tiles = L.tileLayer(roads.tile_url, {
@@ -322,19 +338,6 @@ function RoadMap({
       tiles.remove();
     };
   }, [roads.tile_url]);
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    const bounds = L.latLngBounds(
-      roads.offices.map((o) => [o.lat, o.lon] as L.LatLngTuple),
-    );
-    if (route)
-      route.geometry.coordinates.forEach(([lon, lat]) =>
-        bounds.extend([lat, lon]),
-      );
-    if (bounds.isValid())
-      map.fitBounds(bounds, { padding: [25, 25], maxZoom: 13 });
-  }, [roads, route]);
   useEffect(() => {
     const map = mapRef.current;
     const group = points.current;
@@ -556,12 +559,9 @@ function App() {
           if (initialRoadRegion.current) {
             initialRoadRegion.current = false;
             const officeRegion = d.offices.find((office) => office.id === officeId)?.region_id;
-            const availableRegions = new Set(d.offices.map((office) => office.region_id));
-            const initialRegion = requestedRoadRegion
-              ? requestedRoadRegion
-              : officeRegion || (availableRegions.has("RU-NGR") ? "RU-NGR" : "");
+            const initialRegion = requestedRoadRegion || officeRegion;
             if (initialRegion) setRoadRegionsSelected([initialRegion]);
-            if (defaultMapMode && (!d.offices.length || (officeId && !officeRegion))) setMode("analytics");
+            if (defaultMapMode && officeId && !officeRegion) setMode("analytics");
           }
           setRoadStatus(
             !d.offices.length
@@ -1415,7 +1415,7 @@ function App() {
                 Повторить загрузку
               </button>
             )}
-            {(localRoads?.offices.length ?? 0) > 0 && localRoads ? (
+            {localRoads && (localRoads.tile_url || localRoads.offices.length > 0) && (
               <>
                 <MapFrame
                   label="Дорожная карта"
@@ -1451,14 +1451,13 @@ function App() {
                   {route && <li>━ Дорожный маршрут</li>}
                 </ul>
               </>
-            ) : (
-              roads && (
-                <div className="map-empty" role="status">
-                  {roads.offices.length
-                    ? "У отделений по выбранным фильтрам нет точек на карте."
-                    : "Реальные координаты отделений не загружены."}
-                </div>
-              )
+            )}
+            {roads && !localRoads?.offices.length && (
+              <div className="map-empty" role="status">
+                {roads.offices.length
+                  ? "У отделений по выбранным фильтрам нет точек на карте."
+                  : "Реальные координаты отделений не загружены."}
+              </div>
             )}
             {registryFailed && (
               <p role="status" className="map-note">

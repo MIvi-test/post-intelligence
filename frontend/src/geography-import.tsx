@@ -11,7 +11,7 @@ const actionLabels = {
 };
 type Action = keyof typeof actionLabels;
 type Source = { label: string; url: string; as_of: string };
-type ImportInput = { csv: string; source: Source } | { pilot: "veliky-novgorod" };
+type ImportInput = { csv: string; source: Source } | { pilot: "veliky-novgorod" | "veliky-novgorod-additional" };
 type ImportResult = {
   rows: {
     line: number;
@@ -261,13 +261,20 @@ function GeographyImport() {
         <div className="geo-import">
           <section className="card geo-import-card" aria-labelledby="geo-pilot-heading">
             <h2 id="geo-pilot-heading">Великий Новгород</h2>
-            <p>Пять ОПС из сверенной выборки. Координаты и источник подставляются при предпросмотре.</p>
+            <p>19 отделений из двух сверенных выборок. Источник координат указан в предпросмотре.</p>
             <div className="geo-import-actions">
               <button className="button" type="button" disabled={Boolean(busy)}
                 onClick={() => void previewImport(() => ({ pilot: "veliky-novgorod" }))}>
                 Проверить пилотные ОПС
               </button>
-              <a href="/geography/pilot.csv" download>Скачать CSV</a>
+              <a href="/geography/pilot.csv" download>Скачать пилотный CSV</a>
+            </div>
+            <div className="geo-import-actions">
+              <button className="button" type="button" disabled={Boolean(busy)}
+                onClick={() => void previewImport(() => ({ pilot: "veliky-novgorod-additional" }))}>
+                Проверить ещё 14 ОПС
+              </button>
+              <a href="/geography/novgorod-additional.csv" download>Скачать дополнительный CSV</a>
             </div>
           </section>
           <form
