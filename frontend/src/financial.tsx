@@ -81,6 +81,31 @@ const query = new URLSearchParams(location.search);
 const scopeQuery = new URLSearchParams();
 query.forEach((value, key) => { if (["region", "group", "office_id"].includes(key)) scopeQuery.append(key, value); });
 
+async function fetchReport(path: string, params: URLSearchParams, signal: AbortSignal, progress: (message: string) => void) {
+  async function json(url: string, init?: RequestInit) {
+    const response = await fetch(url, { ...init, signal });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Не удалось загрузить финансовый отчёт.");
+    return data;
+  }
+
+  if (path !== "/api/financial") return json(`${path}?${params}`);
+  const { job_id } = await json("/api/financial/jobs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query: params.toString() }),
+  });
+  const url = "/api/financial/jobs?" + new URLSearchParams({job_id});
+  for (;;) {
+    signal.throwIfAborted();
+    const job = await json(url);
+    if (job.status === "succeeded") return job.report;
+    if (job.status === "failed") throw new Error("Финансовый расчёт завершился ошибкой. Повторите запрос.");
+    progress(job.status === "queued" ? "Расчёт в очереди…" : "Рассчитываем финансовые показатели…");
+    await new Promise(resolve => setTimeout(resolve, 1200));
+  }
+}
+
 function ReportSummary({ report, view }: { report: Report; view: View }) {
   const summary = report.summary;
   const cost = report.assessment ? report.assessment.known_subtotal_rub : estimated(summary.model_cost_rub, summary.model_cost_known_rub);
@@ -225,6 +250,7 @@ function App() {
   const [report, setReport] = useState<Report>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(true);
+  const [progress, setProgress] = useState("");
   const [search, setSearch] = useState("");
   const [view, setView] = useState<View>(query.get("view") === "savings" ? "savings" : query.get("view") === "charges" ? "charges" : "overuse");
   const [chargeReport, setChargeReport] = useState<ChargeReport>();
@@ -239,6 +265,7 @@ function App() {
     if (applied.start) params.set("start", applied.start);
     if (applied.end) params.set("end", applied.end);
     setError("");
+    setProgress("");
     setBusy(true);
     async function load() {
       try {
@@ -250,9 +277,7 @@ function App() {
           params.set("start", start); params.set("end", end);
           params.set("reference_start", prior.start); params.set("reference_end", prior.end);
         }
-        const response = await fetch(`${path}?${params}`, { signal: controller.signal });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Не удалось загрузить финансовый отчёт.");
+        const data = await fetchReport(path, params, controller.signal, setProgress);
         if (controller.signal.aborted) return;
         if (view === "charges") {
           setChargeReport(data);
@@ -336,7 +361,7 @@ function App() {
           </label>
           <button className="button button-primary" type="submit" disabled={busy}>Показать отчёт</button>
         </form>
-        {busy && <p className="lab-details" role="status">Рассчитываем финансовые показатели…</p>}
+        {busy && <p className="lab-details" role="status">{progress || "Загружаем отчёт…"}</p>}
         {error && <p role="alert">{error}</p>}
       </section>
       {!busy && view === "charges" && chargeReport && <section className="card lab-card">
