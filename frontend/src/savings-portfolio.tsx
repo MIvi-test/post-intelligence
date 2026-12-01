@@ -338,6 +338,7 @@ function App() {
                 <h3 className="lab-subheading" id="catalog-title">
                   Каталог мероприятий
                 </h3>
+                {scenario.get("office_id") && <p>При переходе с карточки или главной для расчёта предварительно выбраны мероприятия отделения {officeNames.get(scenario.get("office_id")!) ?? scenario.get("office_id")}. Можно изменить выбор вручную.</p>}
                 <div className="lab-form">
                   <label className="field">Поиск мероприятия или отделения
                     <input type="search" value={catalogSearch} onChange={(event) => setCatalogSearch(event.target.value)} placeholder="Название, код или ОПС" />

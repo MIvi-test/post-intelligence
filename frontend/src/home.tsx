@@ -243,6 +243,7 @@ function Home() {
   const issue = selected && incidents.data?.offices.find((item) => item.id === selected.office_id);
   const resourceUrl = office && resource !== "all" ? "/resources?" + resourceParams : chargesUrl;
   const officeParams = scopeOffice ? "?" + new URLSearchParams({ office_id: scopeOffice.id }) : "";
+  const portfolioUrl = "/savings-portfolio" + officeParams;
   const readingsUrl = office ? "/resources?" + resourceParams + "&view=import#reading-import" : scopeOffice ? "/office-energy" + officeParams : "";
   const estimate = report.data?.current?.quantity == null && report.data?.reference?.quantity == null
     ? report.data?.archive_estimate : undefined;
@@ -342,7 +343,7 @@ function Home() {
       <Metric label="Доступные отделения" value={summary.data?.office_count ?? "—"} note={scopeName} href="/registry" busy={summary.busy} />
       <Metric label="Полнота начислений" value={summary.data?.current.eligible ? `${summary.data.current.covered}/${summary.data.current.eligible}` : "Нет данных"}
         note="Строки по ОПС, ресурсам и полным месяцам" href={chargesUrl} busy={summary.busy} />
-      <Metric label="Потенциал экономии" value="Рассчитать" note="Выберите бюджет и горизонт в портфеле" href="/savings-portfolio" />
+      <Metric label="Потенциал экономии" value="Рассчитать" note="Выберите бюджет и горизонт в портфеле" href={portfolioUrl} />
       <Metric label="Открытые инциденты" value={active?.length ?? "—"} note="Состояние сейчас" href={incidentUrl} busy={incidents.busy} />
       <Metric label="Критические выезды" value={critical?.length ?? "—"} note="С приоритетом безопасности" href={incidentUrl + (incidentScope.size ? "&" : "") + "priority=urgent"} busy={incidents.busy} />
       <Metric label="Просроченные работы" value={summary.data?.overdue_works ?? "—"} note="По текущим срокам" href={"/operations" + officeParams} busy={summary.busy}
@@ -387,7 +388,7 @@ function Home() {
       <a className="card home-link" href={scopeOffice ? "/registry?" + new URLSearchParams({ id: scopeOffice.id }) : "/registry"}>
         <strong>Карточка отделения</strong><span>Паспорт, приборы и связанные работы</span>
       </a>
-      <a className="card home-link" href="/savings-portfolio">
+      <a className="card home-link" href={portfolioUrl}>
         <strong>Портфель экономии</strong><span>Оценка мероприятий и распределение бюджета</span>
       </a>
     </section>
