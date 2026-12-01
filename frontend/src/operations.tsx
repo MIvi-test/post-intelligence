@@ -16,7 +16,7 @@ const linkedDay = query.get("planned_day") ?? "";
 const recommendation = query.get("recommendation");
 const dateHeading = new Intl.DateTimeFormat("ru-RU", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
 
-type Calendar = { works: Work[]; templates: Template[]; zone: string; status: string };
+type Calendar = { works: Work[]; templates: Template[]; zone: string; status: string; start: string; end: string };
 type FocusTarget = { id: string; open?: boolean };
 type Editor = { start: string; recommendation?: string };
 
@@ -228,6 +228,10 @@ function WorkListing({ calendar, busy, placeholder, mutate, onComplete, view, of
     items.push(work);
     grouped.set(day, items);
   }
+  const days = calendar ? Math.round((Date.parse(calendar.end) - Date.parse(calendar.start)) / 86400000) : 0;
+  const gridDays = days > 0 && days <= 42 && calendar
+    ? Array.from({ length: days }, (_, index) => addDays(calendar.start, index)) : [];
+  const offset = gridDays.length ? (new Date(gridDays[0] + "T12:00:00Z").getUTCDay() + 6) % 7 : 0;
 
   return <section className="card operations-section operations-listing" aria-labelledby="work-title">
     <header className="operations-heading">
@@ -235,6 +239,16 @@ function WorkListing({ calendar, busy, placeholder, mutate, onComplete, view, of
       <span id="work-count" className="operations-hint">{calendar && `Всего: ${displayed.length}`}</span>
     </header>
     {view === "effect" && <p className="operations-hint">Показаны принятые работы. Откройте подтверждение экономии в карточке; наличие работы само по себе не подтверждает эффект.</p>}
+    {view === "calendar" && calendar && (gridDays.length ? <div className="operations-calendar-wrap">
+      <div className="operations-calendar" aria-label="Работы по дням">
+        {["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"].map(day => <strong key={day}>{day}</strong>)}
+        {Array.from({ length: offset }, (_, index) => <span key={`empty-${index}`} aria-hidden="true" />)}
+        {gridDays.map(day => <div className="operations-calendar-day" key={day}>
+          <span>{dateHeading.format(new Date(day + "T12:00:00Z"))}</span>
+          {grouped.has(day) ? <a href={`#work-day-${day}`}>Работ: {grouped.get(day)!.length}</a> : <small>Нет работ</small>}
+        </div>)}
+      </div>
+    </div> : <p className="operations-hint">Для календарной сетки выберите период не более 42 дней. Ниже показан список работ.</p>)}
     {!!(overdue || soon) && <div id="work-deadlines" className="operations-deadlines">
       {!!overdue && <Badge tone="late">Просрочено: {overdue}</Badge>}
       {!!soon && <Badge tone="soon">Срок в течение суток: {soon}</Badge>}
@@ -242,8 +256,8 @@ function WorkListing({ calendar, busy, placeholder, mutate, onComplete, view, of
     {!displayed.length && <p id="work-empty" className="operations-hint">{calendar
       ? status ? "Нет работ, соответствующих фильтру." : "Нет запланированных работ за этот период."
       : placeholder}</p>}
-    <div id="work-days" aria-busy={busy}>{Array.from(grouped, ([day, items]) =>
-      <section className="operations-day" key={day}>
+    <div id="work-days" aria-busy={busy}>{Array.from(grouped).sort(([a], [b]) => a.localeCompare(b)).map(([day, items]) =>
+      <section className="operations-day" id={`work-day-${day}`} key={day}>
         <h3>{dateHeading.format(new Date(day + "T12:00:00Z"))}</h3>
         {items.map((work) => <div key={`${work.id}:${work.version}`}><p className="operations-hint">{offices.find((office) => office.id === work.office_id)?.name ?? work.office_id}</p><WorkCard work={work} zone={offices.find((office) => office.id === work.office_id)?.timezone ?? calendar?.zone ?? moscow} mutate={mutate} onComplete={onComplete} /></div>)}
       </section>)}</div>
@@ -316,7 +330,7 @@ function Operations() {
         office_id ? request<{ templates: Template[] }>(`/api/operations/templates?${new URLSearchParams({ office_id })}`) : Promise.resolve({ templates: [] }),
       ]);
       if (version !== nextCalendar.current) return;
-      setCalendar({ works: work.works, templates: recurring.templates, zone: work.timezone || officeZone || moscow, status });
+      setCalendar({ works: work.works, templates: recurring.templates, zone: work.timezone || officeZone || moscow, status, start, end });
       setFocus(target);
       await loadInbox(office_id);
     } catch (error) {

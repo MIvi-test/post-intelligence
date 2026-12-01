@@ -23,6 +23,11 @@
 .operations-state[data-tone="soon"] { color: var(--amber-dark); background: var(--amber-tint); }
 .operations-state[data-tone="done"] { color: var(--success); background: var(--success-tint); }
 .operations-day { margin-top: 1.05rem; }
+.operations-calendar-wrap { overflow-x: auto; margin: 1rem 0; }
+.operations-calendar { display: grid; grid-template-columns: repeat(7, minmax(7rem, 1fr)); gap: .4rem; min-width: 52rem; }
+.operations-calendar > strong { text-align: center; color: var(--muted); }
+.operations-calendar-day { display: flex; flex-direction: column; gap: .4rem; min-height: 5rem; padding: .6rem; border: 1px solid var(--border); border-radius: .5rem; }
+.operations-calendar-day small { color: var(--muted); }
 .operations-day h3 { color: var(--muted); font-size: .82rem; text-transform: uppercase; letter-spacing: .04em; margin-bottom: .45rem; }
 .operations-work {
   border-top: 1px solid var(--border); padding: .72rem .35rem;
