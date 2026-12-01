@@ -195,7 +195,7 @@
     const totals = withinRegion ? state.overuse?.regions[state.region.id] : state.overuse?.summary;
     byId("map-summary").textContent = heat
       ? state.overuse
-        ? `${state.overuse.start} — ${state.overuse.end_exclusive} (конец не включается) · Оценено ОПС ${totals.assessed_offices} из ${totals.applicable_offices} · ${overuseValues(totals).join(" · ")}`
+        ? `${displayCalendarDate(state.overuse.start)} — ${displayCalendarDate(state.overuse.end_exclusive)} (конец не включается) · Оценено ОПС ${totals.assessed_offices} из ${totals.applicable_offices} · ${overuseValues(totals).join(" · ")}`
         : "Данные о перерасходе ещё не загружены."
       : `ОПС ${officeCount} · ${summarize(state.region ?? state.data.summary)}`;
     byId("map-heat-note").hidden = !heat;
@@ -299,7 +299,7 @@
     const criticality = criticalityLabels[asset.criticality] ?? "Нет данных";
     detail.replaceChildren(
       element("h3", `${assetTypes[asset.type] ?? asset.type} · ${asset.id}`),
-      element("p", `Ввод ${asset.installed_at ?? "нет данных"} · Возраст ${number(asset.age_years)} лет · Срок службы ${number(asset.life_years)} лет`),
+      element("p", `Ввод ${asset.installed_at ? displayCalendarDate(asset.installed_at) : "нет данных"} · Возраст ${number(asset.age_years)} лет · Срок службы ${number(asset.life_years)} лет`),
       element("p", `Новизна ${percentage(asset.novelty_pct)} · Риск за ${state.data.horizon_days} дней ${percentage(asset.failure_probability, 100)} · Критичность ${criticality.toLowerCase()}`),
     );
     detail.hidden = false;

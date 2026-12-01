@@ -51,6 +51,7 @@ const money = new Intl.NumberFormat("ru-RU", {
   style: "currency", currency: "RUB", minimumFractionDigits: 0, maximumFractionDigits: 2,
 });
 const dates = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" });
+const monthsOnly = new Intl.DateTimeFormat("ru-RU", { month: "2-digit", year: "numeric", timeZone: "UTC" });
 const params = new URLSearchParams(location.search);
 const legacyResource = params.has("office_id") || params.has("mode") || ["#import", "#reading-import", "#recommendations"].includes(location.hash);
 const initialOffice = params.get("office") || "";
@@ -218,7 +219,7 @@ function MonthlyTrend({ scope, end, enabled }: { scope: string; end: string; ena
     const unwatchTheme = watchChartPalette((theme) => chart.setOption({
       grid: { left: 12, right: 12, top: 24, bottom: 8, containLabel: true },
       tooltip: { trigger: "axis", valueFormatter: (value: number | null) => value == null ? "Нет полной оценки" : `${numbers.format(value)} ₽` },
-      xAxis: { type: "category", data: rows.map((row) => row.start.slice(0, 7)), axisLabel: { color: theme.muted } },
+      xAxis: { type: "category", data: rows.map((row) => monthsOnly.format(new Date(row.start))), axisLabel: { color: theme.muted } },
       yAxis: { type: "value", axisLabel: { color: theme.muted, formatter: (value: number) => numbers.format(value) }, splitLine: { lineStyle: { color: theme.line } } },
       series: [{ type: "bar", name: "Начисления", barMaxWidth: 48, itemStyle: { color: theme.primary },
         data: rows.map((row) => row.amount.amount_rub == null ? null : Number(row.amount.amount_rub)) }],

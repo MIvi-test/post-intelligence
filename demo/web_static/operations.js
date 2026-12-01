@@ -305,7 +305,7 @@ function savingsNumber(number) {
 }
 
 function savingsPeriod(start, end) {
-  return start && end ? start + " — " + end + " (конец не включён)" : "нет данных";
+  return start && end ? displayCalendarDate(start) + " — " + displayCalendarDate(end) + " (конец не включён)" : "нет данных";
 }
 
 function renderSavingsResult(node, result) {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { displayCalendarDate } from "./resource-periods";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { init } from "./charts";
@@ -495,7 +496,7 @@ function Lab() {
               <h2>Результаты сравнения</h2>
               <details className="lab-details"><summary>Как рассчитано</summary>{describe(staffing)}</details>
               {!staffing.scope && <p>Учебный пример: параметры и данные модельные.</p>}
-              {staffing.scope && <p>Выбор: {staffing.scope.region_id || "все доступные области"} · {staffing.scope.group_id || "все группы"} · ОПС: {staffing.scope.office_ids.length} · срез {staffing.scope.as_of}</p>}
+              {staffing.scope && <p>Выбор: {staffing.scope.region_id || "все доступные области"} · {staffing.scope.group_id || "все группы"} · ОПС: {staffing.scope.office_ids.length} · срез {displayCalendarDate(staffing.scope.as_of)}</p>}
               {!staffing.variant.analytical.queue.stable && (
                 <p className="notice lab-overload">
                   Бригад не хватает: заявки поступают быстрее, чем выполняются. Увеличьте число бригад или уменьшите поток заявок, чтобы получить оценки ожидания и затрат.
@@ -602,7 +603,7 @@ function Lab() {
               <h2>Прогноз отказов на год</h2>
               <details className="lab-details"><summary>Как рассчитано</summary>{describe(aging)}</details>
               {!aging.scope && <p>Учебный пример: параметры и данные модельные.</p>}
-              {aging.scope && <p>Выбор: {aging.scope.region_id || "все доступные области"} · {aging.scope.group_id || "все группы"} · ОПС: {aging.scope.office_ids.length} · срез {aging.scope.as_of}</p>}
+              {aging.scope && <p>Выбор: {aging.scope.region_id || "все доступные области"} · {aging.scope.group_id || "все группы"} · ОПС: {aging.scope.office_ids.length} · срез {displayCalendarDate(aging.scope.as_of)}</p>}
               <Comparison result={aging} labels={agingLabels} />
               <div className="table-wrap lab-table" tabIndex={0}>
                 <table>

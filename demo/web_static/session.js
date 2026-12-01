@@ -1,5 +1,11 @@
 "use strict";
 
+function displayCalendarDate(value) {
+  return (value ?? "").replace(/^(\d{4})-(\d{2})-(\d{2})(T(?=\d{2}:)|(?=$|\s))/, (_, year, month, day, separator) =>
+    `${day}.${month}.${year}${separator ? " " : ""}`,
+  );
+}
+
 const roleLabels = {
   employee: "Сотрудник ОПС",
   office_manager: "Руководитель ОПС",

@@ -35,7 +35,7 @@ function render(card, selection) {
   if (episode) {
     const reading = card.observation;
     const unit = units[card.unit] || card.unit;
-    item.append(node("p", card.period.start + " — " + card.period.end_exclusive + " (конец не включается)"));
+    item.append(node("p", displayCalendarDate(card.period.start) + " — " + displayCalendarDate(card.period.end_exclusive) + " (конец не включается)"));
     item.append(node("p", "Расход " + number.format(reading.quantity) + " " + unit + " · база " +
       number.format(reading.baseline) + " " + unit + " · превышение " + number.format(reading.excess) + " " + unit));
     item.append(node("p", reading.residual_cost_rub == null ? "Стоимость отклонения неизвестна." :

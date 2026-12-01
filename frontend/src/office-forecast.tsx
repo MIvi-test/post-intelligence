@@ -1,4 +1,5 @@
 import { assetNames as names } from "./asset-names";
+import { displayCalendarDate } from "./resource-periods";
 import { GroupForecast } from "./group-forecast";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
@@ -172,7 +173,7 @@ function App() {
         setCatalog(data);
         setCatalogStatus(
           data.assets.length
-            ? `Активных позиций: ${data.assets.length}. Дата замены — до ${lastDay(data.end_exclusive)} включительно.`
+            ? `Активных позиций: ${data.assets.length}. Дата замены — до ${displayCalendarDate(lastDay(data.end_exclusive))} включительно.`
             : "На дату среза в архиве нет активных позиций для этого ОПС.",
         );
       })
@@ -399,8 +400,8 @@ function App() {
             <section className="card lab-card">
               <h2>Прогноз</h2>
               <p className="lab-details">
-                {result.office_id} · Срез {result.period.start} · Конец периода{" "}
-                {result.period.end} (не включительно) · Модели{" "}
+                {result.office_id} · Срез {displayCalendarDate(result.period.start)} · Конец периода{" "}
+                {displayCalendarDate(result.period.end)} (не включительно) · Модели{" "}
                 {Object.values(result.versions).join(", ")}
               </p>
               <p className="lab-details">

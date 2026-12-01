@@ -4,6 +4,7 @@ import { init, watchChartPalette } from "./charts";
 import { SearchableSelect } from "./entity-search";
 import {
   calendarMonthContaining,
+  displayCalendarDate,
   isCalendarDate,
   officeCalendarDate,
   periodDays,
@@ -141,10 +142,8 @@ const fmt = (v: string | number | null | undefined, digits = 2) =>
     ? "—"
     : Number(v).toLocaleString("ru-RU", { maximumFractionDigits: digits });
 const signedMoney = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2, signDisplay: "exceptZero" });
-const shortDate = new Intl.DateTimeFormat("ru-RU", { timeZone: "UTC" });
-const displayDate = (date: string) => shortDate.format(new Date(date));
 const displayPeriod = (start: string, end: string) =>
-  `${displayDate(start)} — ${displayDate(end)}`;
+  `${displayCalendarDate(start)} — ${displayCalendarDate(end)}`;
 const presets: { value: CalendarPreset; label: string }[] = [
   { value: "month", label: "Прошлый месяц" },
   { value: "quarter", label: "Прошлый квартал" },
@@ -315,7 +314,7 @@ function ReportTable({ report, selection }: { report: Report; selection: Selecti
               );
             }) : report.analytics?.days.map((day) => (
               <tr key={day.day}>
-                <th scope="row">{displayDate(day.day)}</th>
+                <th scope="row">{displayCalendarDate(day.day)}</th>
                 <td className="numeric">{fmt(day.quantity)}</td>
                 <td className="numeric">{fmt(day.expected_quantity)}</td>
               </tr>
@@ -407,8 +406,8 @@ function Chart({ report, hourlyPoints }: {
           grid: { left: 60, right: 20, top: 20, bottom: 70 },
           xAxis: {
             type: "category",
-            data: days.map((d) => d.day),
-            axisLabel: { color: theme.muted, rotate: 45, formatter: displayDate },
+            data: days.map((d) => displayCalendarDate(d.day)),
+            axisLabel: { color: theme.muted, rotate: 45 },
           },
           yAxis: {
             type: "value",
@@ -485,7 +484,7 @@ function HourlyProfile({ report, timeZone }: { report: Report; timeZone: string 
       <label className="field">
         День
         <select value={day} onChange={(event) => setSelectedDay(event.target.value)}>
-          {days.map((value) => <option value={value} key={value}>{displayDate(value)}</option>)}
+          {days.map((value) => <option value={value} key={value}>{displayCalendarDate(value)}</option>)}
         </select>
       </label>
     </div>
@@ -1245,7 +1244,7 @@ function App() {
                   <details>
                     <summary>Расчёт и что проверить</summary>
                     <p>
-                      {c.period.start} — {c.period.end_exclusive} · расход{" "}
+                      {displayPeriod(c.period.start, c.period.end_exclusive)} · расход{" "}
                       {fmt(c.observation.quantity)} · база{" "}
                       {fmt(c.observation.baseline)}
                     </p>
@@ -1532,7 +1531,7 @@ function App() {
                         <td>
                           {[r.interval_start, r.measured_at]
                             .filter(Boolean)
-                            .map((v) => v!.replace("T", " ").slice(0, 16))
+                            .map((v) => displayCalendarDate(v!.slice(0, 16)))
                             .join(" — ")}
                         </td>
                         <td>{r.value}</td>

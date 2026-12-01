@@ -1,4 +1,5 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { displayCalendarDate } from "./resource-periods";
 import { createRoot } from "react-dom/client";
 
 const resources = {
@@ -634,7 +635,7 @@ function Automation() {
               <ul id="rule-episodes">
                 {plan?.episodes.map((row) => (
                   <li key={row.episode}>
-                    {row.start} — {row.end_exclusive} ·{" "}
+                    {displayCalendarDate(row.start)} — {displayCalendarDate(row.end_exclusive)} ·{" "}
                     {row.planned_action ? plannedActions[row.planned_action.status] : row.matched ? "Подходит" : "Пропущен"} ·{" "}
                     {row.checks
                       .map(

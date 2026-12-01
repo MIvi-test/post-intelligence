@@ -175,7 +175,7 @@ preview.addEventListener("submit", (event) => {
     el("rule-preview-status").textContent = response.data_status === "available" ?
       "Совпало эпизодов " + response.match_count + ". Инциденты при проверке не создаются." :
       "Для расчёта недостаточно сопоставимых суточных данных или ресурс отсутствует.";
-    list("rule-episodes", response.episodes.map((row) => row.start + " — " + row.end_exclusive + " · " +
+    list("rule-episodes", response.episodes.map((row) => displayCalendarDate(row.start) + " — " + displayCalendarDate(row.end_exclusive) + " · " +
       (row.matched ? "Подходит" : "Пропущен") + " · " + row.checks.map((check) =>
         metrics[check.metric] + " " + (check.value == null ? "нет данных" : number.format(check.value)) +
         " / порог " + check.minimum + (check.passed ? " ✓" : "")).join(", ")));

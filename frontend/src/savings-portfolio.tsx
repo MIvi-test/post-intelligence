@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { displayCalendarDate } from "./resource-periods";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { PortfolioImport } from "./portfolio-import";
@@ -718,7 +719,7 @@ function App() {
                         <th scope="row">{item.title}</th>
                         <td>{item.office_id}</td>
                         <td>
-                          С {item.period_start} до {item.period_end} (не
+                          С {displayCalendarDate(item.period_start)} до {displayCalendarDate(item.period_end)} (не
                           включительно)
                         </td>
                         <td>{display(item.expected_kwh)}</td>

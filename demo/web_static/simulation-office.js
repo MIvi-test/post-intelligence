@@ -71,7 +71,7 @@ async function loadOfficeAssets() {
     assetSelect.disabled = !hasAssets;
     officeSubmit.disabled = !hasAssets;
     catalogStatus.textContent = hasAssets
-      ? `Активных позиций: ${data.assets.length}. Дата замены — до ${replacementDate.max} включительно.`
+      ? `Активных позиций: ${data.assets.length}. Дата замены — до ${displayCalendarDate(replacementDate.max)} включительно.`
       : "На дату среза в архиве нет активных позиций для этого ОПС.";
   } catch (error) {
     if (sequence !== catalogSequence) return;
@@ -135,7 +135,7 @@ function renderOffice(result) {
   document.querySelector("#office-summary").textContent = `Позиций в прогнозе: ${result.asset_catalog.length}. Ожидаемые первые отказы без замены: ${labMetric(total, "failures")}.`;
   document.querySelector("#office-comparison-wrap").hidden = result.forecast_only;
   if (!result.forecast_only) {
-    document.querySelector("#office-replacement-summary").textContent = `Замена ${replacement.id} с ${replacement.date}.`;
+    document.querySelector("#office-replacement-summary").textContent = `Замена ${replacement.id} с ${displayCalendarDate(replacement.date)}.`;
     document.querySelector("#office-comparison").replaceChildren(...labComparisonRows([
       ["expected_failures", "Ожидаемые первые отказы"],
       ["capex", "Стоимость замены по архиву, ₽"],
@@ -156,7 +156,7 @@ bindLabScenario({
     return input;
   },
   render: renderOffice,
-  describe: (result) => `${result.office_id} · Срез ${result.period.start} · Прогноз на 365 дней · Модели ${Object.values(result.versions).join(", ")}`,
+  describe: (result) => `${result.office_id} · Срез ${displayCalendarDate(result.period.start)} · Прогноз на 365 дней · Модели ${Object.values(result.versions).join(", ")}`,
   freezeForm: true,
 });
 

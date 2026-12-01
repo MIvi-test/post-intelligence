@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { displayCalendarDate } from "./resource-periods";
 
 type Office = {id: string; name: string; region_id: string; group_id?: string};
 type Row = {office: Office; result?: {baseline: {analytical: {expected_failures: number}}}; error?: string};
@@ -30,7 +31,7 @@ export function GroupForecast({offices, date}: {offices: Office[]; date: string}
     setBusy(false);
   }
   return <section className="card lab-card"><h2>Прогноз отказов по области или группе ОПС</h2>
-    <p>Дата среза {date}. Горизонт — 365 дней, без замены оборудования.</p>
+    <p>Дата среза {displayCalendarDate(date)}. Горизонт — 365 дней, без замены оборудования.</p>
     <fieldset disabled={busy}><label className="field">Область<select value={region} onChange={e => {
       const value = e.target.value; setRegion(value); setGroup(""); setIds(offices.filter(o => o.region_id === value).map(o => o.id)); setRows([]);
     }}><option value="">Все области</option>{[...new Set(offices.map(o => o.region_id))].map(id => <option key={id}>{id}</option>)}</select></label>

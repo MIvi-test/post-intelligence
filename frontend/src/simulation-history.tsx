@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { displayCalendarDate } from "./resource-periods";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 
@@ -250,7 +251,7 @@ function History() {
     </a>
   );
   const visible = runs.filter((run) =>
-    `${run.office_id} ${run.id} ${run.as_of}`
+    `${run.office_id} ${run.id} ${run.as_of} ${displayCalendarDate(run.as_of)}`
       .toLocaleLowerCase()
       .includes(filter.toLocaleLowerCase().trim()),
   );
@@ -371,7 +372,7 @@ function History() {
                         )}
                       </td>
                       <td>{run.office_id}</td>
-                      <td>{run.as_of}</td>
+                      <td>{displayCalendarDate(run.as_of)}</td>
                       <td>{run.forecast_only ? "Прогноз" : "Замена"}</td>
                       <td>{date(run.created_at)}</td>
                     </tr>
@@ -399,7 +400,7 @@ function History() {
               <h2 id="history-detail-title">Результат запуска</h2>
               <p className="lab-details">
                 Запуск {detail.run.id} · ОПС {detail.run.office_id} · Срез{" "}
-                {detail.run.as_of} ·{" "}
+                {displayCalendarDate(detail.run.as_of)} ·{" "}
                 {detail.run.forecast_only ? "Прогноз" : "Замена"} · Создан{" "}
                 {date(detail.run.created_at)}
               </p>
@@ -418,7 +419,7 @@ function History() {
               )}
               {replacement && (
                 <p className="lab-details">
-                  Замена {replacement.id} с {replacement.date}.
+                  Замена {replacement.id} с {displayCalendarDate(replacement.date)}.
                 </p>
               )}
               <div

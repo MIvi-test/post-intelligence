@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { displayCalendarDate } from "./resource-periods";
 import { createRoot } from "react-dom/client";
 import { SearchableSelect } from "./entity-search";
 import { assetNames } from "./asset-names";
@@ -1029,7 +1030,7 @@ function App() {
                   <div><dt>Источник данных</dt><dd><a href={office.source_url} target="_blank" rel="noreferrer">Открыть источник</a></dd></div>
                 )}
                 {office.geography_source && (
-                  <div><dt>Источник координат</dt><dd><a href={office.geography_source.url} target="_blank" rel="noreferrer">{office.geography_source.label}</a> · {office.geography_source.as_of}</dd></div>
+                  <div><dt>Источник координат</dt><dd><a href={office.geography_source.url} target="_blank" rel="noreferrer">{office.geography_source.label}</a> · {displayCalendarDate(office.geography_source.as_of)}</dd></div>
                 )}
                 {config.fields
                   .filter(

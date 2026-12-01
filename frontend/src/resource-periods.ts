@@ -1,6 +1,12 @@
 export type CalendarPreset = "month" | "quarter" | "year";
 export type DateRange = { start: string; end: string };
 
+export function displayCalendarDate(value: string | null | undefined) {
+  return (value ?? "").replace(/^(\d{4})-(\d{2})-(\d{2})(T(?=\d{2}:)|(?=$|\s))/, (_, year, month, day, separator) =>
+    `${day}.${month}.${year}${separator ? " " : ""}`,
+  );
+}
+
 const dayMs = 86_400_000;
 
 function isoDate(year: number, month: number, day = 1) {

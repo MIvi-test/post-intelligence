@@ -394,7 +394,7 @@ function renderPreview(preview) {
   byId("preview-issues").replaceChildren(issueList(preview.issues));
   text("meter-identifiers", "Приборы для выбранного периода: " + preview.meters.join(", "));
   text("interval-header", mode === "hourly" ? "Интервал (UTC)" : "Момент (UTC)");
-  const formatTime = (value) => value.replace("T", " ").slice(0, 16);
+  const formatTime = (value) => displayCalendarDate(value.slice(0, 16));
   byId("preview-rows").replaceChildren(...preview.rows.map((reading) => {
     const row = node("tr");
     const timing = [reading.interval_start, reading.measured_at].filter(Boolean).map(formatTime).join(" — ");
