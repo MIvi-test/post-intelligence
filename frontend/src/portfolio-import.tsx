@@ -1,6 +1,15 @@
 import React, { useState } from "react";
 
 const fields: Record<string, string> = {external_id: "Внешний ID", office_code: "Код ОПС", title: "Название", resource: "Ресурс", capex_rub: "Вложения, ₽", annual_net_savings_rub: "Чистая экономия, ₽/год"};
+const optionalFields = {
+  annual_gross_savings_rub: "Валовая экономия, ₽/год",
+  annual_incremental_opex_rub: "Изменение операционных затрат, ₽/год",
+  overlap_key: "Ключ пересечения",
+  mandatory: "Обязательное мероприятие",
+};
+const mappingFields = {...fields, ...optionalFields};
+const legacyAliases: Record<string, string> = {title: "name", annual_net_savings_rub: "expected_annual_net_savings_rub"};
+
 type Row = {line: number; state: string; values: Record<string, string>; errors: Record<string, string>};
 type Preview = {headers: string[]; rows: Row[]; ready: boolean; imported?: number};
 export function PortfolioImport({onComplete, offices}: {onComplete: () => void; offices: {code: string; resources: string[]}[]}) {
@@ -9,6 +18,7 @@ export function PortfolioImport({onComplete, offices}: {onComplete: () => void; 
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<Preview>();
   const [message, setMessage] = useState("");
+  const [sourceId, setSourceId] = useState("");
   const [busy, setBusy] = useState(false);
   async function send(path: string, input: unknown): Promise<Preview> {
     const response = await fetch(`/api/demo/savings-portfolio/import/${path}`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(input)});
@@ -25,13 +35,13 @@ export function PortfolioImport({onComplete, offices}: {onComplete: () => void; 
       const encoded = await new Promise<string>((resolve, reject) => {const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(",")[1]); reader.onerror = reject; reader.readAsDataURL(selected);});
       const next = {name: selected.name, content_base64: encoded};
       const result = await send("preview", {file: next});
-      setFile(next); setHeaders(result.headers); setMapping(Object.fromEntries(Object.keys(fields).map(k => [k, result.headers.includes(k) ? k : ""])));
+      setFile(next); setHeaders(result.headers); setMapping(Object.fromEntries(Object.keys(mappingFields).map(k => [k, [k, legacyAliases[k]].find(h => result.headers.includes(h)) ?? ""])));
     } catch (e) {setMessage((e as Error).message);} finally {setBusy(false);}
   }
   async function perform(confirm: boolean) {
     setBusy(true); setMessage("");
     try {
-      const result = await send(confirm ? "confirm" : "preview", {file, mapping});
+      const result = await send(confirm ? "confirm" : "preview", {file, source_id: sourceId.trim(), mapping: Object.fromEntries(Object.entries(mapping).filter(([, column]) => column))});
       if (confirm) {setMessage(`Добавлено: ${result.imported}. Повторные записи пропущены.`); setPreview(undefined); onComplete();}
       else setPreview(result);
     } catch (e) {setMessage((e as Error).message); setPreview(undefined);} finally {setBusy(false);}
@@ -51,8 +61,10 @@ export function PortfolioImport({onComplete, offices}: {onComplete: () => void; 
       <a href="/examples/import/measures.example.xlsx" download>Скачать XLSX для ОПС 0012 и 0015</a>}
     <p>Пример использует первое доступное отделение и его ресурс; суммы иллюстративные.</p>
     <label className="field">Файл <input type="file" accept=".csv,.xlsx" disabled={busy} onChange={e => void choose(e.target.files?.[0])} /></label>
-    {!!headers.length && <><div className="lab-form">{Object.entries(fields).map(([key, label]) => <label className="field" key={key}>{label}<select value={mapping[key] || ""} onChange={e => {setMapping({...mapping, [key]: e.target.value}); setPreview(undefined);}}><option value="">Выберите колонку</option>{headers.map(h => <option key={h} value={h}>{h}</option>)}</select></label>)}</div><button type="button" disabled={busy} onClick={() => void perform(false)}>Предпросмотр</button></>}
-    {preview && <><div className="table-wrap"><table><thead><tr><th>Строка</th><th>ID</th><th>Название</th><th>Результат</th></tr></thead><tbody>{preview.rows.map(row => <tr key={row.line}><td>{row.line}</td><td>{row.values.external_id}</td><td>{row.values.title}</td><td>{({new: "Новая", unchanged: "Уже загружена", conflict: "Конфликт изменения", error: "Ошибка"} as Record<string, string>)[row.state]} {Object.entries(row.errors).map(([k,v]) => `${fields[k]}: ${v}`).join("; ")}</td></tr>)}</tbody></table></div><button type="button" disabled={!preview.ready || busy} onClick={() => void perform(true)}>Подтвердить загрузку</button></>}
+    {!!headers.length && <><label className="field">Источник партии
+      <input value={sourceId} disabled={busy} onChange={e => {setSourceId(e.target.value); setPreview(undefined);}} />
+    </label><p>Для нового формата укажите валовую экономию, изменение операционных затрат и источник партии. Для старого файла достаточно чистой экономии.</p><div className="lab-form">{Object.entries(mappingFields).map(([key, label]) => <label className="field" key={key}>{label}<select value={mapping[key] || ""} onChange={e => {setMapping({...mapping, [key]: e.target.value}); setPreview(undefined);}}><option value="">Выберите колонку</option>{headers.map(h => <option key={h} value={h}>{h}</option>)}</select></label>)}</div><button type="button" disabled={busy} onClick={() => void perform(false)}>Предпросмотр</button></>}
+    {preview && <><div className="table-wrap"><table><thead><tr><th>Строка</th><th>ID</th><th>Название</th><th>Результат</th></tr></thead><tbody>{preview.rows.map(row => <tr key={row.line}><td>{row.line}</td><td>{row.values.external_id}</td><td>{row.values.title}</td><td>{({new: "Новая", unchanged: "Уже загружена", conflict: "Конфликт изменения", error: "Ошибка"} as Record<string, string>)[row.state]} {Object.entries(row.errors).map(([k,v]) => `${k in mappingFields ? mappingFields[k as keyof typeof mappingFields] : k}: ${v}`).join("; ")}</td></tr>)}</tbody></table></div><button type="button" disabled={!preview.ready || busy} onClick={() => void perform(true)}>Подтвердить загрузку</button></>}
     <p role="status">{message}</p>
   </details>;
 }
