@@ -87,10 +87,18 @@ function App() {
   const [mode, setMode] = useState("optimize");
   const [included, setIncluded] = useState<string[]>([]);
   const [required, setRequired] = useState<string[]>([]);
+  const [catalogSearch, setCatalogSearch] = useState("");
+  const [catalogResource, setCatalogResource] = useState("");
   const [result, setResult] = useState<Result>();
   const [status, setStatus] = useState("Загружается каталог мероприятий…");
   const [busy, setBusy] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const officeNames = new Map(options?.offices.map((office) => [office.id, `${office.name} ${office.code}`]) ?? []);
+  const search = catalogSearch.trim().toLocaleLowerCase("ru-RU");
+  const visibleCandidates = options?.candidates.filter((item) =>
+    (!catalogResource || item.resource === catalogResource) &&
+    (!search || `${item.title} ${item.office_id} ${officeNames.get(item.office_id) ?? ""}`.toLocaleLowerCase("ru-RU").includes(search)),
+  ) ?? [];
   useEffect(() => {
     const controller = new AbortController();
     request<Options>("/api/demo/savings-portfolio/options", {
@@ -330,6 +338,20 @@ function App() {
                 <h3 className="lab-subheading" id="catalog-title">
                   Каталог мероприятий
                 </h3>
+                <div className="lab-form">
+                  <label className="field">Поиск мероприятия или отделения
+                    <input type="search" value={catalogSearch} onChange={(event) => setCatalogSearch(event.target.value)} placeholder="Название, код или ОПС" />
+                  </label>
+                  <label className="field">Ресурс
+                    <select value={catalogResource} onChange={(event) => setCatalogResource(event.target.value)}>
+                      <option value="">Все ресурсы</option>
+                      {Array.from(new Set(options?.candidates.map((item) => item.resource) ?? [])).sort().map((resource) =>
+                        <option key={resource} value={resource}>{resources[resource] ?? resource}</option>)}
+                    </select>
+                  </label>
+                  <button type="button" className="button button-subtle" onClick={() => { setCatalogSearch(""); setCatalogResource(""); }}>Сбросить фильтры</button>
+                </div>
+                {options && <p role="status">Показано {visibleCandidates.length} из {options.candidates.length}. Выбрано для расчёта: {included.length}, включая скрытые фильтром.</p>}
                 <div
                   className="table-wrap lab-table"
                   tabIndex={0}
@@ -348,8 +370,8 @@ function App() {
                       </tr>
                     </thead>
                     <tbody>
-                      {options?.candidates.length ? (
-                        options.candidates.map((item) => (
+                      {visibleCandidates.length ? (
+                        visibleCandidates.map((item) => (
                           <tr key={item.id}>
                             <th scope="row">{item.title}</th>
                             <td>{item.office_id}</td>
@@ -388,7 +410,7 @@ function App() {
                         <tr>
                           <td colSpan={7}>
                             {options
-                              ? "Нет доступных мероприятий."
+                              ? options.candidates.length ? "Нет мероприятий по выбранным фильтрам." : "Нет доступных мероприятий."
                               : "Загрузка…"}
                           </td>
                         </tr>
